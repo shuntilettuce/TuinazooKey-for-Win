@@ -18,7 +18,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use crate::ui::{self, rect, rgba, Hits, Pen, Surface};
 
 const CLASS: PCWSTR = w!("TzkTableWindow");
-// Mac版の窓で測った値
+// Mac版のウィンドウで測った値
 const W: f32 = 600.0;
 const H: f32 = 600.0;
 const BG: u32 = 0xececec;

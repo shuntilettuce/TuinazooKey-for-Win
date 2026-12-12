@@ -1,5 +1,5 @@
 //! 入力モードの印: 日本語入力を入れた・切った時に、文字のそばに塗りつぶしの印 (「つ」か「T」) を少しの間だけ出す。
-//! Mac版の入力モードの表示 (main-indicator・en-indicator) を移したもの。フォーカスを取らない浮き窓。
+//! Mac版の入力モードの表示 (main-indicator・en-indicator) を移したもの。フォーカスを取らない浮きウィンドウ。
 
 use std::cell::RefCell;
 use windows::core::{w, PCWSTR};

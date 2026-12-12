@@ -1,7 +1,7 @@
-//! 道具の窓で共通に使う描き方: Direct2Dの筆 (Pen)、字の形、普通の窓の描き先 (Surface)、
-//! 浮き窓のカード (float)、当たり判定 (Hits)、試験用の絵の書き出し。
+//! 道具のウィンドウで共通に使う描き方: Direct2Dの筆 (Pen)、字の形、普通のウィンドウの描き先 (Surface)、
+//! 浮きウィンドウのカード (float)、当たり判定 (Hits)、試験用の絵の書き出し。
 //!
-//! 色は候補窓と同じ (candwin::theme)。単位はすべてDIP (96 dpiの画素)。
+//! 色は候補ウィンドウと同じ (candwin::theme)。単位はすべてDIP (96 dpiの画素)。
 
 use std::mem::ManuallyDrop;
 use windows::core::{w, PCWSTR};
@@ -27,7 +27,7 @@ pub fn inside(r: &D2D_RECT_F, x: f32, y: f32) -> bool {
     x >= r.left && x <= r.right && y >= r.top && y <= r.bottom
 }
 
-/// 試験の時 (TZK_SNAP_DIRがある時) は、窓を画面の外に出し、前にも出さない。
+/// 試験の時 (TZK_SNAP_DIRがある時) は、ウィンドウを画面の外に出し、前にも出さない。
 pub fn test_mode() -> bool {
     std::env::var_os("TZK_SNAP_DIR").is_some()
 }
@@ -59,7 +59,7 @@ pub fn cursor() -> POINT {
     pt
 }
 
-/// 窓の種類を1回だけ登録する。icon = このDLLの1番のアイコンを付ける。
+/// ウィンドウの種類を1回だけ登録する。icon = このDLLの1番のアイコンを付ける。
 pub fn register(name: PCWSTR, proc_: WNDPROC, icon: bool) {
     unsafe {
         let mut wc = WNDCLASSW {
@@ -332,13 +332,13 @@ impl<T: Copy + PartialEq> Hits<T> {
     }
 }
 
-// ------------------------------------------------------------------ 普通の窓の描き先
+// ------------------------------------------------------------------ 普通のウィンドウの描き先
 
 pub struct Surface {
     pub hwnd: HWND,
     pub d2d: ID2D1Factory,
     pub dw: IDWriteFactory,
-    /// 窓を閉じる時にreleaseで解放する。プロセスの終わりにスレッドの後始末で解放すると、
+    /// ウィンドウを閉じる時にreleaseで解放する。プロセスの終わりにスレッドの後始末で解放すると、
     /// もう外れたD3Dの部品に触れて落ちるので、そこでは解放しない
     rt: Option<ManuallyDrop<ID2D1HwndRenderTarget>>,
     fonts: Option<Fonts>,
@@ -354,7 +354,7 @@ impl Surface {
         }
     }
 
-    /// 窓の中の大きさ (DIP)。
+    /// ウィンドウの中の大きさ (DIP)。
     pub fn size(&self) -> (f32, f32) {
         let mut rc = RECT::default();
         unsafe {
@@ -364,7 +364,7 @@ impl Surface {
         (rc.right as f32 / d, rc.bottom as f32 / d)
     }
 
-    /// 描く。fは (筆, 幅, 高さ) を受け取る。試験の時は同じ絵をBMPにも書く (窓の種類の名前で)。
+    /// 描く。fは (筆, 幅, 高さ) を受け取る。試験の時は同じ絵をBMPにも書く (ウィンドウの種類の名前で)。
     pub fn draw(&mut self, name: &str, mut f: impl FnMut(&Pen, f32, f32)) {
         unsafe {
             let mut rc = RECT::default();
@@ -444,7 +444,7 @@ fn snapshot(d2d: &ID2D1Factory, dw: &IDWriteFactory, fonts: &Fonts, name: &str, 
     }
 }
 
-/// 普通の窓 (題名・閉じる・大きさを変える) を、画面の真ん中に作る。w, hは中の大きさ (DIP)。
+/// 普通のウィンドウ (題名・閉じる・大きさを変える) を、画面の真ん中に作る。w, hは中の大きさ (DIP)。
 pub fn create_frame(class: PCWSTR, title: &str, w: f32, h: f32, ex: WINDOW_EX_STYLE) -> Option<HWND> {
     unsafe {
         let wa = work_area(cursor());
@@ -463,7 +463,7 @@ pub fn create_frame(class: PCWSTR, title: &str, w: f32, h: f32, ex: WINDOW_EX_ST
     }
 }
 
-/// 普通の窓を出す。試験の時は前に出さない (使っている人のフォーカスを取らない)。
+/// 普通のウィンドウを出す。試験の時は前に出さない (使っている人のフォーカスを取らない)。
 pub fn show_frame(hwnd: HWND) {
     unsafe {
         if test_mode() {
@@ -475,11 +475,11 @@ pub fn show_frame(hwnd: HWND) {
     }
 }
 
-// ------------------------------------------------------------------ 浮き窓
+// ------------------------------------------------------------------ 浮きウィンドウ
 
 pub const SHADOW: f32 = 10.0;
 
-/// フォーカスを取らない浮き窓 (層の窓)。
+/// フォーカスを取らない浮きウィンドウ (層のウィンドウ)。
 pub fn create_float(class: PCWSTR) -> Option<HWND> {
     unsafe {
         CreateWindowExW(
@@ -500,7 +500,7 @@ pub fn create_float(class: PCWSTR) -> Option<HWND> {
     }
 }
 
-/// 浮き窓にカードを描いて出す。(x, y) はカードの左上 (画面の物理画素)、w, hはカードの大きさ (DIP)。
+/// 浮きウィンドウにカードを描いて出す。(x, y) はカードの左上 (画面の物理画素)、w, hはカードの大きさ (DIP)。
 /// fはカードの左上を原点にして描く。
 pub fn float(hwnd: HWND, gfx: &crate::candwin::Gfx, fonts: &Fonts, x: i32, y: i32, w: f32, h: f32, f: impl FnMut(&Pen)) {
     float_with(hwnd, gfx, fonts, x, y, w, h, true, f)
@@ -532,7 +532,7 @@ pub fn float_with(hwnd: HWND, gfx: &crate::candwin::Gfx, fonts: &Fonts, x: i32, 
     }
 }
 
-/// 浮き窓のカードの左上 (物理画素)。
+/// 浮きウィンドウのカードの左上 (物理画素)。
 pub fn float_origin(hwnd: HWND) -> (i32, i32) {
     let mut r = RECT::default();
     unsafe {
@@ -542,7 +542,7 @@ pub fn float_origin(hwnd: HWND) -> (i32, i32) {
     (r.left + sh, r.top + sh)
 }
 
-/// 浮き窓の中のマウスの位置を、カードの左上からのDIPに。
+/// 浮きウィンドウの中のマウスの位置を、カードの左上からのDIPに。
 pub fn float_mouse(hwnd: HWND, lp: LPARAM) -> (f32, f32) {
     let (x, y) = mouse_dip(hwnd, lp);
     (x - SHADOW, y - SHADOW)
@@ -550,7 +550,7 @@ pub fn float_mouse(hwnd: HWND, lp: LPARAM) -> (f32, f32) {
 
 pub const WM_MOUSELEAVE: u32 = 0x02A3;
 
-/// マウスが窓から出た時にWM_MOUSELEAVEを受け取る (なぞっている印を消すため)。
+/// マウスがウィンドウから出た時にWM_MOUSELEAVEを受け取る (なぞっている印を消すため)。
 pub fn track_leave(hwnd: HWND) {
     use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
     let mut t = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
@@ -589,7 +589,7 @@ impl Drag {
     }
 }
 
-/// 窓の位置を設定に覚える・読む ("x,y")。
+/// ウィンドウの位置を設定に覚える・読む ("x,y")。
 pub fn save_pos(key: &str, x: i32, y: i32) {
     crate::settings::set(key, &format!("{x},{y}"));
 }
@@ -645,7 +645,7 @@ pub fn create_edit(parent: HWND, id: usize, multi: bool) -> HWND {
     }
 }
 
-/// 子の窓をDIPの矩形に置く。
+/// 子のウィンドウをDIPの矩形に置く。
 pub fn place_child(child: HWND, r: D2D_RECT_F) {
     let d = dpi_of(child);
     unsafe {
@@ -677,12 +677,12 @@ pub fn set_text(h: HWND, s: &str) {
     }
 }
 
-/// 浮き窓を出す。描き直しても出し直さない印を消す。
+/// 浮きウィンドウを出す。描き直しても出し直さない印を消す。
 pub fn show_float(hwnd: HWND) {
     HIDDEN.with(|h| h.borrow_mut().remove(&(hwnd.0 as isize)));
 }
 
-/// 浮き窓を隠す。以後、描き直しても出さない (WM_MOUSELEAVEなどの描き直しで戻らないように)。
+/// 浮きウィンドウを隠す。以後、描き直しても出さない (WM_MOUSELEAVEなどの描き直しで戻らないように)。
 pub fn hide_float(hwnd: HWND) {
     HIDDEN.with(|h| h.borrow_mut().insert(hwnd.0 as isize));
     unsafe {
@@ -691,7 +691,7 @@ pub fn hide_float(hwnd: HWND) {
 }
 
 thread_local! {
-    /// 隠した浮き窓 (HWNDの値)。描き直しの時のSWP_SHOWWINDOWを止める。
+    /// 隠した浮きウィンドウ (HWNDの値)。描き直しの時のSWP_SHOWWINDOWを止める。
     static HIDDEN: std::cell::RefCell<std::collections::HashSet<isize>> = std::cell::RefCell::new(Default::default());
 }
 
@@ -699,12 +699,12 @@ fn float_hidden(hwnd: HWND) -> bool {
     HIDDEN.with(|h| h.borrow().contains(&(hwnd.0 as isize)))
 }
 
-/// 浮き窓を隠しているか (描き直しで出さないため)。
+/// 浮きウィンドウを隠しているか (描き直しで出さないため)。
 pub fn is_float_hidden(hwnd: HWND) -> bool {
     float_hidden(hwnd)
 }
 
-/// 試験用: クラス名の窓が表示されているか。
+/// 試験用: クラス名のウィンドウが表示されているか。
 pub fn test_visible_class(class: PCWSTR) -> bool {
     unsafe {
         match FindWindowW(class, None) {
@@ -714,7 +714,7 @@ pub fn test_visible_class(class: PCWSTR) -> bool {
     }
 }
 
-/// 試験用: クラス名の窓に、実際のマウスの押し (左ボタン) をDIPの位置で送る。
+/// 試験用: クラス名のウィンドウに、実際のマウスの押し (左ボタン) をDIPの位置で送る。
 pub fn test_click_class(class: PCWSTR, x: f32, y: f32) -> bool {
     let Ok(hwnd) = (unsafe { FindWindowW(class, None) }) else { return false };
     let d = dpi_of(hwnd);
@@ -728,7 +728,7 @@ pub fn test_click_class(class: PCWSTR, x: f32, y: f32) -> bool {
     true
 }
 
-/// 試験用: クラス名の窓にWM_CLOSEを送る (題名の ✕ を押したのと同じ)。
+/// 試験用: クラス名のウィンドウにWM_CLOSEを送る (題名の ✕ を押したのと同じ)。
 pub fn test_close_class(class: PCWSTR) -> bool {
     let Ok(hwnd) = (unsafe { FindWindowW(class, None) }) else { return false };
     unsafe {
@@ -737,7 +737,7 @@ pub fn test_close_class(class: PCWSTR) -> bool {
     true
 }
 
-/// 試験用: クラス名の窓に「マウスが離れた」を送る (描き直しのきっかけ)。
+/// 試験用: クラス名のウィンドウに「マウスが離れた」を送る (描き直しのきっかけ)。
 pub fn test_leave_class(class: PCWSTR) -> bool {
     let Ok(hwnd) = (unsafe { FindWindowW(class, None) }) else { return false };
     unsafe {
@@ -795,7 +795,7 @@ pub fn mac_button(pen: &Pen, f: &IDWriteTextFormat, label: &str, r: D2D_RECT_F, 
     pen.text_center(label, f, r, rgba(0x242424, if enabled { 1.0 } else { 0.35 }));
 }
 
-/// Yu Gothic UIの1行の書式 (Mac版に合わせた大きさの字を窓ごとに作る)。
+/// Yu Gothic UIの1行の書式 (Mac版に合わせた大きさの字をウィンドウごとに作る)。
 pub fn text_format(dw: &IDWriteFactory, size: f32, bold: bool) -> Option<IDWriteTextFormat> {
     unsafe {
         let weight = if bold { DWRITE_FONT_WEIGHT_BOLD } else { DWRITE_FONT_WEIGHT_NORMAL };
@@ -825,7 +825,7 @@ pub fn balloon(title: &str, text: &str) {
     };
     nid.hWnd = hwnd;
     nid.hIcon = crate::langbar::icon(true);
-    // 32ビット版では詰めた構造体なので、いったん手元に写して書く
+    // 32bit版では詰めた構造体なので、いったん手元に写して書く
     fn fill<const N: usize>(src: &str) -> [u16; N] {
         let mut a = [0u16; N];
         for (d, s) in a.iter_mut().take(N - 1).zip(src.encode_utf16()) {

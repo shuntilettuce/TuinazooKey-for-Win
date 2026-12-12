@@ -20,7 +20,7 @@ pub struct Data {
     pub emoji: HashMap<String, Vec<String>>,
     pub kaomoji: HashMap<String, Vec<String>>,
     pub variants: HashMap<char, Vec<char>>,
-    /// 異体字・旧字体の側の字 (候補窓で青く出す字)
+    /// 異体字・旧字体の側の字 (候補ウィンドウで青く出す字)
     pub variant_chars: std::collections::HashSet<char>,
     /// 読み → (小文字, 大文字, 追加形)
     pub letters: HashMap<String, Vec<String>>,

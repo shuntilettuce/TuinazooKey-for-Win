@@ -2,7 +2,7 @@
 //!
 //! 設定: ai_backend (off / openai)、ai_key、ai_model (空ならgpt-4o-mini)、ai_effort (空ならモデルの既定値)、
 //! ai_endpoint (空ならhttps://api.openai.com/v1/chat/completions)。
-//! 通信はWinHTTPで、裏のスレッドで待つ。結果はIMEの窓のスレッドに戻してから呼ぶ。
+//! 通信はWinHTTPで、裏のスレッドで待つ。結果はIMEのウィンドウのスレッドに戻してから呼ぶ。
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -236,7 +236,7 @@ fn ask_blocking(c: &Conf, system: &str, user: &str) -> Result<String, String> {
     }
 }
 
-// ------------------------------------------------------------------ 結果を窓のスレッドへ戻す
+// ------------------------------------------------------------------ 結果をウィンドウのスレッドへ戻す
 
 const WM_AI_DONE: u32 = WM_APP + 21;
 
@@ -278,7 +278,7 @@ unsafe extern "system" fn sink_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
     DefWindowProcW(hwnd, msg, wp, lp)
 }
 
-/// 外部APIに頼む。doneは返事が来たら (この窓のスレッドで) 呼ばれる。
+/// 外部APIに頼む。doneは返事が来たら (このウィンドウのスレッドで) 呼ばれる。
 pub fn ask(system: String, user: String, done: impl FnOnce(Result<String, String>) + 'static) {
     let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let h = sink().0 as isize;

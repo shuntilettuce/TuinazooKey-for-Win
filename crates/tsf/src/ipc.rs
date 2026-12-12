@@ -198,7 +198,7 @@ impl Client {
 /// 本体 (DLLと同じ所のtuinazookey-host.exe) を起こす。起こせたらtrue。
 pub fn spawn_host() -> bool {
     let exe = crate::shared::dll_dir().join("tuinazookey-host.exe");
-    // 32ビットのDLLはx86の中にいるので、一つ上も見る
+    // 32bitのDLLはx86の中にいるので、一つ上も見る
     let exe = if exe.exists() { exe } else { crate::shared::dll_dir().parent().map(|p| p.join("tuinazookey-host.exe")).unwrap_or(exe) };
     if !exe.exists() {
         return false;

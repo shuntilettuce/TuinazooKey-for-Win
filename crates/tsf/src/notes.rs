@@ -1,4 +1,4 @@
-//! 付箋: ちょっとしたメモの窓。打った文は %APPDATA%\TuinazookeyWin\notes.txtに自動で保存する。
+//! 付箋: ちょっとしたメモのウィンドウ。打った文は %APPDATA%\TuinazookeyWin\notes.txtに自動で保存する。
 //!
 //! Mac版と同じ黄色い1枚の付箋 (枠なし。上の帯で動かし、縁で大きさを変える)。字を打つ欄はWindowsのEDIT。
 //! 前の位置を覚えている。
@@ -124,7 +124,7 @@ fn render() {
     });
 }
 
-/// 枠の無い窓 (Mac版の付箋と同じく紙だけ)。前の位置と大きさを覚えている。
+/// 枠の無いウィンドウ (Mac版の付箋と同じく紙だけ)。前の位置と大きさを覚えている。
 fn popup(ex: WINDOW_EX_STYLE) -> Option<HWND> {
     unsafe {
         let wa = ui::work_area(ui::cursor());
@@ -144,7 +144,7 @@ fn popup(ex: WINDOW_EX_STYLE) -> Option<HWND> {
 fn paint(pen: &Pen, vw: f32, vh: f32, hover: Option<Hit>, hits: &mut Hits<Hit>) {
     pen.fill(rect(0.0, 0.0, vw, vh), 0.0, rgba(EDGE, 1.0));
     pen.fill(rect(1.0, 1.0, vw - 1.0, vh - 1.0), 0.0, rgba(PAPER, 1.0));
-    // テープ (半分は窓の外なので、内側だけ描く)
+    // テープ (半分はウィンドウの外なので、内側だけ描く)
     let tl = (vw - 72.0) / 2.0;
     pen.fill(rect(tl, 0.0, tl + 72.0, 7.0), 0.0, rgba(0xc8c4b8, 0.55));
     if let Some(f) = ui::text_format(&pen.dw, 9.0, true) {

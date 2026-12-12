@@ -1,6 +1,6 @@
-//! 候補窓。Direct2DとDirectWriteで描いた半透明の窓 (角丸・影・カラー絵文字)。
+//! 候補ウィンドウ。Direct2DとDirectWriteで描いた半透明のウィンドウ (角丸・影・カラー絵文字)。
 //!
-//! 窓はアプリのスレッドに作り、フォーカスを取らない。行をクリックすると `on_pick` に渡した関数を呼ぶ。
+//! ウィンドウはアプリのスレッドに作り、フォーカスを取らない。行をクリックすると `on_pick` に渡した関数を呼ぶ。
 
 use std::cell::RefCell;
 use windows::core::{w, PCWSTR};
@@ -108,7 +108,7 @@ impl Gfx {
     }
 }
 
-/// 32bitのDIBにDirect2Dで描いて、UpdateLayeredWindowで窓に出す。
+/// 32bitのDIBにDirect2Dで描いて、UpdateLayeredWindowでウィンドウに出す。
 pub fn present(hwnd: HWND, gfx: &Gfx, x: i32, y: i32, w: i32, h: i32, draw: impl FnOnce(&ID2D1DCRenderTarget, f32)) {
     unsafe {
         let screen = GetDC(None);
@@ -213,7 +213,7 @@ pub fn text(rt: &ID2D1DCRenderTarget, l: &IDWriteTextLayout, x: f32, y: f32, c: 
     }
 }
 
-// ------------------------------------------------------------------ 候補窓
+// ------------------------------------------------------------------ 候補ウィンドウ
 
 const SHADOW: f32 = 10.0;
 // 以下はMac版の候補ウインドウをmacOS 13で写して測った値 (docs/mac-ref/cand-textedit.png、MAC-DESIGN.md)
@@ -244,12 +244,12 @@ struct Win {
     hwnd: HWND,
     gfx: Gfx,
     view: CandView,
-    /// 文字の位置 (画面の座標)。窓はこの下に出す
+    /// 文字の位置 (画面の座標)。ウィンドウはこの下に出す
     anchor: RECT,
     hover: Option<usize>,
-    /// 今の窓の大きさ (DIP)
+    /// 今のウィンドウの大きさ (DIP)
     size: (f32, f32),
-    /// 今の窓の画面の矩形 (影を除く)
+    /// 今のウィンドウの画面の矩形 (影を除く)
     screen: RECT,
     on_pick: Option<Box<dyn Fn(usize)>>,
     /// ホイールで頁を送る (true = 次の頁)。変換の候補の時だけ
@@ -258,7 +258,7 @@ struct Win {
 
 /// i番目の候補を選ぶ (クリックと試験から)。
 fn pick_now(i: usize) {
-    // 選んだ後に窓が作り直されることがあるので、関数を取り出してから呼ぶ
+    // 選んだ後にウィンドウが作り直されることがあるので、関数を取り出してから呼ぶ
     let f = WIN.with(|w| w.borrow_mut().as_mut().and_then(|win| win.on_pick.take()));
     if let Some(f) = f {
         f(i);
@@ -283,7 +283,7 @@ thread_local! {
     static VERTICAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// 未確定文字列が縦書きか (縦書きなら、候補窓を列の横に出す)。
+/// 未確定文字列が縦書きか (縦書きなら、候補ウィンドウを列の横に出す)。
 pub fn set_vertical(v: bool) {
     VERTICAL.with(|c| c.set(v));
 }
@@ -439,7 +439,7 @@ fn redraw() {
         let v = &win.view;
         let (start, end) = page_of(v);
         let gfx = &win.gfx;
-        // 大きさを測る。幅は候補全体 (先頭100個) から決める: Mac版と同じく、送っても窓の幅が変わらない
+        // 大きさを測る。幅は候補全体 (先頭100個) から決める: Mac版と同じく、送ってもウィンドウの幅が変わらない
         let mut rows = Vec::new();
         let mut text_w: f32 = 0.0;
         let mut note_w: f32 = 0.0;
@@ -487,7 +487,7 @@ fn redraw() {
         }
         let wa = mi.rcWork;
         let sh = (SHADOW * dpi) as i32;
-        // Mac版: 窓の左端を文字の左端に、上端を行の下から24下に置く
+        // Mac版: ウィンドウの左端を文字の左端に、上端を行の下から24下に置く
         let mut x = a.left - sh;
         let mut y = a.bottom + (24.0 * dpi) as i32 - sh;
         if VERTICAL.with(|c| c.get()) {
@@ -515,7 +515,7 @@ fn redraw() {
         let sel = v.sel;
         present(win.hwnd, gfx, x, y, pw, ph, |rt, _| unsafe {
             let (l, t, r, b) = (SHADOW, SHADOW, SHADOW + inner_w, SHADOW + inner_h);
-            // Mac版の候補ウインドウ: 角の丸み16、地はmacOSの窓の地 (windowBackground) に近い明るい灰色
+            // Mac版の候補ウインドウ: 角の丸み16、地はmacOSのウィンドウの地 (windowBackground) に近い明るい灰色
             card_with(rt, l, t, r, b, MAC_RADIUS, MAC_BG, MAC_LINE);
             // 行の並ぶ所: 縁の1の内側。右にスクロールの帯
             let rows_top = t + 1.0 + PAD - 1.0;

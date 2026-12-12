@@ -18,7 +18,7 @@ mod shared;
 mod toast;
 mod tools;
 
-// TuinazooKeyの道具 (別の窓)
+// TuinazooKeyの道具 (別のウィンドウ)
 mod canvas;
 mod ai;
 mod aipanel;
@@ -91,7 +91,7 @@ pub(crate) fn diag(msg: &str) {
 }
 
 
-/// 道具の窓から、いまフォーカスのある文書に字を入れる。TSFの編集で入れ、できない時だけキー入力として送る。
+/// 道具のウィンドウから、いまフォーカスのある文書に字を入れる。TSFの編集で入れ、できない時だけキー入力として送る。
 pub(crate) fn insert_text(text: &str) {
     if service::insert_at_selection(text) {
         return;
@@ -148,7 +148,7 @@ pub unsafe extern "system" fn DllGetClassObject(rclsid: *const GUID, riid: *cons
 
 #[no_mangle]
 pub extern "system" fn DllCanUnloadNow() -> HRESULT {
-    // 窓やスレッドを持つので、プロセスが終わるまで外さない
+    // ウィンドウやスレッドを持つので、プロセスが終わるまで外さない
     windows::Win32::Foundation::S_FALSE
 }
 
@@ -241,7 +241,7 @@ pub extern "system" fn TzkTestKey(vk: u32, lparam: isize) -> i32 {
     service::test_key(vk, lparam)
 }
 
-/// 試験用: 道具の窓のクラス名。
+/// 試験用: 道具のウィンドウのクラス名。
 fn win_class(name: &str) -> Option<windows::core::PCWSTR> {
     use windows::core::w;
     Some(match name {
@@ -269,7 +269,7 @@ pub unsafe extern "system" fn TzkTestSetting(key: *const u16, value: *const u16)
             shared::apply_preset(p);
         }
     } else if k == "tool!" {
-        // 道具の窓を試す: 「名前 引数…」
+        // 道具のウィンドウを試す: 「名前 引数…」
         let mut it = v.split_whitespace();
         let name = it.next().unwrap_or("");
         let rest: Vec<&str> = it.collect();
@@ -302,7 +302,7 @@ pub unsafe extern "system" fn TzkTestSetting(key: *const u16, value: *const u16)
             "maki-toggle" => maki::toggle(),
             "maki-tool" => maki::test_tool(num(0)),
             "click" => {
-                // 「窓の名前x y」: その窓に実際のマウスの押しを送る
+                // 「ウィンドウの名前x y」: そのウィンドウに実際のマウスの押しを送る
                 if let Some(class) = win_class(rest.first().copied().unwrap_or("")) {
                     let fx = rest.get(1).and_then(|s| s.parse::<f32>().ok()).unwrap_or(0.0);
                     let fy = rest.get(2).and_then(|s| s.parse::<f32>().ok()).unwrap_or(0.0);
@@ -310,7 +310,7 @@ pub unsafe extern "system" fn TzkTestSetting(key: *const u16, value: *const u16)
                 }
             }
             "close" => {
-                // 「窓の名前」: 題名の ✕ を押したのと同じ (WM_CLOSE)
+                // 「ウィンドウの名前」: 題名の ✕ を押したのと同じ (WM_CLOSE)
                 if let Some(class) = win_class(rest.first().copied().unwrap_or("")) {
                     ui::test_close_class(class);
                 }

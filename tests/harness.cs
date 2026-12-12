@@ -1,6 +1,6 @@
 // Tuinazookey の試験: 使っている人の画面のフォーカスを奪わずに動かす。
 //   harness.exe <DLL のパス> <台本> <結果のファイル>
-// 窓は画面の外に、前面に出さずに開く。キーは SendInput ではなく ITfKeystrokeMgr::KeyDown で、この窓の中だけに渡す。
+// ウィンドウは画面の外に、前面に出さずに開く。キーは SendInput ではなく ITfKeystrokeMgr::KeyDown で、このウィンドウの中だけに渡す。
 // 台本の行:
 //   type <英字>         キーを 1 つずつ渡す
 //   key <名前>          SPACE ENTER ESC BACK TAB LEFT RIGHT UP DOWN HOME END DELETE PGUP PGDN F6〜F10 CONVERT 1〜9。shift+ ctrl+ を前に付けられる

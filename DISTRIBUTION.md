@@ -6,8 +6,8 @@ Tuinazookey for Windowsは、macOSの日本語入力azooKey-Desktopの非公式�
 
 `tuinazookey-setup.exe`と、その横に置く次のファイルです。
 
-- `tuinazookey.dll`: 64ビットのアプリ用DLL
-- `x86\tuinazookey.dll`: 32ビットのアプリ用DLL
+- `tuinazookey.dll`: 64bitのアプリ用DLL
+- `x86\tuinazookey.dll`: 32bitのアプリ用DLL
 - `tuinazookey-host.exe`: 辞書・モデル・学習を持つ常駐の本体
 - `assets`: 変換モデル、辞書、表記ゆれ、ライセンス
 - `data`と文書: 同梱データ、`MANUAL.md`、`NOTICE-KanjiVG.txt`、`LICENSE-shuntelligence-engine.txt`
@@ -21,7 +21,7 @@ Tuinazookey for Windowsは、macOSの日本語入力azooKey-Desktopの非公式�
 3. 入力方式の一覧に「Tuinazookey」が加わります。`Win+Space`で切り替えてください
 4. すでに開いているアプリは、開き直すと新しい版になります
 
-インストール先は`C:\Program Files\Tuinazookey`です。32ビットのアプリ用は`x86`の中に入ります。
+インストール先は`C:\Program Files\Tuinazookey`です。32bitのアプリ用は`x86`の中に入ります。
 
 ## 更新
 
@@ -48,7 +48,7 @@ Tuinazookey for Windowsは、macOSの日本語入力azooKey-Desktopの非公式�
 - `notes.txt`・`maki_history.tsv`・`emoji_recent.txt`・`顔文字.txt`: 付箋、巻物の知らせ、最近使った絵文字、自分の顔文字。前の版の`kaomoji.txt`も読みます
 - `custom_table.tsv`・`テキスト加工.tsv`: カスタム入力テーブル、テキスト加工の定義
 - `postal.tsv`: 設定からダウンロードした郵便番号データ
-- `settings_backup.tsv`・`user_dict_backup.tsv`: 設定の窓の「書き出す」で作る写し
+- `settings_backup.tsv`・`user_dict_backup.tsv`: 設定のウィンドウの「書き出す」で作る写し
 
 ## 同梱物とライセンス
 

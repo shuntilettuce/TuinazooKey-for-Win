@@ -4,7 +4,7 @@
 //!   deploy-dev         ビルドしたDLLをdistに置き、HKCUのCOM登録をそこへ向ける (管理者権限は要らない)
 //!   package            配布の一式をdist/packageに作る
 //!   test-ui <台本>     見えない別のデスクトップで試験のアプリ (tests/harness.exe) を動かす
-//!   png <bmp>…         候補窓の書き出し (BMP) をPNGにする
+//!   png <bmp>…         候補ウィンドウの書き出し (BMP) をPNGにする
 
 use std::path::{Path, PathBuf};
 use windows::core::{w, Interface, HSTRING, PCWSTR, PWSTR};
@@ -62,7 +62,7 @@ fn e<T: std::fmt::Display>(x: T) -> String {
 // ------------------------------------------------------------------ アイコン
 
 /// アイコンをMac版の素材 (crates/tsf/res/mac/*.png、mac-assetsで取り出したもの) から作る。
-///   app.ico     アプリ (枡)。入力方式の一覧・アンインストールの項目・窓に出る
+///   app.ico     アプリ (枡)。入力方式の一覧・アンインストールの項目・ウィンドウに出る
 ///   tsu.ico     日本語入力の時 (朱の枠に「つ」)。ai.ico・sumi.icoは同じ形を藍・墨に塗り替えたもの
 ///   alpha.ico   英字の時 (枠に「T」)
 /// Mac版のモードのアイコンは22x16と44x32の横長で、真ん中の正方形に絵がある。そこを切り出して使い、
@@ -82,7 +82,7 @@ fn icons() -> R {
         }
         write_ico(&res.join("app.ico"), &pngs)?;
         std::fs::write(preview.join("app.png"), &pngs.last().unwrap().1).map_err(e)?;
-        // 窓の中に描く用 (DLLに埋め込む)
+        // ウィンドウの中に描く用 (DLLに埋め込む)
         std::fs::write(mac.join("app_256.png"), &pngs.last().unwrap().1).map_err(e)?;
         println!("icon app.ico");
         // 入力モード
@@ -254,7 +254,7 @@ fn mac_assets(args: &[String]) -> R {
 /// Assets.carの絵を取り出す。BOMの木は読まずに、各レンディション (「CTSI」見出し) を順に探す。
 /// 見出しの形 (どれもリトルエンディアン):
 ///   0 'ISTC' / 4版 / 8フラグ / 12幅 / 16高さ / 20倍率 (×100) / 24画素の形 ('BGRA' など) / 28色空間
-///   32更新時刻 / 36レイアウト (u16) / 38 0 / 40名前 (128バイト) / 168 TLVの長さ / 172ビットマップの数
+///   32更新時刻 / 36レイアウト (u16) / 38 0 / 40名前 (128バイト) / 168 TLVの長さ / 172bitマップの数
 ///   176 0 / 180データの長さ / 184 TLV / その後にデータ
 /// データ: 'MLEC' / 4フラグ / 8圧縮の種類 / 12長さ / 16中身。'KCBC' は大きな絵を帯に分けたもの。
 fn car_images(car: &[u8], out: &Path) -> R {
@@ -579,7 +579,7 @@ fn asm_dump(args: &[String]) -> R {
 /// 調べる用: 逆アセンブル全体のrip相対の先に注釈を付けて書き出す。
 ///   asm-annot <逆アセンブル> <Mach-O> <x86-64の部分の先頭 (10進)> <出力>
 /// 先が __objc_selrefsならセレクタ名、__cstringなら文字列、__const・__literalならf64の値を付ける。
-/// Mach-Oの節はLC_SEGMENT_64から読む。selrefsの中身はchained fixupsで、下位36ビットがvmaddrの0x100000000からのずれ。
+/// Mach-Oの節はLC_SEGMENT_64から読む。selrefsの中身はchained fixupsで、下位36bitがvmaddrの0x100000000からのずれ。
 fn asm_annot(args: &[String]) -> R {
     let text = std::fs::read_to_string(args.first().ok_or("逆アセンブル")?).map_err(e)?;
     let bin = std::fs::read(args.get(1).ok_or("Mach-O")?).map_err(e)?;
@@ -800,7 +800,7 @@ fn package() -> R {
     let r = root();
     let top = r.clone();
     let out = r.join("dist/package");
-    // 配る物は必ずここで作り直す (前は作り置きを写していたので、32ビットのDLLだけ古いアイコンのまま配られた)
+    // 配る物は必ずここで作り直す (前は作り置きを写していたので、32bitのDLLだけ古いアイコンのまま配られた)
     for args in [
         &["build", "--release", "-p", "tzk-tsf", "-p", "tuinazookey-setup"][..],
         &["build", "--release", "-p", "tzk-tsf", "--target", "i686-pc-windows-msvc"][..],

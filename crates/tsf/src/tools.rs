@@ -1,4 +1,4 @@
-//! 選んだ文の道具: 計算・単位換算・郵便番号・英語・類語・文字の種類・加工。候補窓に一覧で出し、選んだ形に置き換える。
+//! 選んだ文の道具: 計算・単位換算・郵便番号・英語・類語・文字の種類・加工。候補ウィンドウに一覧で出し、選んだ形に置き換える。
 
 use tzk_core::text::{full_width, half_width, to_hiragana, to_katakana};
 use tzk_core::{Cand, CandView, Key};
@@ -13,7 +13,7 @@ pub struct ToolList {
     pub items: Vec<Cand>,
     pub sel: usize,
     pub title: String,
-    /// 文を選んでいない時の一覧 (道具の窓を開く)。選ぶと置き換えずに窓を開く
+    /// 文を選んでいない時の一覧 (道具のウィンドウを開く)。選ぶと置き換えずにウィンドウを開く
     pub launcher: bool,
 }
 
@@ -127,7 +127,7 @@ impl ToolList {
         ToolList { items: v, sel: 0, title, launcher: false }
     }
 
-    /// 文を選んでいない時: 道具の窓の一覧。
+    /// 文を選んでいない時: 道具のウィンドウの一覧。
     pub fn launcher() -> ToolList {
         let items = LAUNCH.iter().map(|(name, note)| Cand { text: name.to_string(), note: note.to_string(), learned: false, rank: 0 }).collect();
         ToolList { items, sel: 0, title: "道具 (文を選ぶと加工の一覧)".into(), launcher: true }
@@ -164,7 +164,7 @@ impl ToolList {
 
 pub fn close() {}
 
-/// 道具の窓 (名前, 説明)。
+/// 道具のウィンドウ (名前, 説明)。
 pub const LAUNCH: [(&str, &str); 8] = [
     ("絵文字・顔文字", "クリックで入れる"),
     ("巻物", "Ctrlを2回"),

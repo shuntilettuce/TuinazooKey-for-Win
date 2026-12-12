@@ -17,7 +17,7 @@ fn count(path: &std::path::Path) -> usize {
     std::fs::read_to_string(path).map(|s| s.lines().filter(|l| !l.is_empty()).count()).unwrap_or(0)
 }
 
-/// 設定の窓に出す、いまの様子。
+/// 設定のウィンドウに出す、いまの様子。
 pub fn status() -> String {
     if let Some(s) = STATE.lock().ok().and_then(|g| g.clone()) {
         return s;
@@ -40,7 +40,7 @@ fn set(s: Option<String>) {
     }
 }
 
-/// 取ってきて入れ替える (裏で動かす)。doneは終わった時に設定の窓を描き直すため。
+/// 取ってきて入れ替える (裏で動かす)。doneは終わった時に設定のウィンドウを描き直すため。
 pub fn download(done: impl FnOnce() + Send + 'static) {
     set(Some("ダウンロード中...".into()));
     std::thread::spawn(move || {

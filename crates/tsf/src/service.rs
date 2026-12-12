@@ -39,7 +39,7 @@ struct State {
     /// Ctrlを単独で押して離した時刻 (2回続けて押すと巻物)
     ctrl_tap: Option<Instant>,
     ctrl_clean: bool,
-    /// 選択した文の道具の一覧 (候補窓に出している時)
+    /// 選択した文の道具の一覧 (候補ウィンドウに出している時)
     tools: Option<crate::tools::ToolList>,
     /// 最後に分かった未確定文字列の位置 (画面の座標)。確定した後の知らせをここに出す
     last_anchor: Option<RECT>,
@@ -187,13 +187,13 @@ enum Action {
     Cmd(&'static str),
     /// 変換中のCtrl+Shift+E (英語) / Ctrl+Shift+A (シソーラス)
     Extra(bool),
-    /// 候補窓に出している道具の一覧への操作
+    /// 候補ウィンドウに出している道具の一覧への操作
     ToolKey(Key),
     /// 言い換え案・続きのパネルへの数字キー・Esc
     Panel(u32),
     /// 打っている時のCtrl+S: いい感じ変換 (外部API)
     AiConvert,
-    /// 押しっぱなしの繰り返し。何もせずに受け取る (窓の開け閉めが往復しないように)
+    /// 押しっぱなしの繰り返し。何もせずに受け取る (ウィンドウの開け閉めが往復しないように)
     Eat,
 }
 
@@ -264,7 +264,7 @@ impl TextService {
         let shift = down(VK_SHIFT);
         let ctrl = down(VK_CONTROL);
         let alt = down(VK_MENU);
-        // 押しっぱなしの繰り返し (lParamの30ビット目)。窓を開け閉めする動作は繰り返さない
+        // 押しっぱなしの繰り返し (lParamの30bit目)。ウィンドウを開け閉めする動作は繰り返さない
         let repeat = (lp.0 as u32) & (1 << 30) != 0;
         // SendInputで送られた字 (VK_PACKET) はそのままアプリに渡す
         if vk == VK_PACKET.0 as u32 {
@@ -321,13 +321,13 @@ impl TextService {
             _ => {}
         }
         // Mac版のショートカット (Ctrl+Shift+キー)。入力の入切 (open) や、
-        // 打っている途中 (確定前) でも効かせる。打っている間に窓を開けないと使えないため。
+        // 打っている途中 (確定前) でも効かせる。打っている間にウィンドウを開けないと使えないため。
         // ただし変換中などのE (英語)・A (類語) は、候補の追加に使うのでここでは取らない。
         if ctrl && shift {
             let add_to_clause = !empty && matches!(vkk, VK_E | VK_A);
             if !add_to_clause {
                 if let Some(name) = crate::commands::shortcut(vk as u16) {
-                    // 押しっぱなしで窓が開いたり閉じたりしないように、繰り返しでは動かさない
+                    // 押しっぱなしでウィンドウが開いたり閉じたりしないように、繰り返しでは動かさない
                     return if repeat { Action::Eat } else { Action::Cmd(name) };
                 }
             }
@@ -507,7 +507,7 @@ impl TextService {
         Ok(())
     }
 
-    /// 候補窓の行をクリックした。
+    /// 候補ウィンドウの行をクリックした。
     /// 確定した文の校正。誤りらしい所があれば、巻物を開いていれば巻物に、そうでなければ文字の下に知らせる。
     fn proofread(_this: &ComObject<TextService>, committed: &str, before: &str) {
         use crate::settings::bool_of;
@@ -537,7 +537,7 @@ impl TextService {
         }
     }
 
-    /// 編集のセッションの中で、確定した文と未確定文字列を書く。返り値は候補窓を出す位置。
+    /// 編集のセッションの中で、確定した文と未確定文字列を書く。返り値は候補ウィンドウを出す位置。
     unsafe fn write(&self, ec: u32, ctx: &ITfContext, sink: &ITfCompositionSink, commit: Option<&str>, view: &View) -> Result<Option<RECT>> {
         let atoms = self.st.borrow().atoms;
         let prop = ctx.GetProperty(&GUID_PROP_ATTRIBUTE).ok();
@@ -605,7 +605,7 @@ impl TextService {
         if let Some(caret) = sub_range(ec, &r, view.caret, 0) {
             set_caret(ctx, ec, &caret);
         }
-        // 候補窓の位置
+        // 候補ウィンドウの位置
         let mut rect = RECT::default();
         if let (Ok(v), Some(a)) = (ctx.GetActiveView(), sub_range(ec, &r, view.anchor, 1)) {
             let mut clipped = BOOL(0);
@@ -869,7 +869,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
         let act = self.decide(wparam.0 as u32, lparam);
         log(&format!("keydown vk={:#x} ctx={} open={} act={}", wparam.0, pic.is_some(), self.is_open(), act != Action::Pass));
         let me = self.to_object();
-        // 入力先 (ITfContext) が無くても動く物: 入切、ショートカットの窓、数字キーのパネル
+        // 入力先 (ITfContext) が無くても動く物: 入切、ショートカットのウィンドウ、数字キーのパネル
         match act {
             Action::Pass => return Ok(FALSE),
             Action::Open(v) => {
@@ -1058,7 +1058,7 @@ impl TextService {
         let (text, rect) = got.borrow().clone();
         let mut list = crate::tools::ToolList::for_text(&text);
         if list.items.is_empty() {
-            // 文を選んでいなければ、道具の窓の一覧
+            // 文を選んでいなければ、道具のウィンドウの一覧
             list = crate::tools::ToolList::launcher();
         }
         this.st.borrow_mut().tools = Some(list);
@@ -1118,7 +1118,7 @@ impl TextService {
 
     // ---- 言語バーから呼ぶ
 
-    /// 道具の窓を開く (tools::LAUNCHの名前)。
+    /// 道具のウィンドウを開く (tools::LAUNCHの名前)。
     pub fn launch(&self, name: &str) {
         match name {
             "絵文字・顔文字" => crate::emojipick::toggle(self.caret_rect()),
@@ -1197,7 +1197,7 @@ pub fn test_key(vk: u32, lparam: isize) -> i32 {
     }
 }
 
-/// 道具の窓 (絵文字ピッカー・手書き) から、いまフォーカスのある文書のカーソルの所に字を入れる。
+/// 道具のウィンドウ (絵文字ピッカー・手書き) から、いまフォーカスのある文書のカーソルの所に字を入れる。
 /// キー入力を送らずにTSFの編集で入れるので、このIMEが字を入力として拾い直すことがない。入れられなければfalse。
 pub fn insert_at_selection(text: &str) -> bool {
     let Some(me) = CURRENT.with(|c| c.borrow().clone()) else { return false };
@@ -1220,11 +1220,11 @@ pub fn insert_at_selection(text: &str) -> bool {
         }))),
     }
     .into();
-    // 窓のメッセージから呼ぶので、同期の編集は許されない。非同期で頼む
+    // ウィンドウのメッセージから呼ぶので、同期の編集は許されない。非同期で頼む
     unsafe { ctx.RequestEditSession(tid, &s, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE).map(|hr| hr.is_ok()).unwrap_or(false) }
 }
 
-/// 絵文字の窓から: 打ちかけがあれば、それを捨てて字を確定する (読みで探した絵文字に置き換える)。打ちかけが無ければinsert_at_selectionと同じ。
+/// 絵文字のウィンドウから: 打ちかけがあれば、それを捨てて字を確定する (読みで探した絵文字に置き換える)。打ちかけが無ければinsert_at_selectionと同じ。
 pub fn commit_replacing(text: &str) -> bool {
     let Some(me) = CURRENT.with(|c| c.borrow().clone()) else { return false };
     if me.st.borrow().composer.is_empty() {
@@ -1280,7 +1280,7 @@ pub fn caret_anchor() -> Option<RECT> {
 }
 
 /// 巻物のボタンから、選んでいる文に道具を使う (再変換・文字数・英語変換・シソーラス・意味・TEXT加工・付箋)。
-/// 窓のクリックから呼ぶので、非同期の編集を頼み、その中で選んでいる文を読む。
+/// ウィンドウのクリックから呼ぶので、非同期の編集を頼み、その中で選んでいる文を読む。
 pub fn maki_action(name: &'static str) {
     let Some(me) = CURRENT.with(|c| c.borrow().clone()) else {
         crate::maki::notify("入力先の欄が見つかりません。文書の欄をクリックしてから押してください");
@@ -1583,7 +1583,7 @@ unsafe fn before_caret(ctx: &ITfContext, ec: u32, n: i32) -> String {
     String::new()
 }
 
-/// いい感じ変換に失敗した時の警告 (Mac版と同じく「変換に失敗しました」の窓)。
+/// いい感じ変換に失敗した時の警告 (Mac版と同じく「変換に失敗しました」のウィンドウ)。
 fn fail_box(msg: &str) {
     crate::diag(&format!("AI convert failed: {msg}"));
     if crate::ui::test_mode() {

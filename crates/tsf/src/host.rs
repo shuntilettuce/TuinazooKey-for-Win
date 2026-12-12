@@ -26,7 +26,7 @@ pub fn run() -> ! {
     let raw = first.0 as isize;
     std::thread::spawn(move || listen(name, windows::Win32::Foundation::HANDLE(raw as _)));
     std::thread::spawn(idle_watch);
-    // 窓 (巻物など) を持つ時のためのメッセージの輪
+    // ウィンドウ (巻物など) を持つ時のためのメッセージの輪
     unsafe {
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {

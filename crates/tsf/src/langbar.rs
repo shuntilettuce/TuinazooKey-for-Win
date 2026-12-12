@@ -276,7 +276,7 @@ fn items(svc: &TextService) -> Vec<(u32, u32, String)> {
 fn popup(items: &[(u32, u32, String)]) -> Option<u32> {
     use windows::core::HSTRING;
     unsafe {
-        // メニューの持ち主にする見えない窓 (前に出さないと、外を押してもメニューが閉じない)
+        // メニューの持ち主にする見えないウィンドウ (前に出さないと、外を押してもメニューが閉じない)
         let owner = owner_window()?;
         let m = CreatePopupMenu().ok()?;
         for (id, flags, text) in items {

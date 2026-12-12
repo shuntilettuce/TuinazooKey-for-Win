@@ -1,6 +1,6 @@
 //! 巻物・パネル・ポモドーロの音。Mac版は音のファイルを持たず、その場で波形を作ってWAVにして鳴らす。
 //! 波形の作り方はMac版のプログラム (x86-64の部分) を逆アセンブルして読み、同じ計算をここに写した。
-//! どれも22050 Hz・モノラル・16ビット。音量はMac版でNSSoundに渡していた値を波形に掛ける。
+//! どれも22050 Hz・モノラル・16bit。音量はMac版でNSSoundに渡していた値を波形に掛ける。
 
 use std::sync::OnceLock;
 use windows::core::PCWSTR;
@@ -199,7 +199,7 @@ fn cue_index(c: Cue) -> u8 {
     }
 }
 
-/// 標本 (16ビット) をvol% に小さくしたWAV。
+/// 標本 (16bit) をvol% に小さくしたWAV。
 fn scaled(c: Cue, vol: u32) -> Vec<u8> {
     let mut w = data(c).to_vec();
     let start = w.windows(4).take(200).position(|x| x == b"data").map(|i| i + 8).unwrap_or(44);

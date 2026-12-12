@@ -6,7 +6,7 @@ Rustのワークスペースです。道具も試験の手順もRustで書きま
 
 | クレート | 中身 |
 |-|-|
-| `crates/tsf` | 入力方式の本体 (`tuinazookey.dll`)と常駐の本体`tuinazookey-host.exe` (`src/host.rs`、`src/bin/tuinazookey-host.rs`)。TSFのテキストサービス、言語バー、候補窓、道具の窓 |
+| `crates/tsf` | 入力方式の本体 (`tuinazookey.dll`)と常駐の本体`tuinazookey-host.exe` (`src/host.rs`、`src/bin/tuinazookey-host.rs`)。TSFのテキストサービス、言語バー、候補ウィンドウ、道具のウィンドウ |
 | `crates/core` | Windowsに依らない部分: 打鍵とかな、変換の状態、学習、候補の組み立て、計算・日付・校正・意味・プリセット。本体とDLLのやりとりの形は`wire.rs` |
 | `crates/kkc` | 変換エンジンshuntelligence Open v2 (C++)の組み込み。ENGINE.mdを見る |
 | `crates/setup` | インストールとアンインストールのプログラム (`tuinazookey-setup.exe`) |
@@ -14,23 +14,23 @@ Rustのワークスペースです。道具も試験の手順もRustで書きま
 
 `crates/tsf/src`の主なファイル:
 
-- `service.rs`: テキストサービス。キーの判断 (`decide`)、未確定の文の編集、道具の窓を開く
+- `service.rs`: テキストサービス。キーの判断 (`decide`)、未確定の文の編集、道具のウィンドウを開く
 - `commands.rs`: 入力メニューの項目とCtrl+Shiftのショートカットを名前で動かす
 - `shared.rs`: エンジン・データ・学習をプロセスで共有する。設定から変換の設定 (`config`)を作る
 - `ipc.rs`: 名前付きパイプ
 - `session.rs`: 変換を本体に頼む窓口。頼めない時はこのプロセスで変換
 - `host.rs`: 常駐の本体 (`tuinazookey-host.exe`)
 - `settings.rs`: 設定ファイルの読み書き。ほかのアプリで変えた設定も300msごとに見て読み直す
-- `candwin.rs`: 候補窓 (層の窓にDirect2D)。`panel.rs`: 意味パネルと知らせ。`attrs.rs`: 未確定の文の下線
-- `ui.rs`: 道具の窓が共通に使う描き方 (筆・字の形・普通の窓・浮き窓・当たり判定・試験の絵)
-- 道具の窓: `prefs.rs`設定、`maki.rs`巻物、`pomodoro.rs`、`toranomaki.rs`虎の巻、`tips.rs`こつ、`canvas.rs`手書き、`notes.rs`付箋、`dictui.rs`単語の登録、`emojipick.rs`絵文字、`textproc.rs`テキスト加工、`tableui.rs`カスタム入力テーブル、`aipanel.rs`言い換えと続き、`modeind.rs`入力モードの印、`toast.rs`知らせの札
+- `candwin.rs`: 候補ウィンドウ (層のウィンドウにDirect2D)。`panel.rs`: 意味パネルと知らせ。`attrs.rs`: 未確定の文の下線
+- `ui.rs`: 道具のウィンドウが共通に使う描き方 (筆・字の形・普通のウィンドウ・浮きウィンドウ・当たり判定・試験の絵)
+- 道具のウィンドウ: `prefs.rs`設定、`maki.rs`巻物、`pomodoro.rs`、`toranomaki.rs`虎の巻、`tips.rs`こつ、`canvas.rs`手書き、`notes.rs`付箋、`dictui.rs`単語の登録、`emojipick.rs`絵文字、`textproc.rs`テキスト加工、`tableui.rs`カスタム入力テーブル、`aipanel.rs`言い換えと続き、`modeind.rs`入力モードの印、`toast.rs`知らせの札
 - `ai.rs`: 外部APIとのやりとり。`sound.rs`: 音。`recognize.rs`: 手書きの字の照合。`postal.rs`: 郵便番号
 - `langbar.rs`: 言語バーのアイコンとメニュー
 
-窓の作り方は2種:
+ウィンドウの作り方は2種:
 
-- 浮き窓 (候補窓・巻物・ポモドーロ・虎の巻・手書き・絵文字・テキスト加工・言い換え・意味パネル・知らせの札・入力モードの印): `WS_EX_NOACTIVATE`の層の窓。フォーカスを取らないので、打っている文書はフォーカスを持ったまま。字は`insert_text`でTSFの編集として入れる
-- 普通の窓 (設定・付箋・単語の登録・カスタム入力テーブル): 題名つき。字を打つ欄はWindowsのEDITで、周りをDirect2Dで描く
+- 浮きウィンドウ (候補ウィンドウ・巻物・ポモドーロ・虎の巻・手書き・絵文字・テキスト加工・言い換え・意味パネル・知らせの札・入力モードの印): `WS_EX_NOACTIVATE`の層のウィンドウ。フォーカスを取らないので、打っている文書はフォーカスを持ったまま。字は`insert_text`でTSFの編集として入れる
+- 普通のウィンドウ (設定・付箋・単語の登録・カスタム入力テーブル): 題名つき。字を打つ欄はWindowsのEDITで、周りをDirect2Dで描く
 
 ## ビルド
 
@@ -41,7 +41,7 @@ $env:CARGO_TARGET_DIR="$PWD\target"
 cargo build -p tzk-tsf --release
 ```
 
-32ビットのアプリ用は`--target i686-pc-windows-msvc`を足します。
+32bitのアプリ用は`--target i686-pc-windows-msvc`を足します。
 
 ## xtask
 
@@ -52,7 +52,7 @@ cargo build -p tzk-tsf --release
 | `deploy-dev` | 作ったDLLと本体を`dist`に写し、この利用者(HKCU)の登録をそこへ向ける。使用中のDLLは名前を変えてよける。HKCUの登録はHKLMより優先されるので、インストールした版に戻す時は`tuinazookey-setup.exe`を実行する (開発用の登録を消す) |
 | `test-ui <台本>` | 見えないデスクトップで試験のアプリを動かし、台本どおりに打って確かめる。使っている人のフォーカスを取らない |
 | `png <bmp>…` | 試験の絵(BMP)をPNGにする |
-| `package` | `dist\package`に配布物を作る(64/32ビットのDLL、インストールのプログラム、本体、assets、data、文書) |
+| `package` | `dist\package`に配布物を作る(64/32bitのDLL、インストールのプログラム、本体、assets、data、文書) |
 | `icons` | `crates\tsf\res\mac`のMac版の絵から、アイコン (`crates\tsf\res\*.ico`)と埋め込み用の絵を作る |
 | `mac-assets <Resources> <出力>` | Mac版の`.app\Contents\Resources`から、icns・tiff・Assets.car (LZFSEとdeepmap2)の絵をPNGで取り出す。deepmap2の読み方はcarfile-go (MIT)に倣った |
 | `import-tables` | Mac版の文字列からローマ字の表を取り出し、`crates\core\data\romaji_tables.tsv`に書く |
@@ -69,8 +69,8 @@ cargo build -p tzk-tsf --release
 - 単体: `cargo test --release -p tzk-core -p tzk-tsf`
 - 画面: `xtask test-ui basic.txt` (台本は`tests\*.txt`)。台本の命令:
   - `type 文字`、`key [shift+][ctrl+][alt+]名前`、`keyrepeat [修飾+]名前` (押しっぱなしの繰り返し)、`expect 期待する文`、`show`、`clear`、`settext`、`selectall`、`wait ミリ秒`
-  - `set キー 値`: 設定を変える。特別なキー: `preset!`・`table!`・`picker!`・`cand!` (候補のクリック)・`prefs!` (設定の窓)・`tool!` (道具の窓)
-- 環境変数`TZK_SNAP_DIR`を付けると、窓を画面の外に出し、描くたびに絵をBMPで書き出す。普通の窓の絵には子のEDITは写らない
+  - `set キー 値`: 設定を変える。特別なキー: `preset!`・`table!`・`picker!`・`cand!` (候補のクリック)・`prefs!` (設定のウィンドウ)・`tool!` (道具のウィンドウ)
+- 環境変数`TZK_SNAP_DIR`を付けると、ウィンドウを画面の外に出し、描くたびに絵をBMPで書き出す。普通のウィンドウの絵には子のEDITは写らない
 - 試験ごとに`TZK_USER_DIR`で設定と学習を別の場所にする
 - 試すDLLは`dist\tuinazookey.dll`。環境変数`TZK_DLL`で、登録してあるDLL (インストール後の`C:\Program Files\Tuinazookey\tuinazookey.dll`など)を指せる。登録していないDLLを渡すと、TSFは登録先のDLLを使うので台本は空振りする
 
@@ -81,7 +81,7 @@ cargo build -p tzk-tsf --release
 `tuinazookey-setup.exe`は利用者の権限で動き、管理者の部分だけ自分を管理者で開き直します。
 
 1. この利用者に残った開発用の登録(HKCU)を消す
-2. 管理者で`C:\Program Files\Tuinazookey`に写し、64ビットと32ビットの`regsvr32`を走らせ、アンインストールの項目を書く
+2. 管理者で`C:\Program Files\Tuinazookey`に写し、64bitと32bitの`regsvr32`を走らせ、アンインストールの項目を書く
 3. 利用者で入力方式の一覧に加える (`InstallLayoutOrTip`)
 
 `--uninstall`で外します。`--quiet`で確認を出しません。記録は`%TEMP%\tuinazookey-setup.log`です。

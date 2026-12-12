@@ -140,7 +140,7 @@ pub const THESAURUS_NOTE: &str = "シソーラス ▶";
 pub struct Cand {
     pub text: String,
     pub note: String,
-    /// 学習した語 (候補窓に「学習」の札を付け、Ctrl+Deleteで忘れられる)
+    /// 学習した語 (候補ウィンドウに「学習」の札を付け、Ctrl+Deleteで忘れられる)
     pub learned: bool,
     /// 順位の段 (Ctrl+Shift+↑↓。正で上げる)
     pub rank: i32,
@@ -179,7 +179,7 @@ pub struct CandView {
     /// 見えている先頭の行
     pub top: usize,
     pub page_size: usize,
-    /// 候補窓の見出し (予測・文節の読み など)
+    /// 候補ウィンドウの見出し (予測・文節の読み など)
     pub title: String,
     /// 下の帯に出す知らせ (順位を変えた時など。空なら案内)
     pub foot: String,
@@ -192,7 +192,7 @@ pub struct View {
     pub spans: Vec<Span>,
     pub caret: usize,
     pub cands: Option<CandView>,
-    /// 候補窓を、いま選んでいる文節の先頭 (UTF-16) に合わせる
+    /// 候補ウィンドウを、いま選んでいる文節の先頭 (UTF-16) に合わせる
     pub anchor: usize,
     /// 打ちかけの読み (巻物などに出す)
     pub reading: String,
@@ -208,7 +208,7 @@ struct Clause {
     surface: String,
     cands: Option<Vec<Cand>>,
     sel: usize,
-    /// 候補窓に見えている先頭 (Mac版と同じく、選んだ行が見えるように1行ずつずらす)
+    /// 候補ウィンドウに見えている先頭 (Mac版と同じく、選んだ行が見えるように1行ずつずらす)
     top: usize,
 }
 
@@ -229,7 +229,7 @@ pub struct Composer {
     live: Option<String>,
     /// liveを作った時の読み (ライブ変換の安定化に使う)
     live_kana: String,
-    /// 候補窓の下の帯に出す知らせ (次のキーで消す)
+    /// 候補ウィンドウの下の帯に出す知らせ (次のキーで消す)
     foot: String,
     conv: Option<Conv>,
     commit: Option<String>,
@@ -737,7 +737,7 @@ impl Composer {
         self.live = None;
     }
 
-    /// 選んだ候補が候補窓に見えるように、見えている先頭をずらす (Mac版と同じく1行ずつ)。
+    /// 選んだ候補が候補ウィンドウに見えるように、見えている先頭をずらす (Mac版と同じく1行ずつ)。
     fn follow(&mut self, page: usize) {
         if let Some(conv) = self.conv.as_mut() {
             for cl in conv.clauses.iter_mut() {

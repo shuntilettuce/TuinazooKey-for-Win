@@ -540,7 +540,7 @@ fn mark_stamps(s: (Stamp, Stamp, String, bool)) {
 
 static LAST: Mutex<Option<(Stamp, Stamp, String, bool)>> = Mutex::new(None);
 
-/// 本体の側: ほかのプロセス (設定の窓など) で変えた辞書とモデルを取り込む。
+/// 本体の側: ほかのプロセス (設定のウィンドウなど) で変えた辞書とモデルを取り込む。
 fn sync_files() {
     let now = file_stamps();
     let mut g = LAST.lock().unwrap_or_else(|p| p.into_inner());

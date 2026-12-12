@@ -1,7 +1,7 @@
 //! 設定の読み書き (%APPDATA%\TuinazookeyWin\settings.tsv、1行に「キーTAB値」)。
 //!
 //! 設定はプロセスの中で共有し、ファイルが変わったら読み直す (別のアプリで変えた設定も届く)。
-//! 設定の窓はprefs.rs。
+//! 設定のウィンドウはprefs.rs。
 
 use std::collections::HashMap;
 
@@ -146,7 +146,7 @@ pub fn backup_load() -> bool {
 
 
 
-/// 設定の窓を開く・閉じる。
+/// 設定のウィンドウを開く・閉じる。
 pub fn toggle() {
     crate::prefs::toggle();
 }

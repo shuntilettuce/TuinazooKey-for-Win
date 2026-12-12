@@ -2,7 +2,7 @@
 //!
 //! 「＋ 追加」で上に 単語・読み・品詞 の欄が出て、「完了」(かEnter) で登録する。表の行の鉛筆で直し、ごみ箱で消す。
 //! 動詞と形容詞は活用した形も一緒に登録する。中身は %APPDATA%\TuinazookeyWin\user_dict.tsv (読みTAB単語TAB品詞)。
-//! Mac版の「ヒント」と「そのほかの単語の順位」はWindows版に無い (順位は候補の窓でCtrl+Shift+↑↓)。
+//! Mac版の「ヒント」と「そのほかの単語の順位」はWindows版に無い (順位は候補のウィンドウでCtrl+Shift+↑↓)。
 
 use std::cell::RefCell;
 use tzk_core::store::UserWord;
@@ -19,7 +19,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use crate::ui::{self, rect, rgba, Hits, Pen, Surface};
 
 const CLASS: PCWSTR = w!("TzkDictWindow");
-// Mac版の窓で測った値
+// Mac版のウィンドウで測った値
 const W: f32 = 600.0;
 const H: f32 = 460.0;
 const TOP: f32 = 6.0;

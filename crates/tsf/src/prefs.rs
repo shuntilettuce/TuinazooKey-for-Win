@@ -1,4 +1,4 @@
-//! 設定の窓。Mac版の設定画面 (macOS 13の仮想マシンで撮った画面) に合わせた形:
+//! 設定のウィンドウ。Mac版の設定画面 (macOS 13の仮想マシンで撮った画面) に合わせた形:
 //! 上に「基本・カスタマイズ・詳細設定」のタブ、その下に見出しと灰色の枠、枠の中に1行ずつ設定を並べる。
 //!
 //! 行の右端の部品: スイッチ・選ぶ (押すと一覧のメニュー)・数の上げ下げ・ボタン。変えるとすぐ効く。
@@ -375,7 +375,7 @@ fn flat(section: usize) -> Option<(usize, usize)> {
     None
 }
 
-// ------------------------------------------------------------------ 窓の状態
+// ------------------------------------------------------------------ ウィンドウの状態
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Hit {
@@ -575,7 +575,7 @@ fn dict_count() -> usize {
     crate::shared::user_words().len()
 }
 
-/// 窓の中身を描く (描き先は窓でも、試験の絵でもよい)。
+/// ウィンドウの中身を描く (描き先はウィンドウでも、試験の絵でもよい)。
 fn paint(st: &mut Prefs, pen: &Pen, vw: f32, vh: f32) {
     if st.fonts.is_none() {
         st.fonts = Fonts::new(pen.dw);
@@ -1234,7 +1234,7 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
     }
 }
 
-/// 窓を閉じる (このIMEが外れる時)。
+/// ウィンドウを閉じる (このIMEが外れる時)。
 pub fn destroy() {
     let h = P.with(|p| p.borrow().as_ref().map(|s| s.hwnd));
     if let Some(h) = h {

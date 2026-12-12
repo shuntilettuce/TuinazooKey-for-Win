@@ -2,7 +2,7 @@
 //!
 //!   tuinazookey-setup.exe              この実行ファイルの横にある一式をC:\Program Files\Tuinazookeyに入れる
 //!   tuinazookey-setup.exe --uninstall  取り除く (設定と学習 %APPDATA%\TuinazookeyWinは残す)
-//!   --quiet                            終わりの知らせの窓を出さない
+//!   --quiet                            終わりの知らせのウィンドウを出さない
 //!
 //! 管理者の権限が要る部分 (Program Filesへの書き込み・COMとTSFの登録) は、自分を管理者として起動し直して行う。
 //! ユーザーごとの部分 (開発用のHKCUの登録を消す・入力方式の一覧に足す) は、起動したユーザーのまま行う。
