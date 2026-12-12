@@ -8,46 +8,46 @@ Tuinazookey for Windowsは、macOSの日本語入力TuinazooKey (azooKey-Desktop
 
 - `tuinazookey.dll`: 各アプリが読み込むDLL
 - `tuinazookey-host.exe`: 辞書・モデル・学習を持つ常駐の本体
-- DLLと本体は名前付きパイプでつながる
-- 本体に頼めない時はDLLの中で変換する
-- 設定と学習は`%APPDATA%\TuinazookeyWin`に置く
+- DLLと本体は名前付きパイプでつながります
+- 本体に頼めない時はDLLの中で変換します
+- 設定と学習は`%APPDATA%\TuinazookeyWin`に置きます
 
-## 導入
+## インストール
 
-1. Releaseの`tuinazookey-setup.exe`を実行する
-2. 管理者の確認が出たら「はい」を押す
-3. 入力方式の一覧に「Tuinazookey」が加わる。`Win+Space`などで切り替える
+1. Releaseの`tuinazookey-setup.exe`を実行してください
+2. 管理者の確認が出たら「はい」を押してください
+3. 入力方式の一覧に「Tuinazookey」が加わります。`Win+Space`などで切り替えてください
 
-`C:\Program Files\Tuinazookey`に入る。アンインストールと配布物の説明はDISTRIBUTION.mdを見る。
+`C:\Program Files\Tuinazookey`に入ります。アンインストールと配布物の説明はDISTRIBUTION.mdをご覧ください。
 
 ## 動作環境
 
 - Windows10/11の64ビット版
-- 32ビットのアプリでも使える
+- 32ビットのアプリでも使えます
 
 ## ユーザーマニュアル
 
-MANUAL.mdを見る。
+MANUAL.mdをご覧ください。
 
 ## ビルド
 
-DEVELOP.mdの手順に従う。モデルと辞書はリポジトリに入っていない。Releaseから取って`assets`に置く。
+DEVELOP.mdの手順に従ってください。モデルと辞書はリポジトリに入っていません。Releaseから取って`assets`に置いてください。
 
 ```powershell
 $env:CARGO_TARGET_DIR="$PWD\target"
 cargo build --release -j 4
 ```
 
-入力方式と本体だけを作る時は`cargo build -p tzk-tsf --release`。32ビットのアプリ用DLLは`cargo build -p tzk-tsf --release --target i686-pc-windows-msvc`。
+入力方式と本体だけを作る時は`cargo build -p tzk-tsf --release`、32ビットのアプリ用DLLは`cargo build -p tzk-tsf --release --target i686-pc-windows-msvc`です。
 
 ## ライセンス
 
-MIT License。`LICENSE`を見る。同梱データのライセンスは`NOTICE.md`にまとめた。
+MIT Licenseです。`LICENSE`をご覧ください。同梱データのライセンスは`NOTICE.md`にまとめました。
 
 ## 文書
 
 - `MANUAL.md`: 使い方
-- `DISTRIBUTION.md`: 配布物、導入、更新、アンインストール、設定と学習の置き場所、既知の制限
+- `DISTRIBUTION.md`: 配布物、インストール、更新、アンインストール、設定と学習の置き場所、既知の制限
 - `DEVELOP.md`: 開発とビルド
 - `ENGINE.md`: 変換エンジン
 - `NOTICE.md`: 同梱物のライセンス

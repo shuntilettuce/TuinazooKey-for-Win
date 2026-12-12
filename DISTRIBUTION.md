@@ -16,24 +16,24 @@ Tuinazookey for Windowsは、macOSの日本語入力azooKey-Desktopの非公式�
 
 ## インストール
 
-1. `tuinazookey-setup.exe`を実行する
-2. 管理者の確認が出たら「はい」を押す
-3. 入力方式の一覧に「Tuinazookey」が加わる。`Win+Space`で切り替える
-4. すでに開いているアプリは、開き直すと新しい版になる
+1. `tuinazookey-setup.exe`を実行してください
+2. 管理者の確認が出たら「はい」を押してください
+3. 入力方式の一覧に「Tuinazookey」が加わります。`Win+Space`で切り替えてください
+4. すでに開いているアプリは、開き直すと新しい版になります
 
 インストール先は`C:\Program Files\Tuinazookey`です。32ビットのアプリ用は`x86`の中に入ります。
 
 ## 更新
 
-1. 新しい版の`tuinazookey-setup.exe`を実行する
-2. すでに開いているアプリを開き直す
+1. 新しい版の`tuinazookey-setup.exe`を実行してください
+2. すでに開いているアプリを開き直してください
 
 セットアップは常駐の本体`tuinazookey-host.exe`を止めてから、DLL・本体・`assets`・`data`・文書を置き換えます。先に旧版を外す必要はありません。設定と学習は`%APPDATA%\TuinazookeyWin`に残ります。
 
 ## アンインストール
 
-1. Windowsの「設定 → アプリ」で「Tuinazookey 日本語入力」を外す
-2. または`tuinazookey-setup.exe --uninstall`を実行する
+1. Windowsの「設定 → アプリ」で「Tuinazookey 日本語入力」を外してください
+2. または`tuinazookey-setup.exe --uninstall`を実行してください
 
 `C:\Program Files\Tuinazookey`を消します。設定と学習`%APPDATA%\TuinazookeyWin`は残ります。残った設定と学習も消す時は、アプリを閉じてからそのフォルダを消します。セットアップはこのフォルダを消しません。
 
