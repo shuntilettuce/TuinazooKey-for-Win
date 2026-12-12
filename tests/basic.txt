@@ -1,0 +1,29 @@
+wait 1500
+type kyouhaiitenkidesu
+expect 今日はいい天気です
+key ENTER
+expect 今日はいい天気です
+clear
+type hashi
+key SPACE
+show
+key SPACE
+key SPACE
+key ENTER
+show
+clear
+type watashinonamaehanakanodesu
+key SPACE
+key RIGHT
+key SPACE
+show
+key ESC
+key ESC
+show
+key ESC
+expect 
+type kanji
+key F10
+expect kanji
+key ENTER
+expect kanji

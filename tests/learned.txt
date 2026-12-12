@@ -1,0 +1,20 @@
+# 学習した語に「学習」の札 (Mac 版の形)。Ctrl+Delete で忘れる
+type neko
+key SPACE
+key SPACE
+key ENTER
+clear
+type neko
+key SPACE
+key SPACE
+key UP
+wait 300
+key ctrl+DELETE
+key ESC
+key ESC
+key ESC
+clear
+type neko
+key SPACE
+key ENTER
+expect 猫

@@ -1,0 +1,30 @@
+﻿wait 800
+type kyou
+wait 300
+set tool! maki 1
+wait 300
+set tool! vis maki
+set tool! click maki 966 33
+wait 300
+set tool! vis maki
+set tool! leave maki
+wait 400
+set tool! vis maki
+set tool! tora
+wait 300
+set tool! vis tora
+set tool! click tora 296 23
+wait 300
+set tool! vis tora
+set tool! leave tora
+wait 400
+set tool! vis tora
+set tool! hand-stroke 31,131 231,131
+wait 300
+set tool! vis hand
+set tool! click hand 243 23
+wait 300
+set tool! vis hand
+set tool! leave hand
+wait 400
+set tool! vis hand

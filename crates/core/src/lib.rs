@@ -1,0 +1,23 @@
+//! Tuinazookey for Windowsの入力の芯。TSFに依存しない部分 (ローマ字・変換・候補・学習・同梱データ)。
+
+pub mod wire;
+pub mod calc;
+pub mod compose;
+pub mod conjugate;
+pub mod data;
+pub mod dates;
+pub mod extras;
+pub mod pos;
+pub mod keymap;
+pub mod meaning;
+pub mod preset;
+pub mod proofread;
+pub mod romaji;
+pub mod store;
+pub mod text;
+
+pub use compose::{Cand, CandView, Composer, Config, Key, Mods, Services, Span, SpanKind, View};
+pub use tzk_kkc::Engine;
+
+#[cfg(test)]
+mod tests;

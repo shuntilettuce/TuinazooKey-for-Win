@@ -1,0 +1,8 @@
+# 意味パネル (Mac 版の形): 候補で止まると、横に意味が出る
+type neko
+key SPACE
+key SPACE
+key UP
+wait 1500
+key ENTER
+expect 猫

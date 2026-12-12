@@ -1,0 +1,10 @@
+﻿wait 1200
+type neko
+wait 400
+set tool! maki 1
+wait 300
+set tool! maki-tool 11
+wait 500
+key ENTER
+wait 300
+expect 猫

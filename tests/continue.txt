@@ -1,0 +1,15 @@
+﻿wait 1200
+type a
+key BACK
+set ai_backend openai
+settext 今日は雨だった。
+key ctrl+shift+ENTER
+wait 900
+set tool! vis aipanel
+set tool! close aipanel
+wait 400
+type kyou
+wait 300
+key ctrl+shift+ENTER
+wait 900
+set tool! vis aipanel

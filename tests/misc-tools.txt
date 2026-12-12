@@ -1,0 +1,47 @@
+﻿# 道具の一覧: 選んだ文の置き換えや計算を並べる
+wait 1200
+# 日付
+type ashita
+key ENTER
+expect 明日
+clear
+# 単位換算 (選んだ文を道具の一覧で置き換える)
+settext 1インチ
+selectall
+key ctrl+shift+J
+wait 400
+set cand! 0
+wait 400
+expect 2.54センチ
+# 類語と英語 (猫 → 英語が先、類語が続く)
+clear
+settext 猫
+selectall
+key ctrl+shift+J
+wait 400
+set cand! 0
+wait 400
+expect cat
+# 文字数: 選んだ文の数を巻物に出す
+clear
+settext ねこねこ
+selectall
+key ctrl+shift+L
+wait 400
+expect ねこねこ
+# 付箋へ移動: 選んだ文が文書から消える
+clear
+settext ねこ
+selectall
+key ctrl+shift+0
+wait 400
+expect
+# 再変換: 文字は元のまま
+clear
+settext きょうはいいてんき
+selectall
+key ctrl+shift+R
+wait 600
+key ENTER
+wait 300
+expect 今日はいい天気

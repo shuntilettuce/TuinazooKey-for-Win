@@ -1,0 +1,16 @@
+﻿# 打っている途中 (確定前) に巻物のボタンを使う
+wait 1200
+type tenki
+wait 400
+set tool! maki 1
+wait 300
+# 文字数: 確定前の文を数える (巻物に「2字」)
+set tool! maki-tool 2
+wait 400
+# 英語変換: その文節に英語の候補が入る
+set tool! maki-tool 5
+wait 500
+expect weather
+key ENTER
+wait 300
+expect weather

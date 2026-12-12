@@ -1,0 +1,13 @@
+﻿wait 800
+key ctrl+shift+X
+wait 500
+set tool! vis tora
+keyrepeat ctrl+shift+X
+wait 500
+set tool! vis tora
+key ctrl+shift+X
+wait 500
+set tool! vis tora
+type k
+wait 500
+set tool! vis tora

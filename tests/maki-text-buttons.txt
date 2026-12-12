@@ -1,0 +1,55 @@
+﻿wait 1200
+# 2 文字数
+settext ねこねこ
+selectall
+set tool! maki 1
+wait 300
+set tool! maki-tool 2
+wait 500
+# 4 再変換
+settext きょうはいいてんき
+selectall
+set tool! maki 1
+wait 300
+set tool! maki-tool 4
+wait 700
+key ENTER
+wait 300
+show
+clear
+# 5 英語変換 (選んだ語)
+settext 猫
+selectall
+set tool! maki 1
+wait 300
+set tool! maki-tool 5
+wait 500
+set cand! 0
+wait 400
+show
+clear
+# 6 シソーラス (選んだ語)
+settext 猫
+selectall
+set tool! maki 1
+wait 300
+set tool! maki-tool 6
+wait 500
+set cand! 0
+wait 400
+show
+clear
+# 7 意味
+settext 猫
+selectall
+set tool! maki 1
+wait 300
+set tool! maki-tool 7
+wait 800
+# 11 付箋に送る
+settext ねこ
+selectall
+set tool! maki 1
+wait 300
+set tool! maki-tool 11
+wait 500

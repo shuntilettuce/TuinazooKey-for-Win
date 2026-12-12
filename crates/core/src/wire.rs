@@ -1,0 +1,247 @@
+//! 常駐の本体 (tuinazookey-host.exe) とアプリの中のDLLがやりとりする形。
+//!
+//! 1通 = 長さ (u32 LE) + 中身。中身は先頭1バイトが種類で、あとは下のWriterで詰めた値。
+//! 依存を増やさないため、決まった型だけを手で詰める。
+
+use crate::compose::{Cand, CandView, Key, Mods, Span, SpanKind, View};
+
+/// やりとりの版。DLLと本体で違えば、DLLは自分の中で変換する (古い本体が残っていても壊れない)。
+pub const PROTO: u32 = 1;
+
+#[derive(Default)]
+pub struct Writer(pub Vec<u8>);
+
+impl Writer {
+    pub fn u8(&mut self, v: u8) -> &mut Self {
+        self.0.push(v);
+        self
+    }
+    pub fn u32(&mut self, v: u32) -> &mut Self {
+        self.0.extend_from_slice(&v.to_le_bytes());
+        self
+    }
+    pub fn i32(&mut self, v: i32) -> &mut Self {
+        self.u32(v as u32)
+    }
+    pub fn bool(&mut self, v: bool) -> &mut Self {
+        self.u8(v as u8)
+    }
+    pub fn str(&mut self, s: &str) -> &mut Self {
+        self.u32(s.len() as u32);
+        self.0.extend_from_slice(s.as_bytes());
+        self
+    }
+    pub fn opt_str(&mut self, s: Option<&str>) -> &mut Self {
+        match s {
+            Some(s) => self.u8(1).str(s),
+            None => self.u8(0),
+        }
+    }
+    pub fn key(&mut self, k: Key) -> &mut Self {
+        let (tag, v) = match k {
+            Key::Char(c) => (0, c as u32),
+            Key::Space => (1, 0),
+            Key::Enter => (2, 0),
+            Key::Backspace => (3, 0),
+            Key::Delete => (4, 0),
+            Key::Escape => (5, 0),
+            Key::Left => (6, 0),
+            Key::Right => (7, 0),
+            Key::Up => (8, 0),
+            Key::Down => (9, 0),
+            Key::Home => (10, 0),
+            Key::End => (11, 0),
+            Key::PageUp => (12, 0),
+            Key::PageDown => (13, 0),
+            Key::Tab => (14, 0),
+            Key::F(n) => (15, n as u32),
+        };
+        self.u8(tag).u32(v)
+    }
+    pub fn mods(&mut self, m: Mods) -> &mut Self {
+        self.u8(m.shift as u8 | (m.ctrl as u8) << 1)
+    }
+    fn cand(&mut self, c: &Cand) -> &mut Self {
+        self.str(&c.text).str(&c.note).bool(c.learned).i32(c.rank)
+    }
+    pub fn view(&mut self, v: &View) -> &mut Self {
+        self.str(&v.text).u32(v.spans.len() as u32);
+        for s in &v.spans {
+            let k = match s.kind {
+                SpanKind::Input => 0,
+                SpanKind::Converted => 1,
+                SpanKind::Focus => 2,
+            };
+            self.u32(s.start as u32).u32(s.len as u32).u8(k);
+        }
+        self.u32(v.caret as u32);
+        match &v.cands {
+            Some(c) => {
+                self.u8(1).u32(c.items.len() as u32);
+                for it in &c.items {
+                    self.cand(it);
+                }
+                self.u32(c.sel as u32).u32(c.top as u32).u32(c.page_size as u32).str(&c.title).str(&c.foot);
+            }
+            None => {
+                self.u8(0);
+            }
+        }
+        self.u32(v.anchor as u32).str(&v.reading).str(&v.romaji).u32(v.strokes as u32)
+    }
+}
+
+pub struct Reader<'a> {
+    b: &'a [u8],
+    at: usize,
+}
+
+impl<'a> Reader<'a> {
+    pub fn new(b: &'a [u8]) -> Reader<'a> {
+        Reader { b, at: 0 }
+    }
+    fn take(&mut self, n: usize) -> Option<&'a [u8]> {
+        let s = self.b.get(self.at..self.at.checked_add(n)?)?;
+        self.at += n;
+        Some(s)
+    }
+    pub fn u8(&mut self) -> Option<u8> {
+        self.take(1).map(|s| s[0])
+    }
+    pub fn u32(&mut self) -> Option<u32> {
+        self.take(4).map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
+    }
+    pub fn i32(&mut self) -> Option<i32> {
+        self.u32().map(|v| v as i32)
+    }
+    pub fn bool(&mut self) -> Option<bool> {
+        self.u8().map(|v| v != 0)
+    }
+    pub fn str(&mut self) -> Option<String> {
+        let n = self.u32()? as usize;
+        String::from_utf8(self.take(n)?.to_vec()).ok()
+    }
+    pub fn opt_str(&mut self) -> Option<Option<String>> {
+        match self.u8()? {
+            0 => Some(None),
+            _ => Some(Some(self.str()?)),
+        }
+    }
+    pub fn key(&mut self) -> Option<Key> {
+        let tag = self.u8()?;
+        let v = self.u32()?;
+        Some(match tag {
+            0 => Key::Char(char::from_u32(v)?),
+            1 => Key::Space,
+            2 => Key::Enter,
+            3 => Key::Backspace,
+            4 => Key::Delete,
+            5 => Key::Escape,
+            6 => Key::Left,
+            7 => Key::Right,
+            8 => Key::Up,
+            9 => Key::Down,
+            10 => Key::Home,
+            11 => Key::End,
+            12 => Key::PageUp,
+            13 => Key::PageDown,
+            14 => Key::Tab,
+            15 => Key::F(v as u8),
+            _ => return None,
+        })
+    }
+    pub fn mods(&mut self) -> Option<Mods> {
+        let b = self.u8()?;
+        Some(Mods { shift: b & 1 != 0, ctrl: b & 2 != 0 })
+    }
+    fn cand(&mut self) -> Option<Cand> {
+        Some(Cand { text: self.str()?, note: self.str()?, learned: self.bool()?, rank: self.i32()? })
+    }
+    pub fn view(&mut self) -> Option<View> {
+        let text = self.str()?;
+        let n = self.u32()? as usize;
+        let mut spans = Vec::with_capacity(n.min(256));
+        for _ in 0..n {
+            let start = self.u32()? as usize;
+            let len = self.u32()? as usize;
+            let kind = match self.u8()? {
+                0 => SpanKind::Input,
+                1 => SpanKind::Converted,
+                _ => SpanKind::Focus,
+            };
+            spans.push(Span { start, len, kind });
+        }
+        let caret = self.u32()? as usize;
+        let cands = match self.u8()? {
+            0 => None,
+            _ => {
+                let n = self.u32()? as usize;
+                let mut items = Vec::with_capacity(n.min(4096));
+                for _ in 0..n {
+                    items.push(self.cand()?);
+                }
+                Some(CandView { items, sel: self.u32()? as usize, top: self.u32()? as usize, page_size: self.u32()? as usize, title: self.str()?, foot: self.str()? })
+            }
+        };
+        Some(View { text, spans, caret, cands, anchor: self.u32()? as usize, reading: self.str()?, romaji: self.str()?, strokes: self.u32()? as usize })
+    }
+}
+
+/// DLL → 本体
+pub mod req {
+    pub const HELLO: u8 = 1;
+    pub const KEY: u8 = 2;
+    pub const EXTRA: u8 = 3;
+    pub const RECONVERT: u8 = 4;
+    pub const RESET: u8 = 5;
+}
+
+/// 本体の返事: 操作の後のComposerの様子。
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct State {
+    /// 操作の返り値 (key・extra)
+    pub ret: bool,
+    pub commit: Option<String>,
+    pub last_reading: String,
+    pub empty: bool,
+    pub converting: bool,
+    pub view: View,
+}
+
+impl State {
+    pub fn write(&self, w: &mut Writer) {
+        w.bool(self.ret).opt_str(self.commit.as_deref()).str(&self.last_reading).bool(self.empty).bool(self.converting).view(&self.view);
+    }
+    pub fn read(r: &mut Reader) -> Option<State> {
+        Some(State { ret: r.bool()?, commit: r.opt_str()?, last_reading: r.str()?, empty: r.bool()?, converting: r.bool()?, view: r.view()? })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round_trip() {
+        let v = View {
+            text: "今日は".into(),
+            spans: vec![Span { start: 0, len: 2, kind: SpanKind::Focus }],
+            caret: 3,
+            cands: Some(CandView { items: vec![Cand { text: "今日".into(), note: "学習".into(), learned: true, rank: -1 }], sel: 0, top: 0, page_size: 9, title: "t".into(), foot: "f".into() }),
+            anchor: 1,
+            reading: "きょうは".into(),
+            romaji: "kyouha".into(),
+            strokes: 6,
+        };
+        let s = State { ret: true, commit: Some("確定".into()), last_reading: "かくてい".into(), empty: false, converting: true, view: v };
+        let mut w = Writer::default();
+        s.write(&mut w);
+        w.key(Key::F(7)).key(Key::Char('あ')).mods(Mods { shift: true, ctrl: false });
+        let mut r = Reader::new(&w.0);
+        assert_eq!(State::read(&mut r), Some(s));
+        assert_eq!(r.key(), Some(Key::F(7)));
+        assert_eq!(r.key(), Some(Key::Char('あ')));
+        assert_eq!(r.mods(), Some(Mods { shift: true, ctrl: false }));
+        assert_eq!(r.u8(), None);
+    }
+}

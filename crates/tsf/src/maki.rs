@@ -1,0 +1,1011 @@
+//! 巻物 (Mac版の巻物モニター)。フォーカスを取らない浮き窓。寸法と色はMac版の画面から測った (MAC-DESIGN.md)。
+//!
+//! 開いた形 (幅1027): 左の軸に「巻く」、読み・変換した字・ローマ字、🍅、打鍵の数、道具のボタン13個。
+//! 巻いた形 (幅339): 左の軸に「開く」、🍅、使い方のこつを右から左へ流す。
+//! 打ち始めると文字の下に開いた形で出て、確定してから10秒ほどで消える。Ctrlを2回で巻いた形を出し、少しで消える。
+
+use std::cell::RefCell;
+use windows::core::{w, PCWSTR};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Graphics::Direct2D::Common::D2D_POINT_2F;
+use windows::Win32::Graphics::Direct2D::*;
+use windows::Win32::Graphics::DirectWrite::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+use crate::ui::{self, rect, rgba, Hits, Pen};
+
+const CLASS: PCWSTR = w!("TzkMakiWindow");
+
+const TIMER_LATCH: usize = 4;
+const TIMER_TICK: usize = 5;
+
+// ---- 寸法 (Mac版の画面、1pt = 1pxで測った値)
+/// 開いた形: 左の軸の左端から右の軸の右端まで、軸の上から下まで
+const OPEN_W: f32 = 1027.0;
+const OPEN_H: f32 = 122.0;
+/// 巻いた形
+const ROLL_W: f32 = 339.0;
+const ROLL_H: f32 = 100.0;
+/// 右の軸から垂れる紐の分
+const CORD_W: f32 = 22.0;
+/// 左の軸の幅 (紙はここから)、右の軸の幅
+const ROD_L: f32 = 18.0;
+const ROD_R: f32 = 10.0;
+/// 紙は軸より上下に8引っ込む
+const INSET: f32 = 8.0;
+
+// ---- 色 (Mac版の画面から拾った値)
+const PAPER: u32 = 0xedeac6;
+const PAPER_LINE: u32 = 0xc7c48b;
+const BAND: u32 = 0x8c8733;
+const BAND_DARK: u32 = 0x5e5124;
+const BAND_SOFT: u32 = 0x85795e;
+const BAND_EDGE: u32 = 0x877c70;
+const ROD: u32 = 0x615e2e;
+const ROD_EDGE: u32 = 0x4d4a21;
+const ROD_TOP: u32 = 0x575430;
+const ROD_HOLE: u32 = 0x14120f;
+const KNOB: u32 = 0xf7f2e0;
+const KNOB_EDGE: u32 = 0xada290;
+const KNOB_INK: u32 = 0x463420;
+const CORD: u32 = 0xa62c20;
+const INK: u32 = 0x291f14;
+const INK_SOFT: u32 = 0x7a6647;
+const BTN_INK: u32 = 0x3d342b;
+
+/// (ボタンの字, すること, 左, 右, 段)。位置は左の軸の左端から。
+/// Windows版は省略せずに名前を出し、字の幅に合わせてボタンを広げる (旧: 「絵⋯」「手⋯」「TEX...」「⋯」)。
+const BUTTONS: [(&str, &str, f32, f32, usize); 13] = [
+    ("設定を開く", "設定", 713.0, 779.0, 0),
+    ("単語登録", "単語の登録", 797.0, 852.0, 0),
+    ("文字数", "文字数", 870.0, 915.0, 0),
+    ("巻物を消す", "消す", 933.0, 999.0, 0),
+    ("再変換", "再変換", 713.0, 777.0, 1),
+    ("英語変換", "英語変換", 795.0, 863.0, 1),
+    ("シソーラス", "シソーラス", 881.0, 953.0, 1),
+    ("意味", "意味", 971.0, 1005.0, 1),
+    ("絵文字", "絵文字", 713.0, 757.0, 2),
+    ("手書き", "手書き", 761.0, 805.0, 2),
+    ("TEXT加工", "TEXT加工", 809.0, 869.0, 2),
+    ("付箋に送る", "付箋に送る", 873.0, 937.0, 2),
+    ("とらのまき", "虎の巻", 941.0, 1005.0, 2),
+];
+const BTN_TOP: f32 = 23.0;
+const BTN_PITCH: f32 = 26.0;
+const BTN_H: f32 = 21.0;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Hit {
+    Knob,
+    Tomato,
+    Button(usize),
+    Body,
+}
+
+struct Fonts {
+    reading: IDWriteTextFormat,
+    main: IDWriteTextFormat,
+    say: IDWriteTextFormat,
+    ticker: IDWriteTextFormat,
+    small: IDWriteTextFormat,
+    tiny: IDWriteTextFormat,
+    pomo: IDWriteTextFormat,
+    btn: IDWriteTextFormat,
+    knob: IDWriteTextFormat,
+}
+
+fn fmt(dw: &IDWriteFactory, size: f32, weight: DWRITE_FONT_WEIGHT) -> Option<IDWriteTextFormat> {
+    unsafe {
+        let f = dw.CreateTextFormat(w!("Yu Gothic UI"), None, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!("ja-jp")).ok()?;
+        let _ = f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+        Some(f)
+    }
+}
+
+impl Fonts {
+    fn new(dw: &IDWriteFactory) -> Option<Fonts> {
+        Some(Fonts {
+            reading: fmt(dw, 14.0, DWRITE_FONT_WEIGHT_NORMAL)?,
+            main: fmt(dw, 14.0, DWRITE_FONT_WEIGHT_BOLD)?,
+            say: fmt(dw, 13.0, DWRITE_FONT_WEIGHT_NORMAL)?,
+            ticker: fmt(dw, 12.0, DWRITE_FONT_WEIGHT_NORMAL)?,
+            small: fmt(dw, 11.0, DWRITE_FONT_WEIGHT_NORMAL)?,
+            tiny: fmt(dw, 9.0, DWRITE_FONT_WEIGHT_NORMAL)?,
+            pomo: fmt(dw, 10.0, DWRITE_FONT_WEIGHT_BOLD)?,
+            btn: fmt(dw, 10.5, DWRITE_FONT_WEIGHT_NORMAL)?,
+            knob: fmt(dw, 9.5, DWRITE_FONT_WEIGHT_NORMAL)?,
+        })
+    }
+}
+
+/// 打っている文。
+#[derive(Clone, Default, PartialEq, Debug)]
+struct Typing {
+    reading: String,
+    text: String,
+    romaji: String,
+    strokes: usize,
+}
+
+struct Maki {
+    hwnd: HWND,
+    gfx: crate::candwin::Gfx,
+    ui_fonts: ui::Fonts,
+    fonts: Fonts,
+    /// 巻いた形か
+    rolled: bool,
+    /// 打ち始めたので出した (確定したら消す)
+    auto: bool,
+    /// 利用者が「巻物を消す」で閉じた (変換が終わるまで出し直さない)
+    closed: bool,
+    /// 打ち終わってから消すまでの猶予を数えている
+    grace: bool,
+    typing: Typing,
+    /// ボタンなどの知らせ (次に打つまで出す)
+    said: Option<String>,
+    /// 置いた所 (物理画素、左の軸の左上)
+    at: (i32, i32),
+    /// 流している字の、ずらした量 (DIP)
+    scroll: f32,
+    chip: usize,
+    hover: Option<Hit>,
+    hits: Hits<Hit>,
+    /// 掴んで動かしている間: (押した点の画面座標, 押した時のat)
+    grab: Option<(POINT, (i32, i32))>,
+    /// 掴んで動かしたか (離した時にボタンを押したことにしない)
+    moved: bool,
+}
+
+thread_local! {
+    static MAKI: RefCell<Option<Maki>> = const { RefCell::new(None) };
+    /// 巻く・開くを選んだ形 (このセッションの間おぼえる)
+    static ROLLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn history_path() -> std::path::PathBuf {
+    let dir = crate::shared::user_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    dir.join("maki_history.tsv")
+}
+
+fn append_history(text: &str) {
+    let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let mut body = std::fs::read_to_string(history_path()).unwrap_or_default();
+    body.push_str(&format!("{}\t{}\n", ts, text.replace('\n', "\\n")));
+    // 新しい30件だけ残す
+    let lines: Vec<&str> = body.lines().collect();
+    let keep = lines[lines.len().saturating_sub(30)..].join("\n") + "\n";
+    let _ = std::fs::write(history_path(), keep);
+}
+
+fn latch_ms() -> u32 {
+    std::env::var("TZK_LATCH_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(6_000)
+}
+
+/// 打ち終わってから巻物を消すまでの猶予。
+fn grace_ms() -> u32 {
+    std::env::var("TZK_GRACE_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(10_000)
+}
+
+/// 巻物の音 (Mac版と同じ波形。sound.rs)。
+pub fn play_cue(c: crate::sound::Cue) {
+    if crate::settings::bool_of("maki_sound", true) {
+        crate::sound::play(c);
+    }
+}
+
+fn ensure() -> bool {
+    if MAKI.with(|m| m.borrow().is_some()) {
+        return true;
+    }
+    ui::register(CLASS, Some(proc_), false);
+    let Some(gfx) = crate::candwin::Gfx::new() else { return false };
+    let Some(ui_fonts) = ui::fonts(&gfx.dw) else { return false };
+    let Some(fonts) = Fonts::new(&gfx.dw) else { return false };
+    let Some(hwnd) = ui::create_float(CLASS) else { return false };
+    MAKI.with(|m| {
+        *m.borrow_mut() = Some(Maki {
+            hwnd,
+            gfx,
+            ui_fonts,
+            fonts,
+            rolled: ROLLED.with(|r| r.get()),
+            auto: false,
+            closed: false,
+            grace: false,
+            typing: Typing::default(),
+            said: None,
+            at: (0, 0),
+            scroll: 0.0,
+            chip: next_chip(usize::MAX),
+            hover: None,
+            hits: Hits::default(),
+            grab: None,
+            moved: false,
+        })
+    });
+    true
+}
+
+fn size(rolled: bool) -> (f32, f32) {
+    if rolled {
+        (ROLL_W, ROLL_H)
+    } else {
+        (OPEN_W, OPEN_H)
+    }
+}
+
+/// 置き場所 (物理画素、左の軸の左上)。Mac版と同じく、入力している字の左端の下に出す。
+fn place(hwnd: HWND, rolled: bool) -> (i32, i32) {
+    let (w, h) = size(rolled);
+    let d = ui::dpi_of(hwnd);
+    let (pw, ph) = (((w + CORD_W) * d) as i32, (h * d) as i32);
+    let anchor = crate::service::caret_anchor();
+    let pt = anchor.map(|r| POINT { x: r.left, y: r.bottom }).unwrap_or_else(ui::cursor);
+    let wa = ui::work_area(pt);
+    if crate::settings::bool_of("maki_center", false) {
+        return ((wa.left + wa.right - pw) / 2, (wa.top + wa.bottom - ph) / 2);
+    }
+    let Some(a) = anchor else {
+        return (wa.right - pw - (24.0 * d) as i32, wa.bottom - ph - (24.0 * d) as i32);
+    };
+    let mut x = a.left + d as i32;
+    let mut y = a.bottom + (87.0 * d) as i32;
+    if y + ph > wa.bottom {
+        // 下に入らなければ字の上に
+        y = a.top - ph - (87.0 * d) as i32;
+    }
+    // 掴んで動かした分 (Mac版と同じく、文字の位置からのずれとして覚える)
+    let (ox, oy) = offset();
+    x += (ox as f32 * d) as i32;
+    y += (oy as f32 * d) as i32;
+    x = x.min(wa.right - pw).max(wa.left);
+    y = y.min(wa.bottom - ph).max(wa.top);
+    (x, y)
+}
+
+/// 掴んで動かしたずれ (DIP)。
+fn offset() -> (i64, i64) {
+    (crate::settings::int_of("maki_offset_x", 0), crate::settings::int_of("maki_offset_y", 0))
+}
+
+/// 巻物：位置をデフォルトに戻す (Ctrl+Shift+1)。
+pub fn reset_position() {
+    crate::settings::set("maki_offset_x", "0");
+    crate::settings::set("maki_offset_y", "0");
+    if is_visible() {
+        let at = MAKI.with(|m| m.borrow().as_ref().map(|s| place(s.hwnd, s.rolled)));
+        if let Some(at) = at {
+            with(|s| s.at = at);
+        }
+        redraw();
+    }
+}
+
+fn redraw() {
+    MAKI.with(|m| {
+        let mut g = m.borrow_mut();
+        let Some(st) = g.as_mut() else { return };
+        let (w, h) = size(st.rolled);
+        let mut hits = Hits::default();
+        let s = &*st;
+        ui::float_with(s.hwnd, &s.gfx, &s.ui_fonts, s.at.0, s.at.1, w + CORD_W, h, false, |pen| paint(s, pen, w, h, &mut hits));
+        st.hits = hits;
+    });
+}
+
+/// 巻物の地: 影、紙と上下の帯、左右の軸、紐。
+fn scroll_frame(pen: &Pen, w: f32, h: f32, band: f32) {
+    let (l, r) = (ROD_L, w - ROD_R);
+    let (t, b) = (INSET, h - INSET);
+    // 影 (下に寄った柔らかい影)
+    for i in 0..6 {
+        let g = 6.0 - i as f32;
+        pen.fill(rect(l - g * 0.5, t - g * 0.5 + 3.0, r + g * 0.5, b + g + 3.0), 4.0 + g, rgba(0x000000, 0.018 + 0.004 * i as f32));
+    }
+    // 上下の帯 (縁・暗い線・帯・暗い線・柔らかい線) と紙
+    pen.fill(rect(l, t, r, b), 0.0, rgba(BAND_EDGE, 1.0));
+    pen.fill(rect(l, t + 1.0, r, b - 1.0), 0.0, rgba(BAND_DARK, 1.0));
+    pen.fill(rect(l, t + 2.0, r, t + 2.0 + band), 0.0, rgba(BAND, 1.0));
+    pen.fill(rect(l, b - 2.0 - band, r, b - 2.0), 0.0, rgba(BAND, 1.0));
+    let (pt, pb) = (t + 4.0 + band, b - 4.0 - band);
+    pen.fill(rect(l, pt - 1.0, r, pb + 1.0), 0.0, rgba(BAND_SOFT, 1.0));
+    pen.fill(rect(l, pt, r, pb), 0.0, rgba(PAPER, 1.0));
+    // 紙の内側の線 (上下に2、右に1)
+    pen.fill(rect(l, pt + 1.0, r, pt + 3.0), 0.0, rgba(PAPER_LINE, 1.0));
+    pen.fill(rect(l, pb - 3.0, r, pb - 1.0), 0.0, rgba(PAPER_LINE, 1.0));
+    pen.fill(rect(r - 1.0, pt + 1.0, r, pb - 1.0), 0.0, rgba(PAPER_LINE, 1.0));
+    // 軸
+    rod(pen, 0.0, 0.0, ROD_L, h, 8.0);
+    rod(pen, r, 1.0, w, h - 1.0, 4.5);
+    // 紐: 右の軸の真ん中から右へ回って垂れ、先に房
+    let cy = h / 2.0;
+    let pts: Vec<(f32, f32)> = (0..=16)
+        .map(|i| {
+            let u = i as f32 / 16.0;
+            let (x0, y0, x1, y1, x2, y2, x3, y3) = (w - 2.0, cy, w + 12.0, cy + 2.0, w + 17.0, cy + 18.0, w + 15.0, cy + 36.0);
+            let v = 1.0 - u;
+            (
+                v * v * v * x0 + 3.0 * v * v * u * x1 + 3.0 * v * u * u * x2 + u * u * u * x3,
+                v * v * v * y0 + 3.0 * v * v * u * y1 + 3.0 * v * u * u * y2 + u * u * u * y3,
+            )
+        })
+        .collect();
+    let factory = unsafe { pen.rt.GetFactory() };
+    if let Ok(f) = factory {
+        pen.polyline(&pts, 2.0, rgba(CORD, 1.0), &f);
+    }
+    unsafe {
+        if let Ok(br) = pen.rt.CreateSolidColorBrush(&rgba(CORD, 1.0), None) {
+            pen.rt.FillEllipse(&D2D1_ELLIPSE { point: D2D_POINT_2F { x: w + 14.5, y: cy + 38.0 }, radiusX: 2.8, radiusY: 4.0 }, &br);
+        }
+    }
+}
+
+/// 軸1本: 丸い端の棒、上に穴の開いた口、下は暗い。
+fn rod(pen: &Pen, l: f32, t: f32, r: f32, b: f32, rx: f32) {
+    let cx = (l + r) / 2.0;
+    pen.fill(rect(l, t, r, b), 4.0, rgba(ROD_EDGE, 1.0));
+    pen.fill(rect(l + 1.0, t + 1.0, r - 1.0, b - 1.0), 3.5, rgba(ROD, 1.0));
+    pen.fill(rect(l + 1.0, b - 6.0, r - 1.0, b - 1.0), 3.0, rgba(ROD_EDGE, 1.0));
+    unsafe {
+        let el = |x: f32, y: f32, ax: f32, ay: f32, c: u32| {
+            if let Ok(br) = pen.rt.CreateSolidColorBrush(&rgba(c, 1.0), None) {
+                pen.rt.FillEllipse(&D2D1_ELLIPSE { point: D2D_POINT_2F { x, y }, radiusX: ax, radiusY: ay }, &br);
+            }
+        };
+        el(cx, t + 4.0, rx - 0.5, 3.5, ROD_EDGE);
+        el(cx, t + 4.0, rx - 1.5, 2.6, ROD_TOP);
+        el(cx, t + 4.0, (rx * 0.3).max(1.5), 1.0, ROD_HOLE);
+    }
+}
+
+/// 左の軸のつまみ (巻く・開く)。
+fn knob(pen: &Pen, f: &Fonts, t: f32, b: f32, label: [&str; 2], hot: bool) -> windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F {
+    let r = rect(3.0, t, 16.0, b);
+    pen.fill(rect(2.0, t - 1.0, 17.0, b + 1.0), 3.5, rgba(0x534a25, 1.0));
+    pen.fill(r, 3.0, rgba(if hot { 0xfffaf0 } else { KNOB }, 1.0));
+    pen.stroke_w(rect(r.left + 0.5, r.top + 0.5, r.right - 0.5, r.bottom - 0.5), 2.5, rgba(KNOB_EDGE, 1.0), 1.0);
+    let cy = (t + b) / 2.0;
+    pen.text_center(label[0], &f.knob, rect(r.left, cy - 15.0, r.right, cy - 1.0), rgba(KNOB_INK, 1.0));
+    pen.text_center(label[1], &f.knob, rect(r.left, cy - 1.0, r.right, cy + 13.0), rgba(KNOB_INK, 1.0));
+    r
+}
+
+/// 🍅 (ポモドーロのボタン)。Mac版の絵文字に似せて、赤い実・光・緑のへたを描く。
+fn tomato(pen: &Pen, cx: f32, cy: f32) {
+    // 止まっている時は、設定の「巻物モニターにポモドーロを表示する」がオンの時だけ出す (Mac版と同じく時間は出さない)
+    if crate::pomodoro::status().is_none() && !crate::settings::bool_of("pomo_show", true) {
+        return;
+    }
+    // 休憩中は 🍅 の代わりに ☕ (Mac版と同じ)
+    if matches!(crate::pomodoro::status(), Some((_, _, _, _, p)) if p != crate::pomodoro::Phase::Focus) {
+        if let Some((l, w, h)) = pen.layout("☕", &pen.f.desc, 100.0) {
+            pen.draw(&l, cx - w / 2.0, cy - h / 2.0, rgba(0x6b4a2b, 1.0));
+        }
+        return;
+    }
+    unsafe {
+        let el = |x: f32, y: f32, ax: f32, ay: f32, c: u32, a: f32| {
+            if let Ok(br) = pen.rt.CreateSolidColorBrush(&rgba(c, a), None) {
+                pen.rt.FillEllipse(&D2D1_ELLIPSE { point: D2D_POINT_2F { x, y }, radiusX: ax, radiusY: ay }, &br);
+            }
+        };
+        el(cx, cy + 0.8, 6.4, 5.6, 0xb02e19, 1.0);
+        el(cx - 0.3, cy + 0.4, 5.9, 5.1, 0xe9592c, 1.0);
+        el(cx - 1.6, cy - 1.2, 3.0, 2.2, 0xef9262, 0.9);
+        el(cx - 2.2, cy - 1.8, 1.1, 0.8, 0xfff0e0, 0.9);
+        el(cx, cy - 4.6, 3.2, 1.3, 0x566625, 1.0);
+        el(cx + 0.4, cy - 5.6, 0.8, 1.4, 0x4a5a20, 1.0);
+    }
+}
+
+/// 縦の真ん中をcyに合わせて書く。
+fn text_mid(pen: &Pen, s: &str, f: &IDWriteTextFormat, x: f32, cy: f32, max_w: f32, c: u32) -> f32 {
+    let Some((l, w, h)) = pen.layout(s, f, max_w) else { return 0.0 };
+    pen.draw(&l, x, cy - h / 2.0, rgba(c, 1.0));
+    w
+}
+
+/// ポモドーロの残り時間と、終えた集中の数 (● 終えた・○ まだ)。右端をrightに合わせて書き、左端を返す。
+fn pomo_text(pen: &Pen, f: &Fonts, right: f32, cy: f32) -> Option<f32> {
+    // 止まっている時は、設定の「巻物モニターにポモドーロを表示する」がオンの時だけ集中の長さを出す
+    let (rem, done, sets, paused, _) = crate::pomodoro::status()?;
+    let rem = rem.max(0);
+    let dots: String = (0..sets).map(|i| if i < done { '●' } else { '○' }).collect();
+    // 一時停止中は時間の前に ‖ (Mac版と同じ)
+    let s = format!("{}{}:{:02} {}", if paused { "‖ " } else { "" }, rem / 60, rem % 60, dots);
+    let (l, tw, th) = pen.layout(&s, &f.pomo, 400.0)?;
+    pen.draw(&l, right - tw, cy - th / 2.0, rgba(0xa0521f, 1.0));
+    Some(right - tw)
+}
+
+/// チップス (ついなちゃんの教え) の数。
+fn tip_len() -> usize {
+    let tsuina = crate::settings::bool_of("tsuina_tips", true);
+    let d = crate::shared::data();
+    let n = if tsuina { d.tips_tsuina.len() } else { d.tips.len() };
+    if n == 0 { crate::tips::all_tips().len() } else { n }
+}
+
+/// 次に出すチップスの番号。前と同じにはしない。
+fn next_chip(prev: usize) -> usize {
+    let n = tip_len();
+    if n <= 1 {
+        return 0;
+    }
+    let v = (rand64() >> 33) as usize % n;
+    let v = if v == prev % n { (v + 1) % n } else { v };
+    crate::diag(&format!("maki chip {v} of {n}"));
+    v
+}
+
+/// 小さな乱数 (xorshift64*)。種は起動ごとに時刻から作る。
+fn rand64() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEED: AtomicU64 = AtomicU64::new(0);
+    let mut s = SEED.load(Ordering::Relaxed);
+    if s == 0 {
+        s = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0x9e37_79b9_7f4a_7c15)
+            | 1;
+    }
+    s ^= s >> 12;
+    s ^= s << 25;
+    s ^= s >> 27;
+    SEED.store(s, Ordering::Relaxed);
+    s.wrapping_mul(0x2545_f491_4f6c_dd1d)
+}
+
+fn tip_text(i: usize) -> String {
+    // Mac版: ついなちゃん表示なら「ついなちゃんの教え」＋関西弁のチップス、オフなら普通のチップス
+    let tsuina = crate::settings::bool_of("tsuina_tips", true);
+    let d = crate::shared::data();
+    let list: Vec<String> = if tsuina { d.tips_tsuina.clone() } else { d.tips.clone() };
+    let list = if list.is_empty() { crate::tips::all_tips().iter().map(|s| s.to_string()).collect() } else { list };
+    let t = list.get(i % list.len().max(1)).cloned().unwrap_or_default().replace('\n', " ");
+    if tsuina {
+        format!("ついなちゃんの教え　{t}")
+    } else {
+        t
+    }
+}
+
+fn paint(st: &Maki, pen: &Pen, w: f32, h: f32, hits: &mut Hits<Hit>) {
+    let f = &st.fonts;
+    hits.add(rect(0.0, 0.0, w, h), Hit::Body);
+    if st.rolled {
+        scroll_frame(pen, w, h, 3.0);
+        // 「開く」ボタン (設定でオフなら出さない)
+        if crate::settings::bool_of("maki_open_button", true) {
+            knob(pen, f, 17.0, 82.0, ["開", "く"], st.hover == Some(Hit::Knob));
+            hits.add(rect(0.0, 0.0, ROD_L, h), Hit::Knob);
+        }
+        // 閉じた時の打鍵数
+        if st.typing.strokes > 0 && crate::settings::bool_of("maki_strokes_rolled", false) {
+            let s = format!("{}打鍵", st.typing.strokes);
+            if let Some((l, tw, th)) = pen.layout(&s, &f.tiny, 200.0) {
+                pen.draw(&l, 309.0 - tw, 80.0 - th / 2.0, rgba(INK_SOFT, 1.0));
+            }
+        }
+        // 🍅 (右上)
+        let tx = pomo_text(pen, f, 309.0, 27.0).map(|l| l - 9.0).unwrap_or(319.0);
+        tomato(pen, tx, 27.0);
+        hits.add(rect(tx - 7.0, 20.0, w - ROD_R - 2.0, 34.0), Hit::Tomato);
+        // こつ・知らせを流す
+        let line = st.said.clone().unwrap_or_else(|| if crate::settings::bool_of("chips", true) { tip_text(st.chip) } else { String::new() });
+        let (cl, cr) = (ROD_L + 4.0, w - ROD_R - 4.0);
+        unsafe {
+            pen.rt.PushAxisAlignedClip(&rect(cl, INSET + 10.0, cr, h - INSET - 10.0), D2D1_ANTIALIAS_MODE_ALIASED);
+        }
+        text_mid(pen, &line, &f.ticker, ROD_L + 10.0 - st.scroll.max(0.0), 56.0, 20000.0, INK_SOFT);
+        unsafe {
+            pen.rt.PopAxisAlignedClip();
+        }
+        return;
+    }
+    scroll_frame(pen, w, h, 5.0);
+    knob(pen, f, 22.0, 100.0, ["巻", "く"], st.hover == Some(Hit::Knob));
+    hits.add(rect(0.0, 0.0, ROD_L, h), Hit::Knob);
+    // 読み・変換した字・ローマ字 (知らせがあれば、真ん中の行に知らせ)
+    let tx = 28.0;
+    let max = 660.0;
+    let ty = &st.typing;
+    if let Some(s) = &st.said {
+        text_mid(pen, s, &f.say, tx, 64.0, max, INK_SOFT);
+    } else {
+        if crate::settings::bool_of("maki_reading", true) {
+            text_mid(pen, &ty.reading, &f.reading, tx, 36.5, max, INK_SOFT);
+        }
+        if crate::settings::bool_of("maki_kanji", true) {
+            text_mid(pen, &ty.text, &f.main, tx - 1.0, 63.0, max, INK);
+        }
+    }
+    if crate::settings::bool_of("maki_alpha", true) {
+        text_mid(pen, &ty.romaji, &f.small, tx, 91.0, max, INK_SOFT);
+    }
+    // 🍅 と打鍵の数
+    // ポモドーロが動いていれば「24:58 ○○○○」を右寄せにして、🍅 をその左に置く (Mac版と同じ)
+    let tx = pomo_text(pen, f, 699.0, 35.5).map(|l| l - 10.5).unwrap_or(694.0);
+    tomato(pen, tx, 35.5);
+    hits.add(rect(tx - 7.0, 29.0, 701.0, 43.0), Hit::Tomato);
+    if ty.strokes > 0 && crate::settings::bool_of("maki_strokes", true) {
+        let s = format!("{}打鍵", ty.strokes);
+        if let Some((l, tw, th)) = pen.layout(&s, &f.tiny, 200.0) {
+            pen.draw(&l, 699.0 - tw, 90.5 - th / 2.0, rgba(INK_SOFT, 1.0));
+        }
+    }
+    // 道具のボタン: 白い角丸、下に1の影
+    for (i, (label, _, l, r, row)) in BUTTONS.iter().enumerate() {
+        let t = BTN_TOP + BTN_PITCH * *row as f32;
+        let br = rect(*l + 1.0, t, *r - 1.0, t + BTN_H);
+        let hov = st.hover == Some(Hit::Button(i));
+        pen.fill(rect(br.left - 0.5, br.top - 0.5, br.right + 0.5, br.bottom + 1.5), 6.0, rgba(0x5e5124, 0.22));
+        pen.fill(br, 5.5, rgba(if hov { 0xf4f4f2 } else { 0xffffff }, 1.0));
+        unsafe {
+            pen.rt.PushAxisAlignedClip(&rect(br.left + 3.0, br.top, br.right - 3.0, br.bottom), D2D1_ANTIALIAS_MODE_ALIASED);
+        }
+        pen.text_center(label, &f.btn, rect(br.left, br.top, br.right, br.bottom - 0.5), rgba(BTN_INK, 1.0));
+        unsafe {
+            pen.rt.PopAxisAlignedClip();
+        }
+        hits.add(br, Hit::Button(i));
+    }
+}
+
+fn timer(id: usize, ms: u32) {
+    MAKI.with(|m| {
+        if let Some(st) = m.borrow().as_ref() {
+            unsafe {
+                SetTimer(st.hwnd, id, ms, None);
+            }
+        }
+    });
+}
+
+fn kill(id: usize) {
+    MAKI.with(|m| {
+        if let Some(st) = m.borrow().as_ref() {
+            unsafe {
+                let _ = KillTimer(st.hwnd, id);
+            }
+        }
+    });
+}
+
+fn with<R>(f: impl FnOnce(&mut Maki) -> R) -> Option<R> {
+    MAKI.with(|m| m.borrow_mut().as_mut().map(f))
+}
+
+/// 出す (出ていなければ、文字の下に置いて開く音)。
+fn show(rolled: bool) {
+    let shown = is_visible();
+    with(|s| {
+        s.rolled = rolled;
+        s.closed = false;
+        if !shown {
+            s.at = place(s.hwnd, rolled);
+            s.scroll = -60.0;
+        }
+    });
+    if rolled {
+        timer(TIMER_TICK, 30);
+    }
+    with(|s| ui::show_float(s.hwnd));
+    redraw();
+    if !shown {
+        play_cue(crate::sound::Cue::Unroll);
+    }
+    crate::diag(&format!("maki show rolled={rolled} was_shown={shown}"));
+}
+/// Ctrlを2回: 巻いた形を出す (少しで消える)。出ていれば消す。
+pub fn toggle() {
+    if is_visible() {
+        hide();
+        return;
+    }
+    if !ensure() {
+        return;
+    }
+    with(|s| {
+        s.auto = false;
+        s.said = None;
+        s.chip = next_chip(s.chip);
+    });
+    show(true);
+    if !crate::settings::bool_of("maki_keep", false) {
+        timer(TIMER_LATCH, latch_ms());
+    }
+    crate::diag("maki toggle visible=true");
+}
+
+/// 消す。Mac版と同じく「消える音」(Poof) を鳴らす。
+/// 利用者が閉じた時は、変換が終わるまで出し直さない。
+pub fn hide() {
+    hide_with(true);
+}
+
+/// 時が来て消す (打ち終わった・少し経った)。次に打てばまた出る。
+fn hide_auto() {
+    hide_with(false);
+}
+
+fn hide_with(closed: bool) {
+    let was = is_visible();
+    hide_quiet();
+    with(|s| s.closed = closed);
+    if was {
+        play_cue(crate::sound::Cue::Poof);
+    }
+    crate::diag(&format!("maki hide visible=false closed={closed}"));
+}
+
+fn hide_quiet() {
+    MAKI.with(|m| {
+        if let Some(st) = m.borrow().as_ref() {
+            unsafe {
+                for t in [TIMER_LATCH, TIMER_TICK] {
+                    let _ = KillTimer(st.hwnd, t);
+                }
+                ui::hide_float(st.hwnd);
+            }
+        }
+    });
+    with(|s| {
+        s.auto = false;
+        s.said = None;
+        s.hover = None;
+        s.grace = false;
+    });
+}
+
+pub fn is_visible() -> bool {
+    MAKI.with(|m| m.borrow().as_ref().map(|s| unsafe { IsWindowVisible(s.hwnd).as_bool() }).unwrap_or(false))
+}
+
+pub fn destroy() {
+    MAKI.with(|m| {
+        if let Some(st) = m.borrow_mut().take() {
+            unsafe {
+                let _ = DestroyWindow(st.hwnd);
+            }
+        }
+    });
+}
+
+/// ポモドーロを始めた時: 巻物が出ていなければ開いた形で出す (Mac版と同じ)。
+pub fn show_idle() {
+    if !ensure() {
+        return;
+    }
+    if is_visible() {
+        redraw();
+        return;
+    }
+    with(|s| {
+        s.auto = false;
+        s.said = None;
+    });
+    show(false);
+    if !crate::settings::bool_of("maki_keep", false) {
+        timer(TIMER_LATCH, latch_ms());
+    }
+}
+
+/// 設定が変わった時に描き直す。
+pub fn reload_settings() {
+    if is_visible() {
+        redraw();
+    }
+}
+
+/// 知らせを出す (校正・ポモドーロなど)。巻物が出ていなければ、巻いた形で少しの間だけ出す。
+pub fn notify(text: &str) {
+    append_history(text);
+    crate::diag(&format!("maki notify [{}]", text));
+    if !ensure() {
+        return;
+    }
+    let shown = is_visible();
+    with(|s| {
+        s.said = Some(text.replace('\n', "　"));
+        s.scroll = -60.0;
+    });
+    if shown {
+        redraw();
+        return;
+    }
+    with(|s| s.auto = false);
+    show(true);
+    timer(TIMER_LATCH, latch_ms());
+}
+
+/// ボタンの結果などを、出ている巻物に書く (出ていなければ知らせとして出す)。
+pub fn say(text: &str) {
+    if !is_visible() {
+        append_history(text);
+        crate::toast::show(text);
+        return;
+    }
+    crate::diag(&format!("maki say [{}]", text));
+    with(|s| {
+        s.said = Some(text.to_string());
+        s.scroll = -60.0;
+    });
+    redraw();
+}
+
+/// 巻物モニター: 打っている文を出す。打ち始めたら文字の下に出し、空になったら消す。
+pub fn monitor(view: &tzk_core::View) {
+    if !crate::settings::bool_of("maki_monitor", true) {
+        return;
+    }
+    // パスワード入力中は隠す (設定でオンの時)
+    if crate::settings::bool_of("maki_secure", false) && ui::focus_is_password() {
+        if is_visible() {
+            hide_quiet();
+        }
+        return;
+    }
+    if view.text.is_empty() {
+        // 変換が終わった。閉じた状態も解いて、次に打てばまた出す
+        with(|s| s.closed = false);
+        let auto = with(|s| s.auto).unwrap_or(false);
+        // 打っていた字は消す (最後の1文字が巻物に残らないように)
+        if is_visible() {
+            with(|s| s.typing = Typing::default());
+            redraw();
+        }
+        if auto && is_visible() && !crate::settings::bool_of("maki_keep", false) {
+            // 打ち終わってすぐ消すと、知らせや文を読み返せない。しばらく残してから消す。
+            let armed = with(|s| {
+                if s.grace {
+                    true
+                } else {
+                    s.grace = true;
+                    false
+                }
+            })
+            .unwrap_or(true);
+            if !armed {
+                timer(TIMER_LATCH, grace_ms());
+            }
+        }
+        return;
+    }
+    if !ensure() {
+        return;
+    }
+    let next = Typing { reading: view.reading.clone(), text: view.text.clone(), romaji: view.romaji.clone(), strokes: view.strokes };
+    let shown = is_visible();
+    if !shown && with(|s| s.closed).unwrap_or(false) {
+        // 利用者が「巻物を消す」で閉じた。変換が終わるまで出し直さない。
+        // 打っている文だけ覚えておく (次に出した時に正しい形にする)。
+        with(|s| {
+            s.said = None;
+            s.typing = next;
+        });
+        return;
+    }
+    let changed = with(|s| {
+        s.said = None;
+        s.grace = false;
+        let c = s.typing != next;
+        s.typing = next;
+        if !shown {
+            s.auto = true;
+        }
+        c
+    })
+    .unwrap_or(false);
+    kill(TIMER_LATCH);
+    if !shown {
+        show(ROLLED.with(|r| r.get()));
+    } else if changed {
+        redraw();
+    }
+}
+
+/// 打っている文を消した (別の欄へ移った時など)。
+pub fn monitor_clear() {
+    monitor(&tzk_core::View::default());
+}
+
+fn press(h: Hit) {
+    match h {
+        Hit::Knob => {
+            let rolled = !with(|s| s.rolled).unwrap_or(false);
+            ROLLED.with(|r| r.set(rolled));
+            play_cue(if rolled { crate::sound::Cue::Rollup } else { crate::sound::Cue::Unroll });
+            with(|s| {
+                s.rolled = rolled;
+                s.scroll = -60.0;
+            });
+            if rolled {
+                timer(TIMER_TICK, 30);
+            } else {
+                kill(TIMER_TICK);
+            }
+            redraw();
+        }
+        Hit::Tomato => {
+            play_cue(crate::sound::Cue::Click);
+            crate::pomodoro::toggle();
+        }
+        Hit::Button(i) => {
+            let act = BUTTONS[i].1;
+            crate::diag(&format!("maki action={act}"));
+            play_cue(crate::sound::Cue::Click);
+            match act {
+                "設定" => crate::commands::run("設定"),
+                "単語の登録" => crate::commands::run("単語登録"),
+                "消す" => hide(),
+                a => crate::commands::run(a),
+            }
+        }
+        Hit::Body => {}
+    }
+}
+
+/// 試験用: 開いた形 (1) か巻いた形 (0) で出す。
+pub fn test_expand(on: bool) {
+    if !ensure() {
+        return;
+    }
+    with(|s| {
+        s.typing = Typing { reading: "きょう".into(), text: "経".into(), romaji: "kyou".into(), strokes: 4 };
+    });
+    show(!on);
+}
+
+/// 試験用: 道具のボタンを押す。
+pub fn test_tool(i: usize) {
+    press(Hit::Button(i.min(BUTTONS.len() - 1)));
+}
+
+/// 試験用: 窓に実際のマウスの押しを送る (DIPの位置)。当たり判定を通す。
+pub fn test_click(x: f32, y: f32) {
+    let Some(hwnd) = with(|s| s.hwnd) else { return };
+    let d = ui::dpi_of(hwnd);
+    let cx = ((x + ui::SHADOW) * d) as i32;
+    let cy = ((y + ui::SHADOW) * d) as i32;
+    let lp = LPARAM(((cx & 0xffff) | (cy << 16)) as isize);
+    unsafe {
+        PostMessageW(hwnd, WM_LBUTTONDOWN, WPARAM(1), lp);
+        PostMessageW(hwnd, WM_LBUTTONUP, WPARAM(0), lp);
+    }
+}
+
+unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match msg {
+        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        WM_MOUSEMOVE => {
+            ui::track_leave(hwnd);
+            let (x, y) = ui::float_mouse(hwnd, lp);
+            // 掴んで動かしている
+            let dragging = with(|s| {
+                let (p0, at0) = s.grab?;
+                let p = ui::cursor();
+                let (dx, dy) = (p.x - p0.x, p.y - p0.y);
+                if !s.moved && dx.abs() + dy.abs() < 4 {
+                    return Some(false);
+                }
+                s.moved = true;
+                s.at = (at0.0 + dx, at0.1 + dy);
+                Some(true)
+            })
+            .flatten();
+            if let Some(m) = dragging {
+                if m {
+                    redraw();
+                }
+                return LRESULT(0);
+            }
+            let changed = with(|s| {
+                let h = s.hits.at(x, y).filter(|h| *h != Hit::Body);
+                let changed = s.hover != h;
+                s.hover = h;
+                changed
+            })
+            .unwrap_or(false);
+            // マウスを乗せている間は消さない
+            let _ = KillTimer(hwnd, TIMER_LATCH);
+            if changed {
+                redraw();
+            }
+            LRESULT(0)
+        }
+        ui::WM_MOUSELEAVE => {
+            with(|s| s.hover = None);
+            let (auto, grace) = with(|s| (s.auto, s.grace)).unwrap_or((true, false));
+            if (grace || !auto) && !crate::settings::bool_of("maki_keep", false) {
+                SetTimer(hwnd, TIMER_LATCH, if grace { grace_ms() } else { latch_ms() }, None);
+            }
+            redraw();
+            LRESULT(0)
+        }
+        WM_LBUTTONDOWN => {
+            let p = ui::cursor();
+            with(|s| {
+                s.grab = Some((p, s.at));
+                s.moved = false;
+            });
+            let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetCapture(hwnd);
+            LRESULT(0)
+        }
+        WM_LBUTTONUP => {
+            let _ = windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture();
+            let grab = with(|s| (s.grab.take(), std::mem::take(&mut s.moved), s.at, s.rolled)).unwrap_or((None, false, (0, 0), false));
+            if let (Some(_), true, at, rolled) = grab {
+                // 動かした分を、決まった位置からのずれとして覚える
+                let (dx, dy) = (crate::settings::int_of("maki_offset_x", 0), crate::settings::int_of("maki_offset_y", 0));
+                let base = place(hwnd, rolled);
+                let d = ui::dpi_of(hwnd);
+                crate::settings::set("maki_offset_x", &(dx + ((at.0 - base.0) as f32 / d) as i64).to_string());
+                crate::settings::set("maki_offset_y", &(dy + ((at.1 - base.1) as f32 / d) as i64).to_string());
+                return LRESULT(0);
+            }
+            let (x, y) = ui::float_mouse(hwnd, lp);
+            if let Some(h) = with(|s| s.hits.at(x, y)).flatten() {
+                press(h);
+            }
+            LRESULT(0)
+        }
+        WM_TIMER => {
+            match wp.0 {
+                TIMER_LATCH => {
+                    let _ = KillTimer(hwnd, TIMER_LATCH);
+                    hide_auto();
+                }
+                TIMER_TICK => {
+                    // 巻いた形: こつ・知らせを右から左へ流す。流れきったら次のこつ
+                    let go = with(|s| {
+                        if !s.rolled {
+                            return false;
+                        }
+                        let text = s.said.clone().unwrap_or_else(|| tip_text(s.chip));
+                        let room = ROLL_W - ROD_L - ROD_R - 20.0;
+                        let w = text.chars().map(|c| if c.is_ascii() { 7.0 } else { 13.0 }).sum::<f32>();
+                        if w <= room {
+                            s.scroll = -60.0;
+                            return false;
+                        }
+                        s.scroll += 1.0;
+                        if s.scroll > w + 40.0 {
+                            s.scroll = -room;
+                            if s.said.is_none() {
+                                s.chip = next_chip(s.chip);
+                            }
+                        }
+                        true
+                    })
+                    .unwrap_or(false);
+                    if go {
+                        redraw();
+                    } else {
+                        let _ = KillTimer(hwnd, TIMER_TICK);
+                    }
+                }
+                _ => {
+                    let _ = KillTimer(hwnd, wp.0);
+                }
+            }
+            LRESULT(0)
+        }
+        _ => DefWindowProcW(hwnd, msg, wp, lp),
+    }
+}
+
+/// 出ている巻物の矩形 (画面の物理画素、軸と紐を含む)。出ていなければNone。
+pub fn frame() -> Option<windows::Win32::Foundation::RECT> {
+    if !is_visible() {
+        return None;
+    }
+    with(|s| {
+        let (w, h) = size(s.rolled);
+        let d = ui::dpi_of(s.hwnd);
+        windows::Win32::Foundation::RECT { left: s.at.0, top: s.at.1, right: s.at.0 + ((w + CORD_W) * d) as i32, bottom: s.at.1 + (h * d) as i32 }
+    })
+}

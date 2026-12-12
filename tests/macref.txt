@@ -1,0 +1,20 @@
+wait 1500
+type kyouhaiitenkidesu
+key SPACE
+key SPACE
+wait 400
+show
+key DOWN
+key DOWN
+key DOWN
+key DOWN
+key DOWN
+key DOWN
+key DOWN
+key DOWN
+key DOWN
+wait 400
+show
+key ESC
+key ESC
+key ESC

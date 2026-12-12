@@ -1,0 +1,9 @@
+# 付箋を開いている時は、校正の知らせを付箋に溜める (Mac 版の校正メモ)
+set tool! notes
+wait 300
+settext 今日は晴れです。明日も晴れです。
+type kinouhaameda.
+key F6
+key ENTER
+wait 300
+show

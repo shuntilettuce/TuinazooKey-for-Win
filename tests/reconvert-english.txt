@@ -1,0 +1,23 @@
+﻿wait 1500
+type kyouhaiitenki
+key ENTER
+wait 300
+show
+selectall
+key CONVERT
+wait 800
+show
+key ENTER
+wait 400
+show
+clear
+type tenki
+key SPACE
+wait 400
+show
+key ctrl+shift+E
+wait 800
+show
+key ENTER
+wait 400
+expect weather

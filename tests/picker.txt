@@ -1,0 +1,17 @@
+wait 1200
+type a
+key ENTER
+key ctrl+shift+C
+wait 300
+set picker! 1,0
+wait 300
+expect あ😀
+set picker! 10,0
+wait 300
+expect あ😀(^^;)
+# 文書で「ねこ」と打つと検索の欄に入り、押すと読みを捨てて絵文字を入れる
+type neko
+wait 300
+set pickitem! 0
+wait 400
+expect あ😀(^^;)😺

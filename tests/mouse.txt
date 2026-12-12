@@ -1,0 +1,27 @@
+wait 1200
+# 候補をクリックして選ぶ (3 番目)
+type hashi
+key SPACE
+key SPACE
+set cand! 2
+wait 300
+expect 端
+key ENTER
+expect 端
+clear
+# 順位を上げると、次の変換で最初に出る
+# 異体字 (漢字の旧字体) が漢字のすぐ後ろに入るので、幹事は 4 番目
+type kanji
+key SPACE
+key SPACE
+key DOWN
+key DOWN
+key ctrl+shift+UP
+key ctrl+shift+UP
+key ESC
+key ESC
+key ESC
+type kanji
+key SPACE
+expect 幹事
+key ENTER

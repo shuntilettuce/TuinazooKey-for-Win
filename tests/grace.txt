@@ -1,0 +1,15 @@
+﻿wait 1200
+type kyou
+wait 300
+key ENTER
+wait 200
+set tool! vis maki
+wait 500
+set tool! vis maki
+wait 900
+set tool! vis maki
+type a
+wait 300
+set tool! vis maki
+wait 900
+set tool! vis maki

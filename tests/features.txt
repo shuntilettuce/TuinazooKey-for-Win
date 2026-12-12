@@ -1,0 +1,75 @@
+wait 800
+# 予測 (Tab) → 選んで確定
+type konnichi
+key TAB
+key ENTER
+show
+clear
+# F7 カタカナ
+type tokyo
+key F7
+expect トキョ
+key ESC
+key ESC
+# 文節を伸ばす
+type kokodehakimonowonugu
+key SPACE
+show
+key shift+RIGHT
+show
+key ENTER
+clear
+# 数字キーで選ぶ
+type kanji
+key SPACE
+key SPACE
+key 3
+show
+clear
+# 計算・郵便番号・ジャンル辞書
+type 12tasu32
+key SPACE
+expect 44
+key ENTER
+clear
+set show_postal 1
+type 1000001
+key SPACE
+expect 東京都千代田区千代田
+key ENTER
+clear
+type tuinashiki
+key SPACE
+show
+key ENTER
+clear
+# テキスト加工 (Mac 版のパネル): 選んだ文を「」で囲み、Ctrl+Shift+U で戻す
+set text_tools 1
+settext ねこ
+selectall
+key ctrl+shift+J
+wait 200
+set tool! textproc 2 0
+wait 300
+expect 「ねこ」
+key ctrl+shift+U
+wait 300
+expect ねこ
+clear
+# 変換中の Ctrl+Shift+E: 候補の末尾に英語
+type neko
+key SPACE
+key ctrl+shift+E
+key ENTER
+expect cat
+clear
+# Backspace で消し切る
+type ab
+key BACK
+key BACK
+expect 
+# 入力中の再変換用: 確定してから変換キー
+type hashi
+key SPACE
+key ENTER
+show

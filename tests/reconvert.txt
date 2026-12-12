@@ -1,0 +1,16 @@
+# 再変換: 確定した文を選び、変換キーで読みから変換し直す
+wait 1500
+type kyouhaiitenki
+key ENTER
+expect 今日はいい天気
+selectall
+key CONVERT
+wait 600
+key ENTER
+wait 300
+expect 今日はいい天気
+# 文を選ばずに押しても、文書は変わらない
+clear
+key CONVERT
+wait 300
+expect

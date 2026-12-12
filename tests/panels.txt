@@ -1,0 +1,13 @@
+wait 1500
+type kanji
+key SPACE
+key SPACE
+wait 900
+key ESC
+key ESC
+key ESC
+clear
+type asahayakuokireru.
+key ENTER
+wait 600
+show

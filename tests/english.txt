@@ -1,0 +1,27 @@
+# 英語変換: 打っている途中に Ctrl+Shift+E で、その文節に英語の候補が出る
+wait 1500
+type tenki
+key SPACE
+wait 400
+key ctrl+shift+E
+wait 600
+expect weather
+key ENTER
+expect weather
+clear
+# 変換の候補を開く前に押しても、同じように出る
+type tenki
+key ctrl+shift+E
+wait 600
+expect weather
+key ENTER
+expect weather
+# 打っていない時: 選んだ語の英語を候補に出す
+clear
+settext 猫
+selectall
+key ctrl+shift+E
+wait 600
+set cand! 0
+wait 400
+expect cat

@@ -1,0 +1,9 @@
+# カスタム入力テーブル (Mac 版と同じ形): デフォルトをベースに qq→く を足して保存すると、qq で「く」
+set tool! tablesave qq く
+wait 300
+type qq
+key F6
+key ENTER
+expect く
+clear
+set input_table standard

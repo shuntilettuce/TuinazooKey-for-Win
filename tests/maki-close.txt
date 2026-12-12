@@ -1,0 +1,11 @@
+﻿wait 800
+type kyou
+wait 300
+set tool! maki 1
+wait 400
+set tool! maki-click 966 33
+wait 400
+type a
+wait 400
+type i
+wait 400

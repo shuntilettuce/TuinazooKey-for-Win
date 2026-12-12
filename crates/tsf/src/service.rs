@@ -1,0 +1,1596 @@
+//! テキストサービス本体。キーを受けて `tzk_core::Composer` に渡し、TSFのコンポジションとして文書に出す。
+
+use std::cell::RefCell;
+use std::time::Instant;
+use windows::core::{implement, ComObject, IUnknownImpl, Interface, Result, BSTR, GUID, VARIANT};
+use windows::Win32::Foundation::{BOOL, E_FAIL, E_INVALIDARG, FALSE, LPARAM, POINT, RECT, TRUE, WPARAM};
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::TextServices::*;
+use windows::Win32::UI::WindowsAndMessaging::HICON;
+
+use tzk_core::{Key, Mods, SpanKind, View};
+
+use crate::shared::{self, log};
+use crate::{attrs, candwin};
+
+// 予約キー (IMEの入切)
+const PK_TOGGLE_ALT: GUID = GUID::from_u128(0x8f3d1a01_6a4b_4b6e_9d2c_7e5f0a1b2c01);
+const PK_TOGGLE_KANJI: GUID = GUID::from_u128(0x8f3d1a01_6a4b_4b6e_9d2c_7e5f0a1b2c02);
+const PK_TOGGLE_AUTO: GUID = GUID::from_u128(0x8f3d1a01_6a4b_4b6e_9d2c_7e5f0a1b2c03);
+const PK_TOGGLE_ENLW: GUID = GUID::from_u128(0x8f3d1a01_6a4b_4b6e_9d2c_7e5f0a1b2c04);
+
+const CONVERSION_ON: i32 = (TF_CONVERSIONMODE_NATIVE | TF_CONVERSIONMODE_FULLSHAPE | TF_CONVERSIONMODE_ROMAN) as i32;
+
+#[derive(Default)]
+struct State {
+    tm: Option<ITfThreadMgr>,
+    tid: u32,
+    tm_cookie: u32,
+    open_cookie: u32,
+    composer: crate::session::Session,
+    composition: Option<ITfComposition>,
+    ctx: Option<ITfContext>,
+    atoms: [u32; 3],
+    left: String,
+    right: String,
+    /// 最近確定した (表記, 読み)。再変換で読みを引く
+    recent: Vec<(String, String)>,
+    langbar: Option<ITfLangBarItemButton>,
+    /// Ctrlを単独で押して離した時刻 (2回続けて押すと巻物)
+    ctrl_tap: Option<Instant>,
+    ctrl_clean: bool,
+    /// 選択した文の道具の一覧 (候補窓に出している時)
+    tools: Option<crate::tools::ToolList>,
+    /// 最後に分かった未確定文字列の位置 (画面の座標)。確定した後の知らせをここに出す
+    last_anchor: Option<RECT>,
+}
+
+#[implement(
+    ITfTextInputProcessorEx,
+    ITfThreadMgrEventSink,
+    ITfKeyEventSink,
+    ITfCompositionSink,
+    ITfDisplayAttributeProvider,
+    ITfCompartmentEventSink
+)]
+pub struct TextService {
+    st: RefCell<State>,
+}
+
+impl TextService {
+    pub fn new() -> TextService {
+        TextService { st: RefCell::new(State::default()) }
+    }
+}
+
+// ------------------------------------------------------------------ 編集のセッション
+
+#[implement(ITfEditSession)]
+struct Edit {
+    f: RefCell<Option<Box<dyn FnOnce(u32) -> Result<()>>>>,
+}
+
+impl ITfEditSession_Impl for Edit_Impl {
+    fn DoEditSession(&self, ec: u32) -> Result<()> {
+        match self.f.borrow_mut().take() {
+            Some(f) => f(ec),
+            None => Ok(()),
+        }
+    }
+}
+
+fn edit(ctx: &ITfContext, tid: u32, write: bool, f: impl FnOnce(u32) -> Result<()> + 'static) -> Result<()> {
+    let s: ITfEditSession = Edit { f: RefCell::new(Some(Box::new(f))) }.into();
+    let rw = if write { TF_ES_READWRITE } else { TF_ES_READ };
+    let hr = unsafe { ctx.RequestEditSession(tid, &s, TF_ES_SYNC | rw)? };
+    // キーの処理の外 (候補のクリックなど) では、同期の編集を断るアプリがある。その時は非同期で頼み直す
+    if hr == TF_E_SYNCHRONOUS {
+        let hr = unsafe { ctx.RequestEditSession(tid, &s, TF_ES_ASYNCDONTCARE | rw)? };
+        return hr.ok();
+    }
+    hr.ok()
+}
+
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().collect()
+}
+
+unsafe fn selection(ctx: &ITfContext, ec: u32) -> Option<ITfRange> {
+    let mut sel = [TF_SELECTION::default()];
+    let mut n = 0u32;
+    ctx.GetSelection(ec, TF_DEFAULT_SELECTION, &mut sel, &mut n).ok()?;
+    if n == 0 {
+        return None;
+    }
+    let r = std::mem::ManuallyDrop::into_inner(sel[0].range.clone());
+    r
+}
+
+/// 縦書きか。アプリが縦書きの属性 (TSATTRID_Text_VerticalWriting) を返せばそれ、返さなければ文字の矩形が縦長か。
+unsafe fn vertical_at(ctx: &ITfContext, ec: u32, r: &ITfRange) -> bool {
+    if let Ok(p) = ctx.GetAppProperty(&TSATTRID_Text_VerticalWriting) {
+        if let Ok(v) = p.GetValue(ec, r) {
+            if let Ok(b) = bool::try_from(&v) {
+                return b;
+            }
+        }
+    }
+    let (Ok(view), Ok(full)) = (ctx.GetActiveView(), r.Clone()) else { return false };
+    let mut rc = RECT::default();
+    let mut clipped = BOOL(0);
+    if view.GetTextExt(ec, &full, &mut rc, &mut clipped).is_err() {
+        return false;
+    }
+    let (w, h) = (rc.right - rc.left, rc.bottom - rc.top);
+    // 2字以上で、縦が横の2倍を超えていれば縦書き
+    range_text(ec, r, 8).chars().count() >= 2 && w > 0 && h > w * 2
+}
+
+unsafe fn set_caret(ctx: &ITfContext, ec: u32, r: &ITfRange) {
+    let sel = [TF_SELECTION {
+        range: std::mem::ManuallyDrop::new(Some(r.clone())),
+        style: TF_SELECTIONSTYLE { ase: TF_AE_NONE, fInterimChar: FALSE },
+    }];
+    let _ = ctx.SetSelection(ec, &sel);
+}
+
+unsafe fn range_text(ec: u32, r: &ITfRange, cap: usize) -> String {
+    let mut buf = vec![0u16; cap];
+    let mut got = 0u32;
+    if r.GetText(ec, 0, &mut buf, &mut got).is_ok() {
+        String::from_utf16_lossy(&buf[..got as usize])
+    } else {
+        String::new()
+    }
+}
+
+/// カーソルの前後の文 (変換の文脈)。
+unsafe fn around(ctx: &ITfContext, ec: u32) -> (String, String) {
+    let mut left = String::new();
+    let mut right = String::new();
+    if let Some(r) = selection(ctx, ec) {
+        if let Ok(a) = r.Clone() {
+            let _ = a.Collapse(ec, TF_ANCHOR_START);
+            let mut moved = 0;
+            if a.ShiftStart(ec, -60, &mut moved, std::ptr::null()).is_ok() && moved != 0 {
+                left = range_text(ec, &a, 64);
+            }
+        }
+        if let Ok(b) = r.Clone() {
+            let _ = b.Collapse(ec, TF_ANCHOR_END);
+            let mut moved = 0;
+            if b.ShiftEnd(ec, 60, &mut moved, std::ptr::null()).is_ok() && moved != 0 {
+                right = range_text(ec, &b, 64);
+            }
+        }
+    }
+    // 改行より前は文脈にしない
+    if let Some(i) = left.rfind(['\n', '\r']) {
+        left = left[i + 1..].to_string();
+    }
+    if let Some(i) = right.find(['\n', '\r']) {
+        right.truncate(i);
+    }
+    (left, right)
+}
+
+// ------------------------------------------------------------------ キー
+
+#[derive(Clone, Copy, PartialEq)]
+enum Action {
+    Pass,
+    Compose(Key, Mods),
+    /// IMEを入れる・切る (None = 反転)
+    Open(Option<bool>),
+    Reconvert,
+    /// Mac版のメニューの項目 (Ctrl+Shiftのショートカット)
+    Cmd(&'static str),
+    /// 変換中のCtrl+Shift+E (英語) / Ctrl+Shift+A (シソーラス)
+    Extra(bool),
+    /// 候補窓に出している道具の一覧への操作
+    ToolKey(Key),
+    /// 言い換え案・続きのパネルへの数字キー・Esc
+    Panel(u32),
+    /// 打っている時のCtrl+S: いい感じ変換 (外部API)
+    AiConvert,
+    /// 押しっぱなしの繰り返し。何もせずに受け取る (窓の開け閉めが往復しないように)
+    Eat,
+}
+
+fn down(vk: VIRTUAL_KEY) -> bool {
+    unsafe { GetKeyState(vk.0 as i32) < 0 }
+}
+
+/// 押したキーの字 (いまのキー配列で)。
+fn char_of(vk: u32, lp: LPARAM) -> Option<char> {
+    unsafe {
+        let mut ks = [0u8; 256];
+        GetKeyboardState(&mut ks).ok()?;
+        ks[VK_CONTROL.0 as usize] = 0;
+        ks[VK_LCONTROL.0 as usize] = 0;
+        ks[VK_RCONTROL.0 as usize] = 0;
+        ks[VK_MENU.0 as usize] = 0;
+        let scan = ((lp.0 >> 16) & 0xff) as u32;
+        let mut buf = [0u16; 8];
+        // 4 = キーボードの状態を変えない (デッドキーを壊さない)
+        let n = ToUnicode(vk, scan, Some(&ks), &mut buf, 4);
+        if n == 1 {
+            char::from_u32(buf[0] as u32)
+        } else {
+            None
+        }
+    }
+}
+
+/// 入力に使う字: かな入力ならキーの位置の仮名、Dvorakの読み替えがオンならDvorakの字、それ以外はいまのキー配列の字。
+fn input_char(vk: u32, lp: LPARAM, shift: bool) -> Option<char> {
+    if let Some(layout) = shared::kana_layout() {
+        if let Some(c) = tzk_core::keymap::kana_of(layout, vk as u8, shift) {
+            return Some(c);
+        }
+    }
+    let c = char_of(vk, lp)?;
+    // JISキーボードの ¥ キー: Mac版と同じく「￥」。設定の「円記号の代わりにバックスラッシュを入力」なら「＼」
+    if vk == 0xdc && c == '\\' && unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetKeyboardType(0) } == 7 {
+        return Some(if crate::settings::bool_of("yen_backslash", false) { '＼' } else { '￥' });
+    }
+    if c.is_ascii_graphic() && crate::settings::bool_of("dvorak", false) {
+        return Some(tzk_core::keymap::dvorak(c));
+    }
+    Some(c)
+}
+
+impl TextService {
+    fn is_open(&self) -> bool {
+        let tm = self.st.borrow().tm.clone();
+        let Some(tm) = tm else { return false };
+        compartment_get(&tm, &GUID_COMPARTMENT_KEYBOARD_OPENCLOSE) != 0
+    }
+
+    fn set_open(&self, on: bool) {
+        let (tm, tid) = {
+            let st = self.st.borrow();
+            (st.tm.clone(), st.tid)
+        };
+        if let Some(tm) = tm {
+            compartment_set(&tm, tid, &GUID_COMPARTMENT_KEYBOARD_OPENCLOSE, on as i32);
+            if on {
+                compartment_set(&tm, tid, &GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION, CONVERSION_ON);
+            }
+        }
+    }
+
+    fn decide(&self, vk: u32, lp: LPARAM) -> Action {
+        let shift = down(VK_SHIFT);
+        let ctrl = down(VK_CONTROL);
+        let alt = down(VK_MENU);
+        // 押しっぱなしの繰り返し (lParamの30ビット目)。窓を開け閉めする動作は繰り返さない
+        let repeat = (lp.0 as u32) & (1 << 30) != 0;
+        // SendInputで送られた字 (VK_PACKET) はそのままアプリに渡す
+        if vk == VK_PACKET.0 as u32 {
+            return Action::Pass;
+        }
+        let vkk = VIRTUAL_KEY(vk as u16);
+        if alt {
+            // 入力メニューに書いたCtrl+Alt+Shift+5 (続きを書く)
+            if ctrl && shift && vk == b'5' as u32 {
+                return if repeat { Action::Eat } else { Action::Cmd("続きを書く") };
+            }
+            // Mac版の「Optionキーで直接全角英数を入力」に当たる: Alt+キーで全角英数を確定
+            if !ctrl && self.is_open() && crate::settings::bool_of("alt_fullwidth", false) {
+                if let Some(c) = char_of(vk, lp).filter(|c| c.is_ascii_graphic()) {
+                    return Action::Compose(Key::Char(tzk_core::text::full_width(&c.to_string()).chars().next().unwrap_or(c)), Mods { shift: false, ctrl: false });
+                }
+            }
+            return Action::Pass;
+        }
+        // かなキーを2回: 再変換 (Mac版の設定。オフの時は何もしない)
+        if (vk == 0x15 || vk == 0xf2) && crate::settings::bool_of("kana_double", false) && self.st.borrow().composer.is_empty() {
+            let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
+            let prev = KANA_AT.with(|k| k.replace(now));
+            if now.saturating_sub(prev) < 500 {
+                KANA_AT.with(|k| k.set(0));
+                return Action::Cmd("再変換");
+            }
+        }
+        let open = self.is_open();
+        let (empty, converting, tools) = {
+            let st = self.st.borrow();
+            (st.composer.is_empty(), st.composer.is_converting(), st.tools.is_some())
+        };
+        if empty && !ctrl && !shift && crate::aipanel::wants(vk) {
+            return Action::Panel(vk);
+        }
+        if !empty && ctrl && !shift && vk == 0x53 && crate::ai::enabled() {
+            return if repeat { Action::Eat } else { Action::AiConvert };
+        }
+        // 入切のキー
+        if repeat {
+            match vkk {
+                VK_IME_ON | VK_IME_OFF => return Action::Eat,
+                VK_DBE_ALPHANUMERIC | VK_NONCONVERT | VK_CONVERT if empty => return Action::Eat,
+                _ => {}
+            }
+        }
+        match vkk {
+            VK_IME_ON => return Action::Open(Some(true)),
+            VK_IME_OFF => return Action::Open(Some(false)),
+            VK_DBE_ALPHANUMERIC if empty => return Action::Open(Some(false)),
+            VK_NONCONVERT if empty && open => return Action::Open(Some(false)),
+            VK_CONVERT if empty => return if open { Action::Reconvert } else { Action::Open(Some(true)) },
+            _ => {}
+        }
+        // Mac版のショートカット (Ctrl+Shift+キー)。入力の入切 (open) や、
+        // 打っている途中 (確定前) でも効かせる。打っている間に窓を開けないと使えないため。
+        // ただし変換中などのE (英語)・A (類語) は、候補の追加に使うのでここでは取らない。
+        if ctrl && shift {
+            let add_to_clause = !empty && matches!(vkk, VK_E | VK_A);
+            if !add_to_clause {
+                if let Some(name) = crate::commands::shortcut(vk as u16) {
+                    // 押しっぱなしで窓が開いたり閉じたりしないように、繰り返しでは動かさない
+                    return if repeat { Action::Eat } else { Action::Cmd(name) };
+                }
+            }
+        }
+        if !open {
+            return Action::Pass;
+        }
+        if tools {
+            return match vkk {
+                VK_UP | VK_DOWN | VK_RETURN | VK_ESCAPE | VK_SPACE | VK_PRIOR | VK_NEXT | VK_TAB => Action::ToolKey(match vkk {
+                    VK_UP => Key::Up,
+                    VK_DOWN | VK_TAB | VK_SPACE => Key::Down,
+                    VK_RETURN => Key::Enter,
+                    VK_PRIOR => Key::PageUp,
+                    VK_NEXT => Key::PageDown,
+                    _ => Key::Escape,
+                }),
+                _ => match char_of(vk, lp) {
+                    Some(c @ '1'..='9') if !ctrl => Action::ToolKey(Key::Char(c)),
+                    _ => Action::ToolKey(Key::Escape),
+                },
+            };
+        }
+        // 変換中のCtrl+Shift+E (英語) / Ctrl+Shift+A (シソーラス)
+        if ctrl && shift && !empty {
+            if repeat {
+                return Action::Eat;
+            }
+            match vkk {
+                VK_E => return Action::Extra(true),
+                VK_A => return Action::Extra(false),
+                _ => {}
+            }
+        }
+        let m = Mods { shift, ctrl };
+        let key = match vkk {
+            VK_BACK => Some(Key::Backspace),
+            VK_RETURN => Some(Key::Enter),
+            VK_ESCAPE => Some(Key::Escape),
+            VK_SPACE => Some(Key::Space),
+            VK_TAB => Some(Key::Tab),
+            VK_LEFT => Some(Key::Left),
+            VK_RIGHT => Some(Key::Right),
+            VK_UP => Some(Key::Up),
+            VK_DOWN => Some(Key::Down),
+            VK_HOME => Some(Key::Home),
+            VK_END => Some(Key::End),
+            VK_PRIOR => Some(Key::PageUp),
+            VK_NEXT => Some(Key::PageDown),
+            VK_DELETE => Some(Key::Delete),
+            VK_F6 | VK_F7 | VK_F8 | VK_F9 | VK_F10 => Some(Key::F((vk - VK_F1.0 as u32 + 1) as u8)),
+            VK_CONVERT if !empty => Some(Key::Space),
+            _ => None,
+        };
+        if empty {
+            // 日本語入力の時のスペースは全角 (Shiftで半角)。「常に半角」なら逆
+            if vkk == VK_SPACE && !ctrl {
+                return if crate::settings::bool_of("half_space", false) == shift { Action::Compose(Key::Space, m) } else { Action::Pass };
+            }
+            // 何も打っていない時は、字のキーだけを受ける
+            if ctrl || key.is_some() {
+                return Action::Pass;
+            }
+            if (VK_NUMPAD0.0..=VK_DIVIDE.0).contains(&vkk.0) {
+                return Action::Pass; // テンキーはそのまま (半角)
+            }
+            return match input_char(vk, lp, shift) {
+                Some(c) if ('!'..='~').contains(&c) || tzk_core::text::is_kana(c) || "、。・「」ー゛゜".contains(c) => Action::Compose(Key::Char(c), m),
+                _ => Action::Pass,
+            };
+        }
+        if let Some(k) = key {
+            // 入力中のTab・上下は、変換していなければ予測に使う
+            if matches!(k, Key::Up) && !converting {
+                return Action::Pass;
+            }
+            return Action::Compose(k, m);
+        }
+        let typed = if ctrl { char_of(vk, lp) } else { input_char(vk, lp, shift) };
+        match typed {
+            Some(c) if !c.is_control() => Action::Compose(Key::Char(c), m),
+            _ if ctrl => Action::Compose(Key::Char('\0'), m), // 入力中のCtrl+英字はアプリに渡さない
+            _ => Action::Pass,
+        }
+    }
+}
+
+// ------------------------------------------------------------------ 未確定文字列を文書に出す
+
+impl TextService {
+    /// 入力中の状態に、まわりの文 (前後) を添えて頼む。変換は本体 (無ければこのプロセス) がする。
+    fn services_run<R>(&self, f: impl FnOnce(&mut crate::session::Session, &str, &str) -> R) -> R {
+        let (left, right) = {
+            let st = self.st.borrow();
+            (st.left.clone(), st.right.clone())
+        };
+        let mut composer = std::mem::take(&mut self.st.borrow_mut().composer);
+        let r = f(&mut composer, &left, &right);
+        self.st.borrow_mut().composer = composer;
+        r
+    }
+
+    /// キーを処理して、結果を文書に出す。
+    fn compose(this: &ComObject<TextService>, ctx: &ITfContext, key: Key, m: Mods) -> Result<()> {
+        let tid = this.st.borrow().tid;
+        // 打ち始めに文脈を読む
+        if this.st.borrow().composer.is_empty() {
+            let me = this.clone();
+            let c2 = ctx.clone();
+            let _ = edit(ctx, tid, false, move |ec| {
+                let (l, r) = unsafe { around(&c2, ec) };
+                let mut st = me.st.borrow_mut();
+                st.left = l;
+                st.right = r;
+                Ok(())
+            });
+        }
+        if key == Key::Char('\0') {
+            return Ok(());
+        }
+        this.services_run(|c, l, r| c.key(key, m, l, r));
+        Self::flush(this, ctx)
+    }
+
+    /// Composerの状態 (確定した文と未確定文字列) を文書に書く。
+    fn flush(this: &ComObject<TextService>, ctx: &ITfContext) -> Result<()> {
+        let tid = this.st.borrow().tid;
+        let cfg = shared::config();
+        let (commit, view) = {
+            let mut st = this.st.borrow_mut();
+            let c = st.composer.take_commit();
+            (c, st.composer.view(&cfg))
+        };
+        let before = this.st.borrow().left.clone();
+        if let Some(t) = &commit {
+            let mut st = this.st.borrow_mut();
+            st.left.push_str(t);
+            let reading = st.composer.last_reading();
+            st.recent.push((t.clone(), reading));
+            if st.recent.len() > 30 {
+                st.recent.remove(0);
+            }
+        }
+        let me = this.clone();
+        let c2 = ctx.clone();
+        let anchor = std::rc::Rc::new(std::cell::Cell::new(None::<RECT>));
+        let a2 = anchor.clone();
+        let view2 = view.clone();
+        let commit_text = commit.clone();
+        let sink: ITfCompositionSink = this.to_interface();
+        edit(ctx, tid, true, move |ec| unsafe {
+            let r = me.write(ec, &c2, &sink, commit.as_deref(), &view2)?;
+            a2.set(r);
+            Ok(())
+        })?;
+        if let Some(r) = anchor.get() {
+            this.st.borrow_mut().last_anchor = Some(r);
+        }
+        crate::maki::monitor(&view);
+        crate::emojipick::query(&view.reading);
+        if let Some(t) = &commit_text {
+            Self::proofread(this, t, &before);
+        }
+        match &view.cands {
+            Some(cv) => {
+                let me = this.clone();
+                let c3 = ctx.clone();
+                candwin::show(cv, anchor.get().unwrap_or_default(), Box::new(move |i| Self::pick(&me, &c3, i)));
+                let me = this.clone();
+                let c4 = ctx.clone();
+                candwin::set_on_page(Box::new(move |down| {
+                    let _ = Self::compose(&me, &c4, if down { Key::PageDown } else { Key::PageUp }, Mods::default());
+                }));
+            }
+            None => candwin::hide(),
+        }
+        Ok(())
+    }
+
+    /// 候補窓の行をクリックした。
+    /// 確定した文の校正。誤りらしい所があれば、巻物を開いていれば巻物に、そうでなければ文字の下に知らせる。
+    fn proofread(_this: &ComObject<TextService>, committed: &str, before: &str) {
+        use crate::settings::bool_of;
+        if !bool_of("proofread", true) {
+            return;
+        }
+        let notes = tzk_core::proofread::check(shared::data(), committed, before, bool_of("proofread_style", true), bool_of("proofread_repeat", false));
+        if notes.is_empty() {
+            return;
+        }
+        // Mac版と同じ: 黄色い知らせを出し、付箋に「校正：…」の行を溜める
+        let all: Vec<String> = notes.iter().map(|n| format!("校正：{}", n.text)).collect();
+        crate::toast::show(&all.join("\n"));
+        crate::notes::add_proofread(&all);
+    }
+
+    fn pick(this: &ComObject<TextService>, ctx: &ITfContext, i: usize) {
+        let n = {
+            let st = this.st.borrow();
+            let v = st.composer.view(&shared::config());
+            v.cands.map(|c| c.top)
+        };
+        let Some(top) = n else { return };
+        let k = i as isize - top as isize;
+        if (0..9).contains(&k) {
+            let _ = Self::compose(this, ctx, Key::Char((b'1' + k as u8) as char), Mods::default());
+        }
+    }
+
+    /// 編集のセッションの中で、確定した文と未確定文字列を書く。返り値は候補窓を出す位置。
+    unsafe fn write(&self, ec: u32, ctx: &ITfContext, sink: &ITfCompositionSink, commit: Option<&str>, view: &View) -> Result<Option<RECT>> {
+        let atoms = self.st.borrow().atoms;
+        let prop = ctx.GetProperty(&GUID_PROP_ATTRIBUTE).ok();
+        let mut comp = self.st.borrow().composition.clone();
+        if let Some(text) = commit {
+            match comp.take() {
+                Some(c) => {
+                    let r = c.GetRange()?;
+                    r.SetText(ec, 0, &wide(text))?;
+                    if let Some(p) = &prop {
+                        let _ = p.Clear(ec, &r);
+                    }
+                    let _ = r.Collapse(ec, TF_ANCHOR_END);
+                    set_caret(ctx, ec, &r);
+                    let _ = c.EndComposition(ec);
+                }
+                None => {
+                    if let Ok(ins) = ctx.cast::<ITfInsertAtSelection>() {
+                        if let Ok(r) = ins.InsertTextAtSelection(ec, INSERT_TEXT_AT_SELECTION_FLAGS(0), &wide(text)) {
+                            let _ = r.Collapse(ec, TF_ANCHOR_END);
+                            set_caret(ctx, ec, &r);
+                        }
+                    }
+                }
+            }
+            self.st.borrow_mut().composition = None;
+        }
+        if view.text.is_empty() {
+            if let Some(c) = comp.take() {
+                if let Ok(r) = c.GetRange() {
+                    let _ = r.SetText(ec, 0, &[]);
+                }
+                let _ = c.EndComposition(ec);
+            }
+            self.st.borrow_mut().composition = None;
+            return Ok(None);
+        }
+        let c = match comp {
+            Some(c) => c,
+            None => {
+                let ins = ctx.cast::<ITfInsertAtSelection>()?;
+                let r = ins.InsertTextAtSelection(ec, TF_IAS_QUERYONLY, &[])?;
+                let cc = ctx.cast::<ITfContextComposition>()?;
+                let c = cc.StartComposition(ec, &r, sink)?;
+                self.st.borrow_mut().composition = Some(c.clone());
+                self.st.borrow_mut().ctx = Some(ctx.clone());
+                c
+            }
+        };
+        let r = c.GetRange()?;
+        r.SetText(ec, TF_ST_CORRECTION, &wide(&view.text))?;
+        if let Some(p) = &prop {
+            let _ = p.Clear(ec, &r);
+            for sp in &view.spans {
+                let atom = match sp.kind {
+                    SpanKind::Input => atoms[0],
+                    SpanKind::Converted => atoms[1],
+                    SpanKind::Focus => atoms[2],
+                };
+                if let Some(sub) = sub_range(ec, &r, sp.start, sp.len) {
+                    let _ = p.SetValue(ec, &sub, &VARIANT::from(atom as i32));
+                }
+            }
+        }
+        if let Some(caret) = sub_range(ec, &r, view.caret, 0) {
+            set_caret(ctx, ec, &caret);
+        }
+        // 候補窓の位置
+        let mut rect = RECT::default();
+        if let (Ok(v), Some(a)) = (ctx.GetActiveView(), sub_range(ec, &r, view.anchor, 1)) {
+            let mut clipped = BOOL(0);
+            let _ = v.GetTextExt(ec, &a, &mut rect, &mut clipped);
+        }
+        candwin::set_vertical(vertical_at(ctx, ec, &r));
+        Ok(Some(rect))
+    }
+
+    fn end_composition(this: &ComObject<TextService>, commit: bool) {
+        let ctx = this.st.borrow().ctx.clone();
+        let has = this.st.borrow().composition.is_some();
+        if commit && has {
+            if let Some(ctx) = ctx {
+                this.services_run(|c, l, r| c.key(Key::Enter, Mods::default(), l, r));
+                let _ = Self::flush(this, &ctx);
+            }
+        }
+        let mut st = this.st.borrow_mut();
+        st.composer.reset();
+        st.composition = None;
+        candwin::hide();
+    }
+}
+
+unsafe fn sub_range(ec: u32, r: &ITfRange, start: usize, len: usize) -> Option<ITfRange> {
+    let s = r.Clone().ok()?;
+    s.Collapse(ec, TF_ANCHOR_START).ok()?;
+    let mut moved = 0;
+    if len + start > 0 {
+        s.ShiftEnd(ec, (start + len) as i32, &mut moved, std::ptr::null()).ok()?;
+    }
+    if start > 0 {
+        s.ShiftStart(ec, start as i32, &mut moved, std::ptr::null()).ok()?;
+    }
+    Some(s)
+}
+
+// ------------------------------------------------------------------ コンパートメント
+
+fn compartment(tm: &ITfThreadMgr, g: &GUID) -> Option<ITfCompartment> {
+    unsafe { tm.cast::<ITfCompartmentMgr>().ok()?.GetCompartment(g).ok() }
+}
+
+pub fn compartment_get(tm: &ITfThreadMgr, g: &GUID) -> i32 {
+    compartment(tm, g)
+        .and_then(|c| unsafe { c.GetValue().ok() })
+        .and_then(|v| i32::try_from(&v).ok())
+        .unwrap_or(0)
+}
+
+pub fn compartment_set(tm: &ITfThreadMgr, tid: u32, g: &GUID, v: i32) {
+    if let Some(c) = compartment(tm, g) {
+        unsafe {
+            let _ = c.SetValue(tid, &VARIANT::from(v));
+        }
+    }
+}
+
+// ------------------------------------------------------------------ TSFの入口
+
+impl ITfTextInputProcessor_Impl for TextService_Impl {
+    fn Activate(&self, ptim: Option<&ITfThreadMgr>, tid: u32) -> Result<()> {
+        self.ActivateEx(ptim, tid, 0)
+    }
+
+    fn Deactivate(&self) -> Result<()> {
+        log("deactivate start");
+        let me = self.to_object();
+        TextService::end_composition(&me, true);
+        let (tm, tid, tmc, oc, lb) = {
+            let st = self.st.borrow();
+            (st.tm.clone(), st.tid, st.tm_cookie, st.open_cookie, st.langbar.clone())
+        };
+        if let Some(tm) = tm {
+            unsafe {
+                if let Ok(src) = tm.cast::<ITfSource>() {
+                    let _ = src.UnadviseSink(tmc);
+                }
+                if let Some(c) = compartment(&tm, &GUID_COMPARTMENT_KEYBOARD_OPENCLOSE) {
+                    if let Ok(src) = c.cast::<ITfSource>() {
+                        let _ = src.UnadviseSink(oc);
+                    }
+                }
+                if let Ok(km) = tm.cast::<ITfKeystrokeMgr>() {
+                    let _ = km.UnadviseKeyEventSink(tid);
+                    for g in [PK_TOGGLE_ALT, PK_TOGGLE_KANJI, PK_TOGGLE_AUTO, PK_TOGGLE_ENLW] {
+                        let _ = km.UnpreserveKey(&g, std::ptr::null());
+                    }
+                }
+                if let (Some(lb), Ok(lbm)) = (lb, tm.cast::<ITfLangBarItemMgr>()) {
+                    let _ = lbm.RemoveItem(&lb);
+                }
+            }
+        }
+        candwin::destroy();
+        crate::panel::destroy();
+        crate::emojipick::destroy();
+        log("deactivate: windows");
+        crate::prefs::destroy();
+        crate::pomodoro::destroy();
+        crate::toranomaki::destroy();
+        crate::textproc::destroy();
+        crate::aipanel::destroy();
+        crate::toast::destroy();
+        crate::canvas::destroy();
+        crate::notes::destroy();
+        crate::dictui::destroy();
+        crate::tableui::destroy();
+        crate::maki::destroy();
+        crate::modeind::destroy();
+        log("deactivate: prefs gone");
+        crate::maki::monitor_clear();
+        CURRENT.with(|c| *c.borrow_mut() = None);
+        *self.st.borrow_mut() = State::default();
+        Ok(())
+    }
+}
+
+impl ITfTextInputProcessorEx_Impl for TextService_Impl {
+    fn ActivateEx(&self, ptim: Option<&ITfThreadMgr>, tid: u32, _flags: u32) -> Result<()> {
+        let tm = ptim.ok_or(windows::core::Error::from(E_INVALIDARG))?.clone();
+        CURRENT.with(|c| *c.borrow_mut() = Some(self.to_object()));
+        log(&format!("activate tid={tid}"));
+        crate::install_panic_log();
+        // 変換は常駐の本体に頼む (つなげなければ、このプロセスでエンジンを開く)
+        self.st.borrow_mut().composer.connect();
+        {
+            let mut st = self.st.borrow_mut();
+            st.tm = Some(tm.clone());
+            st.tid = tid;
+        }
+        unsafe {
+            let src = tm.cast::<ITfSource>()?;
+            let sink: ITfThreadMgrEventSink = self.to_interface();
+            let cookie = src.AdviseSink(&ITfThreadMgrEventSink::IID, &sink)?;
+            self.st.borrow_mut().tm_cookie = cookie;
+
+            let km = tm.cast::<ITfKeystrokeMgr>()?;
+            let ks: ITfKeyEventSink = self.to_interface();
+            km.AdviseKeyEventSink(tid, &ks, TRUE)?;
+            for (g, vk, m, d) in [
+                (PK_TOGGLE_ALT, VK_OEM_3.0 as u32, TF_MOD_ALT, "入切 (Alt+`)"),
+                (PK_TOGGLE_KANJI, VK_KANJI.0 as u32, 0, "入切 (漢字)"),
+                (PK_TOGGLE_AUTO, VK_OEM_AUTO.0 as u32, 0, "入切 (半角/全角)"),
+                (PK_TOGGLE_ENLW, VK_OEM_ENLW.0 as u32, 0, "入切 (半角/全角)"),
+            ] {
+                let pk = TF_PRESERVEDKEY { uVKey: vk, uModifiers: m };
+                let _ = km.PreserveKey(tid, &g, &pk, &wide(d));
+            }
+
+            if let Some(c) = compartment(&tm, &GUID_COMPARTMENT_KEYBOARD_OPENCLOSE) {
+                if let Ok(src) = c.cast::<ITfSource>() {
+                    let cs: ITfCompartmentEventSink = self.to_interface();
+                    if let Ok(ck) = src.AdviseSink(&ITfCompartmentEventSink::IID, &cs) {
+                        self.st.borrow_mut().open_cookie = ck;
+                    }
+                }
+            }
+
+            if let Ok(cm) = windows::Win32::System::Com::CoCreateInstance::<_, ITfCategoryMgr>(
+                &CLSID_TF_CategoryMgr,
+                None,
+                windows::Win32::System::Com::CLSCTX_INPROC_SERVER,
+            ) {
+                let mut atoms = [0u32; 3];
+                for (i, g) in attrs::ALL.iter().enumerate() {
+                    atoms[i] = cm.RegisterGUID(g).unwrap_or(0);
+                }
+                self.st.borrow_mut().atoms = atoms;
+            }
+
+            if let Ok(lbm) = tm.cast::<ITfLangBarItemMgr>() {
+                let me = self.to_object();
+                let lb = crate::langbar::LangBar::create(me);
+                if lbm.AddItem(&lb).is_ok() {
+                    self.st.borrow_mut().langbar = Some(lb);
+                }
+            }
+        }
+        // 既定で日本語入力を入れる
+        self.set_open(true);
+        Ok(())
+    }
+}
+
+impl ITfThreadMgrEventSink_Impl for TextService_Impl {
+    fn OnInitDocumentMgr(&self, _p: Option<&ITfDocumentMgr>) -> Result<()> {
+        Ok(())
+    }
+    fn OnUninitDocumentMgr(&self, _p: Option<&ITfDocumentMgr>) -> Result<()> {
+        Ok(())
+    }
+    fn OnSetFocus(&self, _focus: Option<&ITfDocumentMgr>, _prev: Option<&ITfDocumentMgr>) -> Result<()> {
+        // フォーカスが移ったら、打ちかけの文は確定する
+        let me = self.to_object();
+        TextService::end_composition(&me, true);
+        Ok(())
+    }
+    fn OnPushContext(&self, _p: Option<&ITfContext>) -> Result<()> {
+        Ok(())
+    }
+    fn OnPopContext(&self, _p: Option<&ITfContext>) -> Result<()> {
+        Ok(())
+    }
+}
+
+impl ITfCompositionSink_Impl for TextService_Impl {
+    fn OnCompositionTerminated(&self, _ec: u32, _c: Option<&ITfComposition>) -> Result<()> {
+        // アプリが未確定文字列を確定させた (クリックなど)
+        let mut st = self.st.borrow_mut();
+        st.composer.reset();
+        st.composition = None;
+        candwin::hide();
+        Ok(())
+    }
+}
+
+impl ITfDisplayAttributeProvider_Impl for TextService_Impl {
+    fn EnumDisplayAttributeInfo(&self) -> Result<IEnumTfDisplayAttributeInfo> {
+        Ok(attrs::AttrEnum::new())
+    }
+    fn GetDisplayAttributeInfo(&self, guid: *const GUID) -> Result<ITfDisplayAttributeInfo> {
+        unsafe { guid.as_ref() }.and_then(attrs::info).ok_or(E_INVALIDARG.into())
+    }
+}
+
+impl ITfCompartmentEventSink_Impl for TextService_Impl {
+    fn OnChange(&self, rguid: *const GUID) -> Result<()> {
+        if unsafe { *rguid } == GUID_COMPARTMENT_KEYBOARD_OPENCLOSE {
+            let open = self.is_open();
+            if !open {
+                let me = self.to_object();
+                TextService::end_composition(&me, true);
+                crate::tools::close();
+                self.st.borrow_mut().tools = None;
+            }
+            let lb = self.st.borrow().langbar.clone();
+            if let Some(lb) = lb {
+                crate::langbar::refresh(&lb);
+            }
+            // Mac版と同じく、切り替えた印を文字のそばに少し出す
+            let anchor = self.st.borrow().last_anchor;
+            crate::modeind::show(open, anchor);
+        }
+        Ok(())
+    }
+}
+
+impl ITfKeyEventSink_Impl for TextService_Impl {
+    fn OnSetFocus(&self, _f: BOOL) -> Result<()> {
+        Ok(())
+    }
+
+    fn OnTestKeyDown(&self, _pic: Option<&ITfContext>, wparam: WPARAM, lparam: LPARAM) -> Result<BOOL> {
+        self.track_ctrl(wparam.0 as u32, true);
+        Ok(BOOL::from(self.decide(wparam.0 as u32, lparam) != Action::Pass))
+    }
+
+    fn OnKeyDown(&self, pic: Option<&ITfContext>, wparam: WPARAM, lparam: LPARAM) -> Result<BOOL> {
+        let act = self.decide(wparam.0 as u32, lparam);
+        log(&format!("keydown vk={:#x} ctx={} open={} act={}", wparam.0, pic.is_some(), self.is_open(), act != Action::Pass));
+        let me = self.to_object();
+        // 入力先 (ITfContext) が無くても動く物: 入切、ショートカットの窓、数字キーのパネル
+        match act {
+            Action::Pass => return Ok(FALSE),
+            Action::Open(v) => {
+                let on = v.unwrap_or(!self.is_open());
+                self.set_open(on);
+                return Ok(TRUE);
+            }
+            Action::Cmd(name) => {
+                crate::commands::run(name);
+                return Ok(TRUE);
+            }
+            Action::Panel(vk) => {
+                crate::aipanel::key(vk);
+                return Ok(TRUE);
+            }
+            Action::Eat => return Ok(TRUE),
+            _ => {}
+        }
+        let Some(ctx) = pic else { return Ok(FALSE) };
+        match act {
+            Action::Compose(k, m) => {
+                if let Err(e) = TextService::compose(&me, ctx, k, m) {
+                    log(&format!("compose error {e:?}"));
+                }
+            }
+            Action::Reconvert => TextService::reconvert(&me, ctx),
+            Action::Extra(english) => {
+                let found = me.services_run(|c, l, r| c.extra(english, l, r));
+                if !found {
+                    crate::maki::say(if english { "英語に変換できる語がありません" } else { "シソーラスに登録がありません" });
+                }
+                if let Err(e) = TextService::flush(&me, ctx) {
+                    log(&format!("extra error {e:?}"));
+                }
+            }
+            Action::ToolKey(k) => TextService::tool_key(&me, ctx, k),
+            Action::AiConvert => {
+                let cfg = shared::config();
+                let (reading, left) = {
+                    let st = me.st.borrow();
+                    (st.composer.view(&cfg).reading, st.left.clone())
+                };
+                let (sys, user) = crate::ai::convert_prompt(&left, &reading);
+                crate::maki::say("いい感じ変換：変換中…");
+                crate::ai::ask(sys, user, |r| match r {
+                    Ok(t) if !t.is_empty() => {
+                        crate::service::commit_replacing(t.lines().next().unwrap_or(&t).trim());
+                    }
+                    Ok(_) => fail_box("変換結果が空でした"),
+                    Err(e) => fail_box(&e),
+                });
+            }
+            _ => {}
+        }
+        Ok(TRUE)
+    }
+
+    fn OnTestKeyUp(&self, _pic: Option<&ITfContext>, wparam: WPARAM, _lparam: LPARAM) -> Result<BOOL> {
+        self.track_ctrl(wparam.0 as u32, false);
+        Ok(FALSE)
+    }
+
+    fn OnKeyUp(&self, _pic: Option<&ITfContext>, _wparam: WPARAM, _lparam: LPARAM) -> Result<BOOL> {
+        Ok(FALSE)
+    }
+
+    fn OnPreservedKey(&self, _pic: Option<&ITfContext>, rguid: *const GUID) -> Result<BOOL> {
+        let g = unsafe { *rguid };
+        if [PK_TOGGLE_ALT, PK_TOGGLE_KANJI, PK_TOGGLE_AUTO, PK_TOGGLE_ENLW].contains(&g) {
+            let on = !self.is_open();
+            self.set_open(on);
+            return Ok(TRUE);
+        }
+        Ok(FALSE)
+    }
+}
+
+impl TextService {
+    /// Ctrlだけを2回続けて押したら巻物を開く・閉じる。
+    fn track_ctrl(&self, vk: u32, pressed: bool) {
+        let is_ctrl = matches!(VIRTUAL_KEY(vk as u16), VK_CONTROL | VK_LCONTROL | VK_RCONTROL);
+        let mut st = self.st.borrow_mut();
+        if pressed {
+            if is_ctrl {
+                st.ctrl_clean = true;
+            } else {
+                st.ctrl_clean = false;
+                st.ctrl_tap = None;
+            }
+            return;
+        }
+        if !is_ctrl || !st.ctrl_clean {
+            return;
+        }
+        st.ctrl_clean = false;
+        let now = Instant::now();
+        match st.ctrl_tap {
+            Some(t) if now.duration_since(t).as_millis() < 400 => {
+                st.ctrl_tap = None;
+                drop(st);
+                if self.is_open() && crate::settings::bool_of("ctrl_double_maki", true) {
+                    crate::maki::toggle();
+                }
+            }
+            _ => st.ctrl_tap = Some(now),
+        }
+    }
+
+    /// 選んでいる文 (無ければ直前に確定した文) を変換し直す。
+    fn reconvert(this: &ComObject<TextService>, ctx: &ITfContext) {
+        let tid = this.st.borrow().tid;
+        let got = std::rc::Rc::new(RefCell::new(String::new()));
+        let g2 = got.clone();
+        let c2 = ctx.clone();
+        let _ = edit(ctx, tid, false, move |ec| unsafe {
+            if let Some(r) = selection(&c2, ec) {
+                *g2.borrow_mut() = range_text(ec, &r, 256);
+            }
+            Ok(())
+        });
+        let text = got.borrow().clone();
+        if text.is_empty() {
+            crate::maki::say("再変換：文を選んでから押してね");
+            return;
+        }
+        // 読みを決める: かなならそのまま、最近確定した文ならその読み
+        let reading = if text.chars().all(|c| tzk_core::text::is_kana(c) || c.is_ascii_alphanumeric()) {
+            tzk_core::text::to_hiragana(&text)
+        } else {
+            let st = this.st.borrow();
+            match st.recent.iter().rev().find(|(s, r)| s == &text && !r.is_empty()) {
+                Some((_, r)) => r.clone(),
+                None => {
+                    drop(st);
+                    // 読みが分からない文は、道具の一覧 (計算・英語など) を出す
+                    Self::open_tools(this, ctx);
+                    return;
+                }
+            }
+        };
+        // 選んだ文を消して、読みを打ったことにする
+        let c3 = ctx.clone();
+        let _ = edit(ctx, tid, true, move |ec| unsafe {
+            if let Some(r) = selection(&c3, ec) {
+                let _ = r.SetText(ec, 0, &[]);
+                // 選択の反転表示と表示属性を残さない (残すと、次に出る文が白く塗られる)
+                if let Ok(prop) = c3.GetProperty(&GUID_PROP_ATTRIBUTE) {
+                    let _ = prop.Clear(ec, &r);
+                }
+                let _ = r.Collapse(ec, TF_ANCHOR_END);
+                set_caret(&c3, ec, &r);
+            }
+            Ok(())
+        });
+        // 文脈を読み直してから変換する
+        let me = this.clone();
+        let c4 = ctx.clone();
+        let _ = edit(ctx, tid, false, move |ec| {
+            let (l, r) = unsafe { around(&c4, ec) };
+            let mut st = me.st.borrow_mut();
+            st.left = l;
+            st.right = r;
+            Ok(())
+        });
+        this.services_run(|c, l, r| c.reconvert(&reading, l, r));
+        let _ = Self::flush(this, ctx);
+    }
+
+    fn open_tools(this: &ComObject<TextService>, ctx: &ITfContext) {
+        let tid = this.st.borrow().tid;
+        let got = std::rc::Rc::new(RefCell::new((String::new(), RECT::default())));
+        let g2 = got.clone();
+        let c2 = ctx.clone();
+        let _ = edit(ctx, tid, false, move |ec| unsafe {
+            if let Some(r) = selection(&c2, ec) {
+                let text = range_text(ec, &r, 4096);
+                let mut rect = RECT::default();
+                if let Ok(v) = c2.GetActiveView() {
+                    let mut clipped = BOOL(0);
+                    let _ = v.GetTextExt(ec, &r, &mut rect, &mut clipped);
+                }
+                *g2.borrow_mut() = (text, rect);
+            }
+            Ok(())
+        });
+        let (text, rect) = got.borrow().clone();
+        let mut list = crate::tools::ToolList::for_text(&text);
+        if list.items.is_empty() {
+            // 文を選んでいなければ、道具の窓の一覧
+            list = crate::tools::ToolList::launcher();
+        }
+        this.st.borrow_mut().tools = Some(list);
+        Self::show_tools(this, ctx, rect);
+    }
+
+    fn show_tools(this: &ComObject<TextService>, ctx: &ITfContext, rect: RECT) {
+        let view = this.st.borrow().tools.as_ref().map(|t| t.view());
+        if let Some(v) = view {
+            let me = this.clone();
+            let c2 = ctx.clone();
+            candwin::show(&v, rect, Box::new(move |i| {
+                if let Some(t) = me.st.borrow_mut().tools.as_mut() {
+                    t.sel = i;
+                }
+                Self::tool_key(&me, &c2, Key::Enter);
+            }));
+        }
+    }
+
+    fn tool_key(this: &ComObject<TextService>, ctx: &ITfContext, k: Key) {
+        let (done, pick, launcher) = {
+            let mut st = this.st.borrow_mut();
+            let Some(t) = st.tools.as_mut() else { return };
+            let launcher = t.launcher;
+            match t.key(k) {
+                crate::tools::Step::Stay => (false, None, launcher),
+                crate::tools::Step::Close => (true, None, launcher),
+                crate::tools::Step::Pick(s) => (true, Some(s), launcher),
+            }
+        };
+        if done {
+            this.st.borrow_mut().tools = None;
+            candwin::hide();
+            if launcher {
+                if let Some(name) = pick {
+                    this.launch(&name);
+                }
+                return;
+            }
+            if let Some(out) = pick {
+                let tid = this.st.borrow().tid;
+                let c2 = ctx.clone();
+                let _ = edit(ctx, tid, true, move |ec| unsafe {
+                    if let Some(r) = selection(&c2, ec) {
+                        let _ = r.SetText(ec, 0, &wide(&out));
+                        let _ = r.Collapse(ec, TF_ANCHOR_END);
+                        set_caret(&c2, ec, &r);
+                    }
+                    Ok(())
+                });
+            }
+        } else {
+            Self::show_tools(this, ctx, RECT::default());
+        }
+    }
+
+    // ---- 言語バーから呼ぶ
+
+    /// 道具の窓を開く (tools::LAUNCHの名前)。
+    pub fn launch(&self, name: &str) {
+        match name {
+            "絵文字・顔文字" => crate::emojipick::toggle(self.caret_rect()),
+            "巻物" => crate::maki::toggle(),
+            "ポモドーロ" => crate::pomodoro::toggle(),
+            "付箋" => crate::notes::toggle(),
+            "手書きで探す" => crate::canvas::toggle(),
+            "とらのまき" => crate::toranomaki::toggle(),
+            "単語の登録" => crate::dictui::toggle(),
+            "設定" => crate::settings::toggle(),
+            _ => {}
+        }
+    }
+
+    /// 最後に分かった文字の位置 (画面の座標)。
+    pub fn caret_rect(&self) -> Option<RECT> {
+        self.st.borrow().last_anchor
+    }
+
+    pub fn open_state(&self) -> bool {
+        self.is_open()
+    }
+
+    pub fn toggle_open(&self) {
+        let on = !self.is_open();
+        self.set_open(on);
+    }
+
+    pub fn icon(&self) -> HICON {
+        crate::langbar::icon(self.is_open())
+    }
+}
+
+#[allow(dead_code)]
+fn _point() -> POINT {
+    POINT::default()
+}
+
+#[allow(dead_code)]
+fn _bstr() -> BSTR {
+    BSTR::new()
+}
+
+#[allow(dead_code)]
+fn _fail() -> windows::core::Error {
+    E_FAIL.into()
+}
+
+thread_local! {
+    static CURRENT: RefCell<Option<ComObject<TextService>>> = const { RefCell::new(None) };
+}
+
+/// 試験用: このスレッドのTuinazookeyに、フォーカスのある文書へのキーとして渡す。返り値: 1 = 使った、0 = 使わない、-1 = 無効。
+pub fn test_key(vk: u32, lparam: isize) -> i32 {
+    let Some(me) = CURRENT.with(|c| c.borrow().clone()) else {
+        crate::diag("test_key: no current");
+        return -1;
+    };
+    let Some(tm) = me.st.borrow().tm.clone() else {
+        crate::diag("test_key: no thread manager");
+        return -1;
+    };
+    let ctx = unsafe { tm.GetFocus().ok().and_then(|d| d.GetTop().ok()) };
+    let Some(ctx) = ctx else {
+        crate::diag("test_key: no focused context");
+        return -1;
+    };
+    let sink: ITfKeyEventSink = me.to_interface();
+    unsafe {
+        let lp = LPARAM(lparam);
+        let wp = WPARAM(vk as usize);
+        if !sink.OnTestKeyDown(&ctx, wp, lp).map(|b| b.as_bool()).unwrap_or(false) {
+            return 0;
+        }
+        sink.OnKeyDown(&ctx, wp, lp).map(|b| b.as_bool() as i32).unwrap_or(-1)
+    }
+}
+
+/// 道具の窓 (絵文字ピッカー・手書き) から、いまフォーカスのある文書のカーソルの所に字を入れる。
+/// キー入力を送らずにTSFの編集で入れるので、このIMEが字を入力として拾い直すことがない。入れられなければfalse。
+pub fn insert_at_selection(text: &str) -> bool {
+    let Some(me) = CURRENT.with(|c| c.borrow().clone()) else { return false };
+    let (tm, tid) = {
+        let st = me.st.borrow();
+        (st.tm.clone(), st.tid)
+    };
+    let Some(tm) = tm else { return false };
+    let ctx = unsafe { tm.GetFocus().ok().and_then(|d| d.GetTop().ok()) };
+    let Some(ctx) = ctx else { return false };
+    let t = wide(text);
+    let c2 = ctx.clone();
+    let s: ITfEditSession = Edit {
+        f: RefCell::new(Some(Box::new(move |ec: u32| unsafe {
+            let ins: ITfInsertAtSelection = c2.cast()?;
+            let r = ins.InsertTextAtSelection(ec, INSERT_TEXT_AT_SELECTION_FLAGS(0), &t)?;
+            r.Collapse(ec, TF_ANCHOR_END)?;
+            set_caret(&c2, ec, &r);
+            Ok(())
+        }))),
+    }
+    .into();
+    // 窓のメッセージから呼ぶので、同期の編集は許されない。非同期で頼む
+    unsafe { ctx.RequestEditSession(tid, &s, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE).map(|hr| hr.is_ok()).unwrap_or(false) }
+}
+
+/// 絵文字の窓から: 打ちかけがあれば、それを捨てて字を確定する (読みで探した絵文字に置き換える)。打ちかけが無ければinsert_at_selectionと同じ。
+pub fn commit_replacing(text: &str) -> bool {
+    let Some(me) = CURRENT.with(|c| c.borrow().clone()) else { return false };
+    if me.st.borrow().composer.is_empty() {
+        return insert_at_selection(text);
+    }
+    let (tm, tid) = {
+        let st = me.st.borrow();
+        (st.tm.clone(), st.tid)
+    };
+    let ctx = tm.and_then(|tm| unsafe { tm.GetFocus().ok().and_then(|d| d.GetTop().ok()) });
+    let Some(ctx) = ctx else { return false };
+    let t = text.to_string();
+    let me2 = me.clone();
+    let c2 = ctx.clone();
+    let s: ITfEditSession = Edit {
+        f: RefCell::new(Some(Box::new(move |ec: u32| unsafe {
+            let view = {
+                let mut st = me2.st.borrow_mut();
+                st.composer.reset();
+                st.composer.view(&shared::config())
+            };
+            let sink: ITfCompositionSink = me2.to_interface();
+            me2.write(ec, &c2, &sink, Some(&t), &view)?;
+            me2.st.borrow_mut().left.push_str(&t);
+            crate::candwin::hide();
+            crate::maki::monitor(&view);
+            crate::emojipick::query("");
+            Ok(())
+        }))),
+    }
+    .into();
+    unsafe { ctx.RequestEditSession(tid, &s, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE).map(|hr| hr.is_ok()).unwrap_or(false) }
+}
+
+/// ショートカットや入力メニューから「道具の一覧」を開く。入力先が無ければ知らせる。
+pub fn open_tools_now() -> bool {
+    let Some(me) = CURRENT.with(|c| c.borrow().clone()) else {
+        crate::maki::notify("入力先の欄が見つかりません。文書の欄をクリックしてから押してください");
+        return false;
+    };
+    let Some(tm) = me.st.borrow().tm.clone() else { return false };
+    let Some(ctx) = (unsafe { tm.GetFocus().ok().and_then(|d| d.GetTop().ok()) }) else {
+        crate::maki::notify("入力先の欄が見つかりません。文書の欄をクリックしてから押してください");
+        return false;
+    };
+    TextService::open_tools(&me, &ctx);
+    true
+}
+
+/// いま入力している所の矩形 (巻物を文字の下に出すため)。
+pub fn caret_anchor() -> Option<RECT> {
+    CURRENT.with(|c| c.borrow().as_ref().and_then(|me| me.st.borrow().last_anchor))
+}
+
+/// 巻物のボタンから、選んでいる文に道具を使う (再変換・文字数・英語変換・シソーラス・意味・TEXT加工・付箋)。
+/// 窓のクリックから呼ぶので、非同期の編集を頼み、その中で選んでいる文を読む。
+pub fn maki_action(name: &'static str) {
+    let Some(me) = CURRENT.with(|c| c.borrow().clone()) else {
+        crate::maki::notify("入力先の欄が見つかりません。文書の欄をクリックしてから押してください");
+        return;
+    };
+    if !me.st.borrow().composer.is_empty() {
+        // 打っている途中でも、打っている文にそのまま使える物は使う
+        if composing_action(&me, name) {
+            return;
+        }
+        crate::maki::say("確定してから押してね");
+        return;
+    }
+    let (tm, tid) = {
+        let st = me.st.borrow();
+        (st.tm.clone(), st.tid)
+    };
+    let focus = tm.as_ref().and_then(|tm| unsafe { tm.GetFocus().ok().and_then(|d| d.GetTop().ok()) });
+    let Some(ctx) = focus else {
+        let got = tm.as_ref().map(|t| unsafe { t.GetFocus().is_ok() }).unwrap_or(false);
+        crate::diag(&format!("maki_action {name}: no context tm={} focus={got} tid={tid}", tm.is_some()));
+        crate::maki::notify("入力先の欄が見つかりません。文書の欄をクリックしてから押してください");
+        return;
+    };
+    let me2 = me.clone();
+    let c2 = ctx.clone();
+    let s: ITfEditSession = Edit {
+        f: RefCell::new(Some(Box::new(move |ec: u32| {
+            TextService::maki_run(&me2, &c2, ec, name);
+            Ok(())
+        }))),
+    }
+    .into();
+    unsafe {
+        let _ = ctx.RequestEditSession(tid, &s, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE);
+    }
+}
+
+/// 打っている途中の巻物のボタン。打っている文にそのまま使えたらtrue。
+fn composing_action(me: &ComObject<TextService>, name: &'static str) -> bool {
+    let cfg = shared::config();
+    let view = {
+        let st = me.st.borrow();
+        st.composer.view(&cfg)
+    };
+    let text = if view.text.is_empty() { view.reading.clone() } else { view.text.clone() };
+    let n = text.chars().filter(|c| !c.is_whitespace()).count();
+    let focused = |me: &ComObject<TextService>| {
+        let tm = me.st.borrow().tm.clone();
+        tm.and_then(|tm| unsafe { tm.GetFocus().ok().and_then(|d| d.GetTop().ok()) })
+    };
+    match name {
+        "文字数" => {
+            crate::diag(&format!("CHARCOUNT count={n}"));
+            crate::maki::say(&format!("文字数：{n}字（原稿用紙 約{:.1}枚／400字詰め）", n as f32 / 400.0));
+            true
+        }
+        "付箋" | "付箋へ移動" => {
+            if text.trim().is_empty() {
+                return false;
+            }
+            crate::notes::append(&text);
+            crate::maki::say("付箋に送りました");
+            true
+        }
+        "英語変換" | "シソーラス" => {
+            let english = name == "英語変換";
+            let found = me.services_run(|c, l, r| c.extra(english, l, r));
+            if let Some(ctx) = focused(me) {
+                let _ = TextService::flush(me, &ctx);
+            }
+            if !found {
+                crate::maki::say(if english { "英語に変換できる語がありません" } else { "シソーラスに登録がありません" });
+            }
+            true
+        }
+        "再変換" => {
+            let reading = view.reading.clone();
+            let found = me.services_run(|c, l, r| {
+                c.reconvert(&reading, l, r);
+                true
+            });
+            if let Some(ctx) = focused(me) {
+                let _ = TextService::flush(me, &ctx);
+            }
+            found
+        }
+        "続きを書く" => {
+            let before = {
+                let st = me.st.borrow();
+                st.left.clone()
+            };
+            if before.trim().is_empty() {
+                crate::maki::say("前に文章があるところで押してね");
+                return true;
+            }
+            let tail: String = {
+                let n = before.chars().count();
+                if n > 400 { before.chars().skip(n - 400).collect() } else { before }
+            };
+            crate::aipanel::open(crate::aipanel::Mode::Continue, &tail);
+            true
+        }
+        "意味" => {
+            let word = view.cands.as_ref().and_then(|c| c.items.get(c.sel)).map(|c| c.text.clone()).unwrap_or_else(|| text.clone());
+            let word = word.trim().to_string();
+            if word.is_empty() {
+                return false;
+            }
+            if !crate::settings::bool_of("show_meaning", true) {
+                crate::maki::say("辞書の意味表示がオフになっています");
+                return true;
+            }
+            let m = tzk_core::meaning::lookup(shared::data(), &word, "", &crate::recognize::stroke_count);
+            if m.sections.is_empty() {
+                crate::maki::say("辞書に見つかりませんでした");
+                return true;
+            }
+            let card = crate::panel::Card { title: m.word.clone(), sub: m.reading.clone(), rows: m.sections };
+            crate::panel::show_meaning(&card, caret_anchor().unwrap_or_default());
+            true
+        }
+        _ => false,
+    }
+}
+
+impl TextService {
+    /// 選んでいる文と、その矩形。
+    unsafe fn selected(ctx: &ITfContext, ec: u32) -> (String, RECT) {
+        let mut rect = RECT::default();
+        let Some(r) = selection(ctx, ec) else { return (String::new(), rect) };
+        let text = range_text(ec, &r, 4096);
+        if let Ok(v) = ctx.GetActiveView() {
+            let mut clipped = BOOL(0);
+            let _ = v.GetTextExt(ec, &r, &mut rect, &mut clipped);
+        }
+        (text, rect)
+    }
+
+    fn maki_run(this: &ComObject<TextService>, ctx: &ITfContext, ec: u32, name: &str) {
+        let (text, rect) = unsafe { Self::selected(ctx, ec) };
+        let has = !text.trim().is_empty();
+        match name {
+            "再変換" => Self::reconvert(this, ctx),
+            "言い換え" => {
+                if !has {
+                    crate::maki::say("文の上にキャレットを置くか、テキストを選んでね");
+                    return;
+                }
+                crate::aipanel::open(crate::aipanel::Mode::Paraphrase, text.trim());
+            }
+            "続きを書く" => {
+                let before = unsafe { before_caret(ctx, ec, 400) };
+                if before.trim().is_empty() {
+                    crate::maki::say("前に文章があるところで押してね");
+                    return;
+                }
+                crate::aipanel::open(crate::aipanel::Mode::Continue, &before);
+            }
+            "文字数" => {
+                if !has {
+                    crate::maki::say("文字数：テキストを選択してから数えてください");
+                    return;
+                }
+                let n = text.chars().filter(|c| *c != '\r' && *c != '\n').count();
+                crate::diag(&format!("CHARCOUNT count={n}"));
+                crate::maki::say(&format!("文字数：{n}字（原稿用紙 約{:.1}枚／400字詰め）", n as f32 / 400.0));
+            }
+            // 打っていない時は、選んだ文から英語・類語を引く (道具の一覧と同じ並び)
+            "英語変換" | "シソーラス" => {
+                let english = name == "英語変換";
+                let note = if english { "英語" } else { "類語" };
+                let mut list = crate::tools::ToolList::for_text(&text);
+                list.items.retain(|c| c.note == note);
+                if list.items.is_empty() {
+                    crate::maki::say(if !has {
+                        "テキストを選んでから押してね"
+                    } else if english {
+                        "英語変換：この語の英語がありません"
+                    } else {
+                        "シソーラス：この語の類語がありません"
+                    });
+                    return;
+                }
+                this.st.borrow_mut().tools = Some(list);
+                Self::show_tools(this, ctx, rect);
+            }
+            "TEXT加工" => crate::textproc::toggle(),
+            "加工を戻す" => {
+                let Some((before, after)) = LAST_TRANSFORM.with(|l| l.borrow().clone()) else {
+                    crate::maki::say("元に戻す加工がありません");
+                    return;
+                };
+                let Some(r) = (unsafe { selection(ctx, ec) }) else { return };
+                if text.replace("\r\n", "\n").replace('\r', "\n") != after {
+                    crate::maki::say("元に戻せませんでした（文章が変わっています）");
+                    return;
+                }
+                let w: Vec<u16> = before.encode_utf16().collect();
+                if unsafe { r.SetText(ec, 0, &w) }.is_ok() {
+                    LAST_TRANSFORM.with(|l| *l.borrow_mut() = None);
+                    crate::maki::say("テキスト加工を元に戻しました");
+                } else {
+                    crate::maki::say("元に戻せませんでした（アプリが受け付けませんでした）");
+                }
+            }
+            "意味" => {
+                if !has {
+                    crate::maki::say("意味：テキストを選択してから押してね");
+                    return;
+                }
+                if !crate::settings::bool_of("show_meaning", true) {
+                    crate::maki::say("辞書の意味表示がオフになっています");
+                    return;
+                }
+                let word = text.trim().to_string();
+                let m = tzk_core::meaning::lookup(shared::data(), &word, "", &crate::recognize::stroke_count);
+                if m.sections.is_empty() {
+                    crate::maki::say("辞書に見つかりませんでした");
+                    return;
+                }
+                let card = crate::panel::Card { title: m.word.clone(), sub: m.reading.clone(), rows: m.sections };
+                crate::panel::show_meaning(&card, rect);
+            }
+            "付箋" | "付箋へ移動" => {
+                if !has {
+                    crate::maki::say("付箋：テキストを選択してから送ってください");
+                    return;
+                }
+                crate::notes::append(&text);
+                if name == "付箋" {
+                    crate::maki::say("付箋に送りました");
+                    return;
+                }
+                // 移動: 文書から選んだ文を消す
+                let cut = unsafe { selection(ctx, ec).map(|r| r.SetText(ec, 0, &[]).is_ok()).unwrap_or(false) };
+                crate::maki::say(if cut { "付箋へ移動しました" } else { "付箋に送りました（移動はできませんでした）" });
+            }
+            _ => {}
+        }
+    }
+}
+
+thread_local! {
+    /// 直前のテキスト加工 (加工前, 加工後)。Ctrl+Shift+Uで戻す
+    static LAST_TRANSFORM: RefCell<Option<(String, String)>> = const { RefCell::new(None) };
+}
+
+/// テキスト加工のパネルから: 選んでいる文をfで書き換え、書き換えた文を選んだままにする。
+pub fn transform_selection(f: Box<dyn Fn(&str) -> String>) {
+    let Some(me) = CURRENT.with(|c| c.borrow().clone()) else { return };
+    if !me.st.borrow().composer.is_empty() {
+        crate::maki::say("確定してから押してね");
+        return;
+    }
+    let (tm, tid) = {
+        let st = me.st.borrow();
+        (st.tm.clone(), st.tid)
+    };
+    let Some(ctx) = tm.and_then(|tm| unsafe { tm.GetFocus().ok().and_then(|d| d.GetTop().ok()) }) else { return };
+    let c2 = ctx.clone();
+    let s: ITfEditSession = Edit {
+        f: RefCell::new(Some(Box::new(move |ec: u32| unsafe {
+            let Some(r) = selection(&c2, ec) else { return Ok(()) };
+            let text = range_text(ec, &r, 65536);
+            if text.is_empty() {
+                crate::maki::say("テキストを選んでから加工してね");
+                return Ok(());
+            }
+            let out = f(&text.replace("\r\n", "\n").replace('\r', "\n"));
+            let w: Vec<u16> = out.encode_utf16().collect();
+            r.SetText(ec, 0, &w)?;
+            let sel = TF_SELECTION { range: std::mem::ManuallyDrop::new(Some(r.clone())), style: TF_SELECTIONSTYLE { ase: TF_AE_END, fInterimChar: FALSE } };
+            let _ = c2.SetSelection(ec, &[sel]);
+            crate::diag(&format!("TEXTPROC applied in={} out={}", text.chars().count(), out.chars().count()));
+            LAST_TRANSFORM.with(|l| *l.borrow_mut() = Some((text, out)));
+            Ok(())
+        }))),
+    }
+    .into();
+    unsafe {
+        let _ = ctx.RequestEditSession(tid, &s, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE);
+    }
+}
+
+thread_local! {
+    /// かなキーを最後に押した時刻 (2回押しの判定)
+    static KANA_AT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// キャレット (選んでいる所の始め) より前の文。n字まで。
+unsafe fn before_caret(ctx: &ITfContext, ec: u32, n: i32) -> String {
+    let Some(r) = selection(ctx, ec) else { return String::new() };
+    let Ok(a) = r.Clone() else { return String::new() };
+    let _ = a.Collapse(ec, TF_ANCHOR_START);
+    let mut moved = 0;
+    if a.ShiftStart(ec, -n, &mut moved, std::ptr::null()).is_ok() && moved != 0 {
+        return range_text(ec, &a, n as usize + 8).replace("\r\n", "\n").replace('\r', "\n");
+    }
+    String::new()
+}
+
+/// いい感じ変換に失敗した時の警告 (Mac版と同じく「変換に失敗しました」の窓)。
+fn fail_box(msg: &str) {
+    crate::diag(&format!("AI convert failed: {msg}"));
+    if crate::ui::test_mode() {
+        return;
+    }
+    let text = windows::core::HSTRING::from(msg);
+    unsafe {
+        let _ = windows::Win32::UI::WindowsAndMessaging::MessageBoxW(None, &text, windows::core::w!("変換に失敗しました"), windows::Win32::UI::WindowsAndMessaging::MB_OK | windows::Win32::UI::WindowsAndMessaging::MB_ICONWARNING | windows::Win32::UI::WindowsAndMessaging::MB_TOPMOST);
+    }
+}

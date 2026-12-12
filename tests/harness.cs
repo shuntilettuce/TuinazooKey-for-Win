@@ -1,0 +1,183 @@
+// Tuinazookey の試験: 使っている人の画面のフォーカスを奪わずに動かす。
+//   harness.exe <DLL のパス> <台本> <結果のファイル>
+// 窓は画面の外に、前面に出さずに開く。キーは SendInput ではなく ITfKeystrokeMgr::KeyDown で、この窓の中だけに渡す。
+// 台本の行:
+//   type <英字>         キーを 1 つずつ渡す
+//   key <名前>          SPACE ENTER ESC BACK TAB LEFT RIGHT UP DOWN HOME END DELETE PGUP PGDN F6〜F10 CONVERT 1〜9。shift+ ctrl+ を前に付けられる
+//   expect <文>         入力欄の文全体が一致するか
+//   show                入力欄の文を記録する
+//   clear               入力欄を空にする
+//   wait <ms>
+//   # で始まる行は飛ばす
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Threading;
+
+[ComImport, Guid("AA80E7F0-2021-11D2-93E0-0060B067B86E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface ITfKeystrokeMgr
+{
+    void AdviseKeyEventSink(); void UnadviseKeyEventSink(); void GetForeground();
+    [PreserveSig] int TestKeyDown(IntPtr wParam, IntPtr lParam, out int eaten);
+    [PreserveSig] int TestKeyUp(IntPtr wParam, IntPtr lParam, out int eaten);
+    [PreserveSig] int KeyDown(IntPtr wParam, IntPtr lParam, out int eaten);
+    [PreserveSig] int KeyUp(IntPtr wParam, IntPtr lParam, out int eaten);
+}
+
+class Harness
+{
+    [DllImport("user32.dll")] static extern short VkKeyScanW(char ch);
+    [DllImport("user32.dll")] static extern uint MapVirtualKeyW(uint code, uint type);
+    [DllImport("user32.dll")] static extern bool GetKeyboardState(byte[] s);
+    [DllImport("user32.dll")] static extern bool SetKeyboardState(byte[] s);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr LoadLibraryW(string path);
+    [DllImport("kernel32.dll")] static extern IntPtr GetProcAddress(IntPtr m, string name);
+    [DllImport("ole32.dll")] static extern int CoCreateInstance(ref Guid clsid, IntPtr outer, uint ctx, ref Guid iid, [MarshalAs(UnmanagedType.IUnknown)] out object o);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int ActivateFn();
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int TestKeyFn(uint vk, IntPtr lparam);
+    static TestKeyFn testKey;
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate void SettingFn([MarshalAs(UnmanagedType.LPWStr)] string k, [MarshalAs(UnmanagedType.LPWStr)] string v);
+    static SettingFn setting;
+
+    static ITfKeystrokeMgr km;
+
+    static void Send(ushort vk, bool shift, bool ctrl, bool repeat = false, bool alt = false)
+    {
+        var ks = new byte[256];
+        GetKeyboardState(ks);
+        ks[0x10] = (byte)(shift ? 0x80 : 0); ks[0xA0] = ks[0x10];
+        ks[0x11] = (byte)(ctrl ? 0x80 : 0); ks[0xA2] = ks[0x11];
+        ks[0x12] = (byte)(alt ? 0x80 : 0); ks[0xA4] = ks[0x12];
+        ks[vk] = 0x80;
+        SetKeyboardState(ks);
+        uint scan = MapVirtualKeyW(vk, 0);
+        var lp = new IntPtr((long)(1 | (scan << 16) | (repeat ? (1L << 30) : 0)));
+        testKey(vk, lp);
+        ks[vk] = 0;
+        ks[0x10] = ks[0xA0] = ks[0x11] = ks[0xA2] = 0;
+        ks[0x12] = ks[0xA4] = 0;
+        SetKeyboardState(ks);
+    }
+
+    static readonly Dictionary<string, ushort> Names = new Dictionary<string, ushort> {
+        {"SPACE",0x20},{"ENTER",0x0D},{"ESC",0x1B},{"BACK",0x08},{"TAB",0x09},{"LEFT",0x25},{"UP",0x26},{"RIGHT",0x27},{"DOWN",0x28},
+        {"HOME",0x24},{"END",0x23},{"DELETE",0x2E},{"PGUP",0x21},{"PGDN",0x22},{"F6",0x75},{"F7",0x76},{"F8",0x77},{"F9",0x78},{"F10",0x79},
+        {"CONVERT",0x1C},{"NONCONVERT",0x1D},{"CTRL",0x11},
+        {"OEM_1",0xBA},{"OEM_PLUS",0xBB},{"OEM_COMMA",0xBC},{"OEM_MINUS",0xBD},{"OEM_PERIOD",0xBE},{"OEM_2",0xBF},
+        {"OEM_3",0xC0},{"OEM_4",0xDB},{"OEM_5",0xDC},{"OEM_6",0xDD},{"OEM_7",0xDE},{"OEM_102",0xE2},
+    };
+
+    // 名前・英大文字 1 字・数字 1 字・0x で始まる 16 進
+    static ushort Vk(string k)
+    {
+        if (k.Length == 1 && ((k[0] >= 'A' && k[0] <= 'Z') || (k[0] >= '0' && k[0] <= '9'))) return (ushort)k[0];
+        if (k.StartsWith("0x")) return Convert.ToUInt16(k.Substring(2), 16);
+        return Names[k];
+    }
+
+    [STAThread]
+    static int Main(string[] args)
+    {
+        string dll = args[0];
+        var steps = new Queue<string>(File.ReadAllLines(args[1], Encoding.UTF8));
+        string outPath = args[2];
+        var log = new StringBuilder();
+        int fails = 0, passes = 0;
+        Action<string> say = s => log.AppendLine(s);
+
+        var app = new Application();
+        var box = new TextBox { FontSize = 22, AcceptsReturn = true, FontFamily = new FontFamily("Yu Gothic UI") };
+        var win = new Window
+        {
+            Title = "Tuinazookey 試験", Width = 760, Height = 200, Content = box,
+            Left = -3000, Top = -3000, ShowActivated = false, ShowInTaskbar = false, Topmost = false,
+            WindowStartupLocation = WindowStartupLocation.Manual,
+        };
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
+        var deadline = new DispatcherTimer { Interval = TimeSpan.FromSeconds(120) };
+        deadline.Tick += (s, e) => { say("FAIL timeout"); File.WriteAllText(outPath, log.ToString(), Encoding.UTF8); app.Shutdown(3); };
+
+        win.Loaded += (s, e) =>
+        {
+            box.Focus();
+            IntPtr m = LoadLibraryW(dll);
+            if (m == IntPtr.Zero) { say("FAIL load dll"); File.WriteAllText(outPath, log.ToString()); app.Shutdown(2); return; }
+            var f = (ActivateFn)Marshal.GetDelegateForFunctionPointer(GetProcAddress(m, "TzkActivateOnCurrentThread"), typeof(ActivateFn));
+            say("activate hr=" + f());
+            testKey = (TestKeyFn)Marshal.GetDelegateForFunctionPointer(GetProcAddress(m, "TzkTestKey"), typeof(TestKeyFn));
+            setting = (SettingFn)Marshal.GetDelegateForFunctionPointer(GetProcAddress(m, "TzkTestSetting"), typeof(SettingFn));
+            var clsid = new Guid("529A9E6B-6587-4F23-AB9E-9C7D683E3C50");
+            var iid = new Guid("AA80E7F0-2021-11D2-93E0-0060B067B86E");
+            object o;
+            int hr = CoCreateInstance(ref clsid, IntPtr.Zero, 1, ref iid, out o);
+            km = (ITfKeystrokeMgr)o;
+            say("threadmgr hr=" + hr + " focused=" + box.IsKeyboardFocused);
+            timer.Start();
+            deadline.Start();
+        };
+        timer.Tick += (s, e) =>
+        {
+            timer.Interval = TimeSpan.FromMilliseconds(60);
+            if (steps.Count == 0)
+            {
+                timer.Stop();
+                say(string.Format("RESULT pass={0} fail={1}", passes, fails));
+                File.WriteAllText(outPath, log.ToString(), Encoding.UTF8);
+                app.Shutdown(fails == 0 ? 0 : 1);
+                return;
+            }
+            string line = steps.Dequeue();
+            if (line.Length == 0 || line.StartsWith("#")) { timer.Interval = TimeSpan.FromMilliseconds(1); return; }
+            int sp = line.IndexOf(' ');
+            string cmd = sp < 0 ? line : line.Substring(0, sp);
+            string arg = sp < 0 ? "" : line.Substring(sp + 1);
+            try
+            {
+                switch (cmd)
+                {
+                    case "type":
+                        foreach (char c in arg)
+                        {
+                            short v = VkKeyScanW(c);
+                            Send((ushort)(v & 0xff), (v & 0x100) != 0, false);
+                        }
+                        break;
+                    case "key":
+                    case "keyrepeat":
+                        {
+                            bool shift = false, ctrl = false, alt = false;
+                            string k = arg;
+                            while (true)
+                            {
+                                if (k.StartsWith("shift+")) { shift = true; k = k.Substring(6); }
+                                else if (k.StartsWith("ctrl+")) { ctrl = true; k = k.Substring(5); }
+                                else if (k.StartsWith("alt+")) { alt = true; k = k.Substring(4); }
+                                else break;
+                            }
+                            ushort vk = Vk(k);
+                            Send(vk, shift, ctrl, cmd == "keyrepeat", alt);
+                        }
+                        break;
+                    case "expect":
+                        if (box.Text == arg) { passes++; say("PASS [" + arg + "]"); }
+                        else { fails++; say("FAIL expected [" + arg + "] got [" + box.Text + "]"); }
+                        break;
+                    case "show": say("TEXT [" + box.Text + "]"); break;
+                    case "clear": box.Text = ""; break;
+                    case "settext": box.Text = arg; box.CaretIndex = arg.Length; break;
+                    case "selectall": box.SelectAll(); break;
+                    case "set": { int q = arg.IndexOf(' '); setting(arg.Substring(0, q), arg.Substring(q + 1)); } break;
+                    case "wait": timer.Interval = TimeSpan.FromMilliseconds(int.Parse(arg)); break;
+                }
+            }
+            catch (Exception ex) { fails++; say("FAIL " + line + ": " + ex.Message); }
+        };
+        app.Run(win);
+        return fails == 0 ? 0 : 1;
+    }
+}

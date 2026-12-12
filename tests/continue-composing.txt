@@ -1,0 +1,12 @@
+﻿wait 1200
+type a
+key BACK
+set ai_backend openai
+set punct_commit 1
+type kyouhaharedesu.
+wait 500
+type ashita
+wait 300
+key ctrl+shift+ENTER
+wait 900
+set tool! vis aipanel

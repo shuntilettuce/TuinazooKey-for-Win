@@ -1,0 +1,224 @@
+//! 常駐の本体とアプリの中のDLLをつなぐ名前付きパイプ。
+//!
+//! 名前は利用者 (SID) と利用者フォルダごとに決める (試験は別の本体を使う)。
+//! ストアアプリ (AppContainer) からもつなげるよう、ALL APPLICATION PACKAGESと低い整合性レベルを許す。
+//! DLL側の読み書きは時間を区切る。本体が固まってもアプリは固まらない。
+
+use windows::core::{HSTRING, PCWSTR};
+use windows::Win32::Foundation::*;
+use windows::Win32::Security::Authorization::*;
+use windows::Win32::Security::*;
+use windows::Win32::Storage::FileSystem::*;
+use windows::Win32::System::Pipes::*;
+use windows::Win32::System::Threading::*;
+use windows::Win32::System::IO::*;
+
+/// 1通の大きさの上限 (候補の一覧が長くても収まる)
+const MAX_MSG: usize = 8 << 20;
+
+fn user_sid() -> Option<String> {
+    unsafe {
+        let mut tok = HANDLE::default();
+        OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut tok).ok()?;
+        let mut need = 0u32;
+        let _ = GetTokenInformation(tok, TokenUser, None, 0, &mut need);
+        let mut buf = vec![0u8; need as usize];
+        let ok = GetTokenInformation(tok, TokenUser, Some(buf.as_mut_ptr() as _), need, &mut need);
+        let _ = CloseHandle(tok);
+        ok.ok()?;
+        let tu = &*(buf.as_ptr() as *const TOKEN_USER);
+        let mut s = windows::core::PWSTR::null();
+        ConvertSidToStringSidW(tu.User.Sid, &mut s).ok()?;
+        let out = s.to_string().ok();
+        let _ = LocalFree(HLOCAL(s.0 as _));
+        out
+    }
+}
+
+fn fnv(s: &str) -> u32 {
+    s.bytes().fold(0x811c9dc5u32, |h, b| (h ^ b as u32).wrapping_mul(0x01000193))
+}
+
+pub fn pipe_name() -> String {
+    let dir = crate::shared::user_dir().to_string_lossy().to_lowercase();
+    format!(r"\\.\pipe\tuinazookey-{}-{:08x}", user_sid().unwrap_or_default(), fnv(&dir))
+}
+
+// ------------------------------------------------------------------ 本体の側
+
+/// 本体のパイプを1つ作る (first = 最初の1本。ほかの本体がもういれば失敗する)。
+pub fn create_server(name: &str, first: bool) -> Option<HANDLE> {
+    unsafe {
+        let sid = user_sid()?;
+        // 自分・SYSTEM・ストアアプリ (制限つきも) に読み書きを許し、低い整合性レベルからも書けるようにする
+        let sddl = HSTRING::from(format!("D:(A;;GA;;;{sid})(A;;GA;;;SY)(A;;GA;;;AC)(A;;GA;;;S-1-15-2-2)S:(ML;;NW;;;LW)"));
+        let mut sd = PSECURITY_DESCRIPTOR::default();
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(&sddl, SDDL_REVISION_1, &mut sd, None).ok()?;
+        let sa = SECURITY_ATTRIBUTES { nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32, lpSecurityDescriptor: sd.0, bInheritHandle: FALSE };
+        let mut open = PIPE_ACCESS_DUPLEX;
+        if first {
+            open |= FILE_FLAG_FIRST_PIPE_INSTANCE;
+        }
+        let h = CreateNamedPipeW(&HSTRING::from(name), open, PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, PIPE_UNLIMITED_INSTANCES, 64 << 10, 64 << 10, 0, Some(&sa));
+        let _ = LocalFree(HLOCAL(sd.0));
+        (!h.is_invalid()).then_some(h)
+    }
+}
+
+/// つながるまで待つ。
+pub fn accept(h: HANDLE) -> bool {
+    unsafe { ConnectNamedPipe(h, None).is_ok() || GetLastError() == ERROR_PIPE_CONNECTED }
+}
+
+fn read_exact_blocking(h: HANDLE, buf: &mut [u8]) -> bool {
+    let mut at = 0;
+    while at < buf.len() {
+        let mut n = 0u32;
+        if unsafe { ReadFile(h, Some(&mut buf[at..]), Some(&mut n), None) }.is_err() || n == 0 {
+            return false;
+        }
+        at += n as usize;
+    }
+    true
+}
+
+/// 本体の側: 1通読む (相手が切れたらNone)。
+pub fn server_read(h: HANDLE) -> Option<Vec<u8>> {
+    let mut len = [0u8; 4];
+    if !read_exact_blocking(h, &mut len) {
+        return None;
+    }
+    let n = u32::from_le_bytes(len) as usize;
+    if n > MAX_MSG {
+        return None;
+    }
+    let mut buf = vec![0u8; n];
+    read_exact_blocking(h, &mut buf).then_some(buf)
+}
+
+pub fn server_write(h: HANDLE, body: &[u8]) -> bool {
+    let mut msg = Vec::with_capacity(body.len() + 4);
+    msg.extend_from_slice(&(body.len() as u32).to_le_bytes());
+    msg.extend_from_slice(body);
+    let mut n = 0u32;
+    unsafe { WriteFile(h, Some(&msg), Some(&mut n), None).is_ok() && n as usize == msg.len() }
+}
+
+pub fn close_server(h: HANDLE) {
+    unsafe {
+        let _ = FlushFileBuffers(h);
+        let _ = DisconnectNamedPipe(h);
+        let _ = CloseHandle(h);
+    }
+}
+
+// ------------------------------------------------------------------ DLLの側
+
+pub struct Client {
+    h: HANDLE,
+    ev: HANDLE,
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = CloseHandle(self.h);
+            let _ = CloseHandle(self.ev);
+        }
+    }
+}
+
+impl Client {
+    /// つなぐ。本体がいなければNone (起こすのは呼んだ側)。
+    pub fn connect(name: &str) -> Option<Client> {
+        unsafe {
+            let h = CreateFileW(&HSTRING::from(name), (GENERIC_READ | GENERIC_WRITE).0, FILE_SHARE_NONE, None, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, None).ok()?;
+            let ev = CreateEventW(None, TRUE, FALSE, PCWSTR::null()).ok()?;
+            Some(Client { h, ev })
+        }
+    }
+
+    /// 時間を区切って、重ねた読み書きを1回する。
+    fn io(&self, write: bool, buf: &mut [u8], ms: u32) -> Option<usize> {
+        unsafe {
+            let mut ov = OVERLAPPED { hEvent: self.ev, ..Default::default() };
+            let _ = ResetEvent(self.ev);
+            let mut n = 0u32;
+            let r = if write { WriteFile(self.h, Some(buf), None, Some(&mut ov)) } else { ReadFile(self.h, Some(buf), None, Some(&mut ov)) };
+            if r.is_err() && GetLastError() != ERROR_IO_PENDING {
+                return None;
+            }
+            if WaitForSingleObject(self.ev, ms) != WAIT_OBJECT_0 {
+                let _ = CancelIoEx(self.h, Some(&ov));
+                let _ = GetOverlappedResult(self.h, &ov, &mut n, TRUE);
+                return None;
+            }
+            GetOverlappedResult(self.h, &ov, &mut n, FALSE).ok()?;
+            (n > 0).then_some(n as usize)
+        }
+    }
+
+    fn exact(&self, write: bool, buf: &mut [u8], deadline: std::time::Instant) -> bool {
+        let mut at = 0;
+        while at < buf.len() {
+            let left = deadline.saturating_duration_since(std::time::Instant::now()).as_millis() as u32;
+            if left == 0 {
+                return false;
+            }
+            match self.io(write, &mut buf[at..], left) {
+                Some(n) => at += n,
+                None => return false,
+            }
+        }
+        true
+    }
+
+    /// 1通送って、返事を1通受け取る。msを過ぎたらNone (このつなぎはもう使わない)。
+    pub fn call(&self, body: &[u8], ms: u32) -> Option<Vec<u8>> {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(ms as u64);
+        let mut msg = Vec::with_capacity(body.len() + 4);
+        msg.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        msg.extend_from_slice(body);
+        if !self.exact(true, &mut msg, deadline) {
+            return None;
+        }
+        let mut len = [0u8; 4];
+        if !self.exact(false, &mut len, deadline) {
+            return None;
+        }
+        let n = u32::from_le_bytes(len) as usize;
+        if n > MAX_MSG {
+            return None;
+        }
+        let mut buf = vec![0u8; n];
+        self.exact(false, &mut buf, deadline).then_some(buf)
+    }
+}
+
+/// 本体 (DLLと同じ所のtuinazookey-host.exe) を起こす。起こせたらtrue。
+pub fn spawn_host() -> bool {
+    let exe = crate::shared::dll_dir().join("tuinazookey-host.exe");
+    // 32ビットのDLLはx86の中にいるので、一つ上も見る
+    let exe = if exe.exists() { exe } else { crate::shared::dll_dir().parent().map(|p| p.join("tuinazookey-host.exe")).unwrap_or(exe) };
+    if !exe.exists() {
+        return false;
+    }
+    let mut cmd: Vec<u16> = format!("\"{}\"", exe.display()).encode_utf16().chain(Some(0)).collect();
+    let si = STARTUPINFOW { cb: std::mem::size_of::<STARTUPINFOW>() as u32, ..Default::default() };
+    let mut pi = PROCESS_INFORMATION::default();
+    unsafe {
+        let ok = CreateProcessW(None, windows::core::PWSTR(cmd.as_mut_ptr()), None, None, false, CREATE_NO_WINDOW | DETACHED_PROCESS | CREATE_BREAKAWAY_FROM_JOB, None, None, &si, &mut pi);
+        // ジョブから外せない時は、外さずに起こす
+        let ok = ok.is_ok() || CreateProcessW(None, windows::core::PWSTR(cmd.as_mut_ptr()), None, None, false, CREATE_NO_WINDOW | DETACHED_PROCESS, None, None, &si, &mut pi).is_ok();
+        if ok {
+            let _ = CloseHandle(pi.hProcess);
+            let _ = CloseHandle(pi.hThread);
+        }
+        ok
+    }
+}
+
+/// 本体のパイプが出来るまで、少しだけ待つ。
+pub fn wait_pipe(name: &str, ms: u32) -> bool {
+    unsafe { WaitNamedPipeW(&HSTRING::from(name), ms).as_bool() }
+}

@@ -1,0 +1,11 @@
+# 言い換え案のパネル (Mac 版の形): 案を選ぶと、選んでいた文を置き換える
+settext ねこ
+selectall
+set tool! aipick 0
+wait 300
+expect 言い換えた文
+clear
+# 設定: いい感じ変換で外部 API を選ぶと、APIキーなどの行が出る
+set ai_backend openai
+set prefs! 0
+wait 300

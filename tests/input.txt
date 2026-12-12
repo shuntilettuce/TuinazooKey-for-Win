@@ -1,0 +1,46 @@
+wait 800
+# 空の時のスペースは全角、Shift+Space は半角 (アプリに渡す)
+key SPACE
+expect 　
+clear
+# 句読点で確定
+set punct_commit 1
+type kyouhaiitenkidesu.ashita
+key ENTER
+expect 今日はいい天気です。明日
+clear
+set punct_commit 0
+# かな入力 (JIS): T G @ = か き ゛ → かぎ
+set kana_input jis
+key T
+key G
+key OEM_3
+key F6
+expect かぎ
+key ESC
+key ESC
+key ESC
+clear
+set kana_input 
+# プリセット: MS-IME 風はライブ変換しない
+set preset! msime
+type kyouhaiitenkidesu
+expect きょうはいいてんきです
+key SPACE
+expect 今日はいい天気です
+key ENTER
+clear
+# ACT 風: QWERTY の位置を Dvorak として読む (k→t、d→e で「て」)
+set preset! act
+type kd
+expect て
+key ESC
+key ESC
+clear
+# VJE 風: cu → きゅ
+set preset! vje
+type cu
+expect きゅ
+key ESC
+clear
+set preset! tuinazookey

@@ -1,0 +1,54 @@
+wait 1000
+# ポモドーロ: 出して、一時停止、次へ
+set tool! pomo
+wait 300
+set tool! pomo-press 0
+set tool! pomo-press 1
+wait 200
+# とらのまき: 出して、「お世話になっております」を文書に入れる
+set tool! tora
+wait 200
+set tool! tora-item 0
+wait 300
+expect お世話になっております。
+clear
+# 手書き: 十 を描いて、1 番目の候補を文書に入れる
+set tool! hand-stroke 31,131 231,131
+set tool! hand-stroke 131,31 131,234
+wait 300
+set tool! hand-pick 0
+wait 300
+expect 十
+clear
+# 付箋
+set tool! notes 買い物: 牛乳、卵\n明日 10 時に電話
+wait 200
+# 単語の登録: 登録して、変換で出るか
+set tool! dict-add ついなざくら 追儺桜 0
+set tool! dict-add あるく 歩く 4
+wait 300
+set tool! dict-filter つい
+wait 300
+type tuinazakura
+key SPACE
+expect 追儺桜
+key ENTER
+clear
+# 巻物: 知らせ、広げる
+set tool! maki-notify 校正 (ら抜き): 「見れる」は「見られる」
+wait 300
+set tool! maki 1
+wait 300
+wait 300
+# 入力モードの印
+set tool! mode 1
+wait 300
+set tool! mode 0
+wait 300
+# 巻物の音: 閉じる (巻く) と開く (広げる)
+set tool! maki-toggle
+wait 200
+set tool! maki-toggle
+wait 200
+set tool! maki-toggle
+wait 200

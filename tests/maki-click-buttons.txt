@@ -1,0 +1,45 @@
+﻿wait 1200
+type a
+key BACK
+set tool! maki 1
+wait 400
+set tool! click maki 746 33
+wait 600
+set tool! vis prefs
+set tool! close prefs
+wait 300
+set tool! maki 1
+wait 300
+set tool! click maki 824 33
+wait 600
+set tool! vis dict
+set tool! close dict
+wait 300
+set tool! maki 1
+wait 300
+set tool! click maki 735 85
+wait 600
+set tool! vis emoji
+set tool! click emoji 399 23
+wait 300
+set tool! maki 1
+wait 300
+set tool! click maki 783 85
+wait 600
+set tool! vis hand
+set tool! click hand 243 23
+wait 300
+set tool! maki 1
+wait 300
+set tool! click maki 839 85
+wait 600
+set tool! vis textproc
+set tool! click textproc 435 25
+wait 300
+set tool! maki 1
+wait 300
+set tool! click maki 973 85
+wait 600
+set tool! vis tora
+set tool! click tora 296 23
+wait 300

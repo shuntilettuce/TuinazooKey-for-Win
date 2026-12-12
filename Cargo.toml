@@ -1,0 +1,9 @@
+[workspace]
+members = ["crates/kkc", "crates/core", "crates/tsf", "crates/xtask", "crates/setup"]
+resolver = "2"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+panic = "abort"
+codegen-units = 4

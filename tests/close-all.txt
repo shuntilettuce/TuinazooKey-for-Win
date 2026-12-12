@@ -1,0 +1,55 @@
+﻿wait 800
+set tool! tora
+wait 300
+set tool! vis tora
+set tool! click tora 296 23
+wait 300
+set tool! vis tora
+type a
+wait 500
+set tool! vis tora
+set tool! hand-stroke 31,131 231,131
+wait 300
+set tool! vis hand
+set tool! click hand 243 23
+wait 300
+set tool! vis hand
+type i
+wait 500
+set tool! vis hand
+set tool! textproc 0 0
+wait 300
+set tool! vis textproc
+set tool! click textproc 435 25
+wait 300
+set tool! vis textproc
+type u
+wait 500
+set tool! vis textproc
+set tool! notes あ
+wait 300
+set tool! vis notes
+set tool! close notes
+wait 300
+set tool! vis notes
+type e
+wait 500
+set tool! vis notes
+set prefs! 0
+wait 400
+set tool! vis prefs
+set tool! close prefs
+wait 300
+set tool! vis prefs
+type o
+wait 500
+set tool! vis prefs
+set tool! dict-add てすと テスト 0
+wait 400
+set tool! vis dict
+set tool! close dict
+wait 300
+set tool! vis dict
+type k
+wait 500
+set tool! vis dict

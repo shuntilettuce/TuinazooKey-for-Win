@@ -1,0 +1,9 @@
+wait 1500
+type kyou
+wait 500
+show
+set tool! maki 0
+wait 600
+show
+key ESC
+key ESC

@@ -1,0 +1,8 @@
+# ビルドの成果物
+/target*/
+/dist/
+# 試験の結果と、試験で作るもの
+/tests/out_*.txt
+/tests/harness.exe
+# 変換モデルと辞書 (Release に添付する。xtask で取ってくる)
+/assets/

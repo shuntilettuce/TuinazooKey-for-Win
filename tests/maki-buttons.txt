@@ -1,0 +1,51 @@
+﻿wait 1200
+type kyou
+wait 300
+set tool! maki 1
+wait 300
+# 0 設定を開く
+set tool! maki-tool 0
+wait 600
+set tool! vis prefs
+set tool! close prefs
+wait 300
+# 1 単語登録
+set tool! maki-tool 1
+wait 600
+set tool! vis dict
+set tool! close dict
+wait 300
+# 8 絵文字
+set tool! maki-tool 8
+wait 600
+set tool! vis emoji
+set tool! click emoji 399 23
+wait 300
+set tool! vis emoji
+# 9 手書き
+set tool! maki-tool 9
+wait 600
+set tool! vis hand
+set tool! click hand 243 23
+wait 300
+set tool! vis hand
+# 10 TEXT加工
+set tool! maki-tool 10
+wait 600
+set tool! vis textproc
+set tool! click textproc 435 25
+wait 300
+set tool! vis textproc
+# 12 とらのまき
+set tool! maki-tool 12
+wait 600
+set tool! vis tora
+set tool! click tora 296 23
+wait 300
+set tool! vis tora
+# 3 巻物を消す
+set tool! maki 1
+wait 300
+set tool! maki-tool 3
+wait 400
+set tool! vis maki

@@ -1,0 +1,254 @@
+//! Relative date candidates: きょう / あした / らいげつand similar words
+//! expand to calendar dates in several Japanese formats.
+
+use std::time::{SystemTime, UNIX_EPOCH};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Date {
+    pub y: i32,
+    pub m: u32,
+    pub d: u32,
+}
+
+fn days_from_civil(y: i32, m: u32, d: u32) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y } as i64;
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let mp = (m as i64 + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d as i64 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+
+fn civil_from_days(z: i64) -> Date {
+    let z = z + 719468;
+    let era = if z >= 0 { z } else { z - 146096 } / 146097;
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    Date {
+        y: (y + if m <= 2 { 1 } else { 0 }) as i32,
+        m,
+        d,
+    }
+}
+
+fn days_in_month(y: i32, m: u32) -> u32 {
+    match m {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 {
+                29
+            } else {
+                28
+            }
+        }
+        _ => 30,
+    }
+}
+
+/// Today in Japan time (UTC+9).
+pub fn today() -> Date {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    civil_from_days((secs + 9 * 3600).div_euclid(86_400))
+}
+
+pub fn add_days(date: Date, n: i64) -> Date {
+    civil_from_days(days_from_civil(date.y, date.m, date.d) + n)
+}
+
+fn add_months(date: Date, n: i32) -> Date {
+    let mut y = date.y;
+    let mut m = date.m as i32 + n;
+    while m > 12 {
+        m -= 12;
+        y += 1;
+    }
+    while m < 1 {
+        m += 12;
+        y -= 1;
+    }
+    Date {
+        y,
+        m: m as u32,
+        d: date.d.min(days_in_month(y, m as u32)),
+    }
+}
+
+/// Weekday as the single kanji used by Japanese calendars.
+pub fn weekday(date: Date) -> &'static str {
+    // 1970-01-01 was a Thursday.
+    let w = (days_from_civil(date.y, date.m, date.d) + 4).rem_euclid(7);
+    ["日", "月", "火", "水", "木", "金", "土"][w as usize]
+}
+
+pub fn weekday_long(date: Date) -> &'static str {
+    ["日曜日", "月曜日", "火曜日", "水曜日", "木曜日", "金曜日", "土曜日"]
+        [(days_from_civil(date.y, date.m, date.d) + 4).rem_euclid(7) as usize]
+}
+
+/// (era name, era year) for dates from 1926-12-25 onward.
+pub fn era(date: Date) -> Option<(&'static str, i32)> {
+    let d = days_from_civil(date.y, date.m, date.d);
+    if d >= days_from_civil(2019, 5, 1) {
+        Some(("令和", date.y - 2018))
+    } else if d >= days_from_civil(1989, 1, 8) {
+        Some(("平成", date.y - 1988))
+    } else if d >= days_from_civil(1926, 12, 25) {
+        Some(("昭和", date.y - 1925))
+    } else {
+        None
+    }
+}
+
+fn date_for(reading: &str) -> Option<Date> {
+    let base = today();
+    let d = match reading {
+        "きょう" | "今日" => base,
+        "あした" | "あす" | "明日" => add_days(base, 1),
+        "きのう" | "さくじつ" | "昨日" => add_days(base, -1),
+        "おととい" => add_days(base, -2),
+        "いっさくじつ" => add_days(base, -2),
+        "さきおととい" => add_days(base, -3),
+        "あさって" => add_days(base, 2),
+        "らいしゅう" => add_days(base, 7),
+        "せんしゅう" => add_days(base, -7),
+        "らいげつ" => add_months(base, 1),
+        "せんげつ" => add_months(base, -1),
+        "こんげつ" => base,
+        "さらいげつ" => add_months(base, 2),
+        "せんせんげつ" => add_months(base, -2),
+        "らいねん" => Date { y: base.y + 1, ..base },
+        "さくねん" | "きょねん" => Date { y: base.y - 1, ..base },
+        "さらいねん" => Date { y: base.y + 2, ..base },
+        "おととし" => Date { y: base.y - 2, ..base },
+        "さきおととし" => Date { y: base.y - 3, ..base },
+        "ことし" | "今年" => base,
+        _ => return None,
+    };
+    Some(d)
+}
+
+/// Calendar candidates for a relative-date reading, most specific first.
+pub fn relative_candidates(reading: &str) -> Vec<String> {
+    let Some(d) = date_for(reading) else {
+        return Vec::new();
+    };
+    let w = weekday(d);
+    let wl = weekday_long(d);
+    let mut out: Vec<String> = vec![
+        format!("{}年{}月{}日", d.y, d.m, d.d),
+        format!("{}年{}月{}日（{}）", d.y, d.m, d.d, w),
+        format!("{}年{}月{}日 {}", d.y, d.m, d.d, wl),
+        format!("{}/{:02}/{:02}", d.y, d.m, d.d),
+        format!("{}-{:02}-{:02}", d.y, d.m, d.d),
+        format!("{}月{}日", d.m, d.d),
+        format!("{}月{}日（{}）", d.m, d.d, w),
+        format!("{}月{}日 {}", d.m, d.d, wl),
+        format!("{}/{}", d.m, d.d),
+    ];
+    if let Some((name, year)) = era(d) {
+        out.insert(1, format!("{}{}年{}月{}日", name, year, d.m, d.d));
+        out.push(format!("{}{}年{}月{}日（{}）", name, year, d.m, d.d, w));
+        out.push(format!("{}{}年{}月{}日 {}", name, year, d.m, d.d, wl));
+    }
+    let mut seen = std::collections::HashSet::new();
+    out.retain(|s| seen.insert(s.clone()));
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn civil_round_trip() {
+        assert_eq!(
+            civil_from_days(0),
+            Date {
+                y: 1970,
+                m: 1,
+                d: 1
+            }
+        );
+        let leap = Date {
+            y: 2024,
+            m: 2,
+            d: 29,
+        };
+        assert_eq!(
+            civil_from_days(days_from_civil(leap.y, leap.m, leap.d)),
+            leap
+        );
+        assert_eq!(
+            civil_from_days(days_from_civil(2026, 12, 10)),
+            Date {
+                y: 2026,
+                m: 12,
+                d: 10
+            }
+        );
+    }
+
+    #[test]
+    fn weekdays_and_eras() {
+        assert_eq!(weekday(Date { y: 2026, m: 12, d: 10 }), "木");
+        assert_eq!(weekday_long(Date { y: 2026, m: 12, d: 10 }), "木曜日");
+        assert_eq!(era(Date { y: 2019, m: 4, d: 30 }), Some(("平成", 31)));
+        assert_eq!(era(Date { y: 2019, m: 5, d: 1 }), Some(("令和", 1)));
+        assert_eq!(era(Date { y: 1989, m: 1, d: 8 }), Some(("平成", 1)));
+        assert_eq!(era(Date { y: 1989, m: 1, d: 7 }), Some(("昭和", 64)));
+    }
+
+    #[test]
+    fn month_clamp() {
+        let d = Date {
+            y: 2026,
+            m: 1,
+            d: 31,
+        };
+        assert_eq!(
+            add_months(d, 1),
+            Date {
+                y: 2026,
+                m: 2,
+                d: 28
+            }
+        );
+        assert_eq!(
+            add_months(Date { y: 2024, m: 1, d: 31 }, 1),
+            Date {
+                y: 2024,
+                m: 2,
+                d: 29
+            }
+        );
+    }
+
+    #[test]
+    fn relative_formats() {
+        let t = today();
+        let got = relative_candidates("きょう");
+        println!("today {} {:?}", weekday(t), got);
+        assert_eq!(
+            got.first().map(|s| s.as_str()),
+            Some(format!("{}年{}月{}日", t.y, t.m, t.d).as_str())
+        );
+        assert!(got.len() >= 9, "{:?}", got);
+        assert!(got.iter().any(|s| s.contains(&format!("{}月{}日", t.m, t.d))));
+        if let Some((name, year)) = era(t) {
+            let want = format!("{}{}年{}月{}日", name, year, t.m, t.d);
+            assert!(got.iter().any(|s| s == &want), "{:?}", got);
+        }
+        assert!(relative_candidates("らいげつ").len() >= 9);
+        assert!(relative_candidates("zzz").is_empty());
+    }
+}

@@ -1,0 +1,223 @@
+//! 入力中の状態 (Composer) の窓口。変換は常駐の本体に頼み、本体に頼めない時だけこのプロセスの中でする。
+//!
+//! 本体に頼めば、辞書・モデル・学習はどのアプリでも1つで済む。
+//! 本体が無い・落ちた・版が違う時は、このプロセスでComposerを動かす (入力は止めない)。
+
+use tzk_core::compose::{Composer, Key, Mods, Services, View};
+use tzk_core::wire::{self, req, Reader, State, Writer};
+
+use crate::ipc::Client;
+use crate::shared;
+
+/// 1打鍵の返事を待つ長さ。これを過ぎたら本体をあきらめて、このプロセスで続ける
+const CALL_MS: u32 = 4000;
+/// 本体につなぎ直す間隔
+const RETRY_MS: u128 = 3000;
+
+#[derive(Default)]
+pub struct Session {
+    local: Composer,
+    remote: Option<Client>,
+    /// 本体から届いた最後の様子
+    cache: State,
+    last_try: Option<std::time::Instant>,
+    /// 版が違う本体だった (このプロセスではもう頼まない)
+    gave_up: bool,
+    /// このプロセスのエンジンを起こした
+    warmed: bool,
+}
+
+impl Session {
+    fn remote_on(&self) -> bool {
+        self.remote.is_some()
+    }
+
+    /// 入力していない時に、本体につなぐ (まだなら)。
+    pub fn connect(&mut self) {
+        if self.remote.is_some() || self.gave_up || !self.local.is_empty() {
+            return;
+        }
+        if std::env::var_os("TZK_NO_HOST").is_some() {
+            self.fall_back();
+            return;
+        }
+        if self.last_try.map(|t| t.elapsed().as_millis() < RETRY_MS).unwrap_or(false) {
+            return;
+        }
+        self.last_try = Some(std::time::Instant::now());
+        let name = crate::ipc::pipe_name();
+        let mut c = Client::connect(&name);
+        if c.is_none() {
+            if crate::ipc::spawn_host() {
+                crate::ipc::wait_pipe(&name, 1500);
+                c = Client::connect(&name);
+            } else {
+                shared::log("session: host not found, local engine");
+            }
+        }
+        let Some(c) = c else {
+            self.fall_back();
+            return;
+        };
+        let mut w = Writer::default();
+        w.u8(req::HELLO).u32(wire::PROTO);
+        match c.call(&w.0, CALL_MS).and_then(|b| Reader::new(&b).u32()) {
+            Some(v) if v == wire::PROTO => {
+                shared::log("session: host connected");
+                self.remote = Some(c);
+                self.cache = State { empty: true, ..Default::default() };
+            }
+            v => {
+                shared::log(&format!("session: host proto {v:?} != {}", wire::PROTO));
+                self.gave_up = true;
+                self.fall_back();
+            }
+        }
+    }
+
+    /// このプロセスで変換する用意 (エンジンを裏で開く)。
+    fn fall_back(&mut self) {
+        if !self.warmed {
+            self.warmed = true;
+            shared::warm_up();
+        }
+    }
+
+    /// 本体に1つ頼む。だめならNone (本体とは切る)。
+    fn ask(&mut self, body: Writer) -> Option<bool> {
+        let c = self.remote.as_ref()?;
+        let got = c.call(&body.0, CALL_MS).and_then(|b| State::read(&mut Reader::new(&b)));
+        match got {
+            Some(s) => {
+                let ret = s.ret;
+                // 前の確定がまだ取られていなければ、つなげる
+                let prev = self.cache.commit.take();
+                self.cache = s;
+                if let Some(p) = prev {
+                    self.cache.commit = Some(p + self.cache.commit.as_deref().unwrap_or(""));
+                }
+                Some(ret)
+            }
+            None => {
+                // 本体が落ちた・入れ替わった: すぐつなぎ直す (新しい本体を起こす)。だめならこのプロセスで
+                shared::log("session: host lost, reconnecting");
+                self.remote = None;
+                self.cache = State::default();
+                self.last_try = None;
+                None
+            }
+        }
+    }
+
+    /// 頼む。本体を失ったら1度だけつなぎ直して、もう一度頼む。
+    fn ask_retry(&mut self, body: Writer) -> Option<bool> {
+        let bytes = body.0.clone();
+        if let Some(r) = self.ask(body) {
+            return Some(r);
+        }
+        self.connect();
+        if self.remote_on() {
+            return self.ask(Writer(bytes));
+        }
+        None
+    }
+
+    fn run_local<R>(&mut self, left: &str, right: &str, f: impl FnOnce(&mut Composer, &mut Services) -> R) -> R {
+        self.fall_back();
+        let cfg = shared::config();
+        let table = shared::table();
+        let data = shared::data();
+        let mut hist = shared::history().lock().unwrap_or_else(|p| p.into_inner());
+        let local = &mut self.local;
+        let user = shared::user_words_cached();
+        shared::with_engine(|engine| {
+            let mut svc = Services { engine, data, hist: &mut hist, table: &table, cfg: &cfg, user: &user, left, right };
+            f(local, &mut svc)
+        })
+    }
+
+    pub fn key(&mut self, key: Key, m: Mods, left: &str, right: &str) -> bool {
+        self.connect();
+        if self.remote_on() {
+            let mut w = Writer::default();
+            w.u8(req::KEY).key(key).mods(m).str(left).str(right);
+            if let Some(r) = self.ask_retry(w) {
+                return r;
+            }
+        }
+        self.run_local(left, right, |c, svc| c.key(key, m, svc))
+    }
+
+    pub fn extra(&mut self, english: bool, left: &str, right: &str) -> bool {
+        if self.remote_on() {
+            let mut w = Writer::default();
+            w.u8(req::EXTRA).bool(english).str(left).str(right);
+            if let Some(r) = self.ask_retry(w) {
+                return r;
+            }
+        }
+        self.run_local(left, right, |c, svc| c.extra(english, svc))
+    }
+
+    pub fn reconvert(&mut self, reading: &str, left: &str, right: &str) {
+        self.connect();
+        if self.remote_on() {
+            let mut w = Writer::default();
+            w.u8(req::RECONVERT).str(reading).str(left).str(right);
+            if self.ask_retry(w).is_some() {
+                return;
+            }
+        }
+        self.run_local(left, right, |c, svc| c.reconvert(reading, svc))
+    }
+
+    pub fn reset(&mut self) {
+        self.local.reset();
+        if self.remote_on() {
+            let mut w = Writer::default();
+            w.u8(req::RESET);
+            let _ = self.ask(w);
+            self.cache.commit = None;
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        if self.remote_on() {
+            self.cache.empty
+        } else {
+            self.local.is_empty()
+        }
+    }
+
+    pub fn is_converting(&self) -> bool {
+        if self.remote_on() {
+            self.cache.converting
+        } else {
+            self.local.is_converting()
+        }
+    }
+
+    pub fn take_commit(&mut self) -> Option<String> {
+        if self.remote_on() {
+            self.cache.commit.take()
+        } else {
+            self.local.take_commit()
+        }
+    }
+
+    pub fn last_reading(&self) -> String {
+        if self.remote_on() {
+            self.cache.last_reading.clone()
+        } else {
+            self.local.last_reading().to_string()
+        }
+    }
+
+    pub fn view(&self, cfg: &tzk_core::compose::Config) -> View {
+        if self.remote_on() {
+            self.cache.view.clone()
+        } else {
+            self.local.view(cfg)
+        }
+    }
+}

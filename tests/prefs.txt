@@ -1,0 +1,31 @@
+wait 1000
+# タブを順に出す (見出しはタブをまたいだ通し番号: 0〜3 基本、4〜11 カスタマイズ、12〜14 詳細設定)
+set prefs! 0
+wait 200
+set prefs! 5
+wait 200
+set prefs! 13
+wait 200
+# 打鍵方式: MS-IME 風のプリセット (打鍵方式の 0 行目で 3 番目を選んで適用)
+set prefs! 3,0,3
+wait 200
+type kyouhaiitenkidesu
+expect きょうはいいてんきです
+key ESC
+clear
+# ライブ変換を戻す (変換設定の 0 行目のスイッチ)
+set prefs! 4,0,0
+type kyouha
+expect 今日は
+key ESC
+# 変換モデルを PureXS2 にして変換する (変換設定の 2 行目で 1 番目)
+set prefs! 4,2,1
+wait 2000
+type kyouhaiitenkidesu
+key SPACE
+expect 今日はいい天気です
+key ESC
+clear
+# 標準に戻す
+set prefs! 4,2,0
+wait 2000
