@@ -1,12 +1,16 @@
-//! ポモドーロ: 集中と休みを数える。Mac版と同じく、別のウィンドウは出さず、巻物の 🍅 の横に「24:58 ○○○○」と出す。
+﻿//! ポモドーロ: 集中と休みを数える。Mac版と同じく、別のウィンドウは出さず、巻物の 🍅 の横に「24:58 ○○○○」と出す。
 //!
 //! Ctrl+Shift+2か巻物の 🍅 で始める。動いている時にもう一度押すと一時停止・再開。
 //! 集中・休み・長い休みの長さと、何回で長い休みにするかは設定のウィンドウで決める。
 //! 時計は見えないウィンドウのタイマーで進める (フォーカスを取らない)。
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
+use windows::Win32::Graphics::Direct2D::ID2D1DCRenderTarget;
+use windows::Win32::Graphics::DirectWrite::*;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::ui;
@@ -134,6 +138,140 @@ fn advance() {
         _ => "休憩おわり！ 次いくで〜".to_string(),
     };
     announce(&text);
+    if crate::settings::bool_of("pomo_fullscreen", false) {
+        alert(&text);
+    }
+}
+
+// ------------------------------------------------------------------ 全画面の告知
+
+const ALERT_CLASS: PCWSTR = w!("TuinazooKeyPomoAlert");
+
+thread_local! {
+    static ALERT: Cell<isize> = const { Cell::new(0) };
+}
+
+/// 区切りの全画面の告知 (Mac版の「区切りを全画面の告知でも知らせる」)。
+/// 画面いっぱいに薄暗い幕を敷き、真ん中に紙色の札で知らせる。5秒かクリックで消える。
+pub fn alert(text: &str) {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| unsafe {
+        let wc = WNDCLASSW {
+            lpfnWndProc: Some(alert_proc),
+            hInstance: GetModuleHandleW(None).unwrap_or_default().into(),
+            lpszClassName: ALERT_CLASS,
+            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+            ..Default::default()
+        };
+        RegisterClassW(&wc);
+    });
+    let old = ALERT.with(|c| c.replace(0));
+    if old != 0 {
+        unsafe {
+            let _ = DestroyWindow(HWND(old as *mut core::ffi::c_void));
+        }
+    }
+    let Some(gfx) = crate::candwin::Gfx::new() else { return };
+    let wa = ui::work_area(ui::cursor());
+    let (w, h) = (wa.right - wa.left, wa.bottom - wa.top);
+    let (mut x, mut y) = (wa.left, wa.top);
+    if std::env::var_os("TZK_SNAP_DIR").is_some() {
+        x = -32000;
+        y = -32000;
+    }
+    let Ok(hwnd) = (unsafe {
+        CreateWindowExW(
+            WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+            ALERT_CLASS,
+            &windows::core::HSTRING::from("ポモドーロ"),
+            WS_POPUP,
+            x,
+            y,
+            w.max(1),
+            h.max(1),
+            None,
+            None,
+            GetModuleHandleW(None).unwrap_or_default(),
+            None,
+        )
+    }) else {
+        return;
+    };
+    ALERT.with(|c| c.set(hwnd.0 as isize));
+    let msg = text.to_string();
+    let head = ui::text_format(&gfx.dw, 26.0, true);
+    let foot = ui::text_format(&gfx.dw, 10.5, false);
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+    }
+    crate::candwin::present(hwnd, &gfx, x, y, w, h, |rt, dpi| {
+        let (dw, dh) = (w as f32 / dpi, h as f32 / dpi);
+        fill(rt, ui::rect(0.0, 0.0, dw, dh), ui::rgba(0x000000, 0.55));
+        let cw = (dw * 0.62).min(620.0);
+        let ch = 190.0;
+        let (l, t) = ((dw - cw) / 2.0, (dh - ch) / 2.0);
+        crate::candwin::card_with(rt, l, t, l + cw, t + ch, 14.0, 0xfffdf8, 0xe6dccb);
+        if let Some(f) = &head {
+            let wide: Vec<u16> = msg.encode_utf16().collect();
+            unsafe {
+                if let Ok(layout) = gfx.dw.CreateTextLayout(&wide, f, cw - 56.0, ch - 40.0) {
+                    let _ = layout.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+                    let _ = layout.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+                    let mut m = DWRITE_TEXT_METRICS::default();
+                    let _ = layout.GetMetrics(&mut m);
+                    crate::candwin::text(rt, &layout, l, t + (ch - m.height) / 2.0 - 10.0, ui::rgba(0x2b2622, 1.0));
+                }
+            }
+        }
+        if let Some(f) = &foot {
+            let wide: Vec<u16> = "クリックで閉じる".encode_utf16().collect();
+            unsafe {
+                if let Ok(layout) = gfx.dw.CreateTextLayout(&wide, f, cw, 20.0) {
+                    let _ = layout.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+                    crate::candwin::text(rt, &layout, l, t + ch - 30.0, ui::rgba(0x9a8f80, 1.0));
+                }
+            }
+        }
+    });
+    unsafe {
+        let _ = SetTimer(hwnd, 2, 5000, None);
+    }
+}
+
+fn fill(rt: &ID2D1DCRenderTarget, r: D2D_RECT_F, c: D2D1_COLOR_F) {
+    unsafe {
+        if let Ok(b) = rt.CreateSolidColorBrush(&c, None) {
+            rt.FillRectangle(&r, &b);
+        }
+    }
+}
+
+unsafe extern "system" fn alert_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match msg {
+        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        WM_LBUTTONUP | WM_RBUTTONUP => {
+            let _ = DestroyWindow(hwnd);
+            LRESULT(0)
+        }
+        WM_TIMER => {
+            let _ = KillTimer(hwnd, wp.0);
+            let _ = DestroyWindow(hwnd);
+            LRESULT(0)
+        }
+        WM_CLOSE => {
+            let _ = DestroyWindow(hwnd);
+            LRESULT(0)
+        }
+        WM_DESTROY => {
+            ALERT.with(|c| {
+                if c.get() == hwnd.0 as isize {
+                    c.set(0);
+                }
+            });
+            LRESULT(0)
+        }
+        _ => DefWindowProcW(hwnd, msg, wp, lp),
+    }
 }
 
 fn tick() {
@@ -300,3 +438,5 @@ fn announce(text: &str) {
         crate::ui::balloon("TuinazooKeyポモドーロ", text);
     }
 }
+
+

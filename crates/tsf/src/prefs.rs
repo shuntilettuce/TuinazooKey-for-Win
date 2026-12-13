@@ -334,6 +334,7 @@ const TABS: &[Tab] = &[
                     r("長休憩までのセット数", Ctl::Stepper { key: "pomo_sets", def: 4, min: 1, max: 12, step: 1, unit: "セット", scale: 1 }),
                     t("休憩と集中を自動でつなげる（自動継続）", "pomo_auto", false),
                     t("区切りの合図（声・チャイム）を鳴らす", "pomo_sound", true),
+                    t("区切りを全画面の告知でも知らせる", "pomo_fullscreen", false),
                     t("開始・区切りの知らせをWindowsの通知にも出す", "pomo_notify", false),
                     t("巻物モニターにポモドーロを表示する（オフの間は、タイマーが動いている時だけ表示）", "pomo_show", true),
                     note("合図はこのプログラムが作るチャイムです。Mac版の声ファイルには対応していません。開始はCtrl+Shift+2、巻物のトマトのボタン、入力メニューから。"),
@@ -1357,5 +1358,6 @@ fn set_ai_test(s: &str) {
     });
     invalidate();
 }
+
 
 

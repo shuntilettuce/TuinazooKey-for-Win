@@ -295,6 +295,7 @@ pub unsafe extern "system" fn TzkTestSetting(key: *const u16, value: *const u16)
         match name {
             "pomo" => pomodoro::toggle(),
             "pomo-press" => pomodoro::test_press(num(0)),
+            "pomo-alert" => pomodoro::alert(&rest.join(" ")),
             "textproc" => textproc::test_press(num(0), num(1)),
             "tablesave" => tableui::test_add_save(rest.first().copied().unwrap_or("qq"), rest.get(1).copied().unwrap_or("く")),
             "aitest" => ai::test_connection(|r| crate::diag(&format!("AITEST {r:?}"))),
@@ -419,6 +420,7 @@ pub(crate) fn install_panic_log() {
         }));
     });
 }
+
 
 
 

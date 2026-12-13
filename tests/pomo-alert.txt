@@ -1,0 +1,3 @@
+wait 800
+set tool! pomo-alert 休憩おわり！ 次いくで〜
+wait 1000

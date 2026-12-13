@@ -1,0 +1,13 @@
+wait 800
+# Ctrl+Shift+V でライブ変換を切る
+key ctrl+shift+V
+type kyouha
+expect きょうは
+key ENTER
+clear
+# もう一度で戻す
+key ctrl+shift+V
+type kyouha
+expect 今日は
+key ENTER
+clear

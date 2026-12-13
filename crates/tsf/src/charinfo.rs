@@ -47,7 +47,102 @@ pub fn build(ch: char) -> Card {    let s = ch.to_string();
             }
         }
     }
+    rows.extend(font_rows(ch));
     Card { title: s, sub: format!("U+{:04X}", ch as u32), rows }
+}
+
+// ------------------------------------------------------------------ フォント
+
+/// この字を表示できるフォント (Mac版の「表示できるフォント」)。
+fn font_rows(ch: char) -> Vec<(String, String)> {
+    use windows::Win32::Graphics::DirectWrite::*;
+    let mut rows = Vec::new();
+    let mut families: Vec<String> = Vec::new();
+    if let Ok(dw) = unsafe { DWriteCreateFactory::<IDWriteFactory>(DWRITE_FACTORY_TYPE_SHARED) } {
+        let mut coll: Option<IDWriteFontCollection> = None;
+        if unsafe { dw.GetSystemFontCollection(&mut coll, false) }.is_ok() {
+            if let Some(coll) = coll {
+                let n = unsafe { coll.GetFontFamilyCount() };
+                for i in 0..n {
+                    let Ok(fam) = (unsafe { coll.GetFontFamily(i) }) else { continue };
+                    let Ok(font) = (unsafe { fam.GetFirstMatchingFont(DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL) }) else { continue };
+                    let has = unsafe { font.HasCharacter(ch as u32) }.map(|b| b.as_bool()).unwrap_or(false);
+                    if has {
+                        if let Some(name) = family_name(&fam) {
+                            families.push(name);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // 日本語のフォントを先に並べる
+    let jp = |n: &str| ["Yu Gothic", "Meiryo", "MS Gothic", "MS Mincho", "BIZ UDP", "UD Digi Kyokasho", "游", "ＭＳ"].iter().any(|p| n.contains(p));
+    families.sort_by_key(|n| (!jp(n), n.clone()));
+    if let Some(cur) = current_font_name() {
+        let capable = families.iter().any(|n| n == &cur);
+        let body = if capable { cur.clone() } else { format!("{cur}（代替表示になります）") };
+        rows.push(("表示フォント".into(), body));
+    }
+    if !families.is_empty() {
+        let shown: Vec<String> = families.iter().take(6).cloned().collect();
+        let mut body = shown.join("・");
+        if families.len() > shown.len() {
+            body.push_str(&format!(" ほか{}", families.len() - shown.len()));
+        }
+        rows.push(("この字を表示できるフォント".into(), body));
+    }
+    rows
+}
+
+fn family_name(fam: &windows::Win32::Graphics::DirectWrite::IDWriteFontFamily) -> Option<String> {
+    use windows::Win32::Foundation::BOOL;
+    let names = unsafe { fam.GetFamilyNames().ok()? };
+    let mut index = 0u32;
+    let mut exists = BOOL(0);
+    let mut ok = unsafe { names.FindLocaleName(windows::core::w!("ja-jp"), &mut index, &mut exists) }.is_ok() && exists.as_bool();
+    if !ok {
+        let mut i = 0u32;
+        let mut e = BOOL(0);
+        ok = unsafe { names.FindLocaleName(windows::core::w!("en-us"), &mut i, &mut e) }.is_ok() && e.as_bool();
+        if ok {
+            index = i;
+        }
+    }
+    if !ok {
+        index = 0;
+    }
+    let len = unsafe { names.GetStringLength(index).ok()? };
+    let mut buf = vec![0u16; len as usize + 1];
+    unsafe { names.GetString(index, &mut buf).ok()? };
+    let end = buf.iter().position(|c| *c == 0).unwrap_or(buf.len());
+    Some(String::from_utf16_lossy(&buf[..end]))
+}
+
+/// いま文書で使っているフォントの名前 (UIオートメーションの文字属性)。
+/// 取れないアプリもあるので、500msで諦める。
+fn current_font_name() -> Option<String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(unsafe { uia_font() });
+    });
+    rx.recv_timeout(std::time::Duration::from_millis(1200)).ok().flatten()
+}
+
+unsafe fn uia_font() -> Option<String> {
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
+    use windows::Win32::UI::Accessibility::*;
+    use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+    let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+    let uia: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
+    let el = uia.ElementFromHandle(GetForegroundWindow()).ok()?;
+    let pat: IUIAutomationTextPattern = el.GetCurrentPatternAs(UIA_TextPatternId).ok()?;
+    let sel = pat.GetSelection().ok()?;
+    let range = sel.GetElement(0).ok()?;
+    let v = range.GetAttributeValue(UIA_FontNameAttributeId).ok()?;
+    let s = v.to_string();
+    let s = s.trim();
+    (!s.is_empty()).then(|| s.to_string())
 }
 
 /// 付箋へ送る時の1行。
@@ -82,5 +177,6 @@ fn shift_jis(ch: char) -> Option<Vec<u8>> {
     }
     Some(out[..n as usize].to_vec())
 }
+
 
 

@@ -1,4 +1,4 @@
-//! Mac版の入力メニューの項目とショートカットを、名前で1か所から動かす。
+﻿//! Mac版の入力メニューの項目とショートカットを、名前で1か所から動かす。
 //!
 //! 入力モードのメニュー・Ctrl+Shiftのショートカット・巻物のボタンが同じ名前で呼ぶ。
 //! 選んでいる文を使う物 (再変換・シソーラス変換・英語変換・テキスト加工・文字数・付箋に送る など) は
@@ -30,6 +30,7 @@ pub const SHORTCUTS: &[(u16, &str)] = &[
     (0x0D, "続きを書く"), // Ctrl+Shift+Enter (Altを使わない控え)
     (0x74, "単語登録"), // F5
     (b'D' as u16, "単語登録"),
+    (b'V' as u16, "ライブ変換"),
 ];
 
 /// ショートカットの名前 (打っていない時)。効かない時はNone (アプリに渡す)。
@@ -48,6 +49,7 @@ pub fn shortcut(vk: u16) -> Option<&'static str> {
 pub fn label(name: &str) -> String {
     match name {
         "学習" => if bool_of("stream_mode", false) { "学習オンにする" } else { "学習オフにする" }.into(),
+        "ライブ変換" => if bool_of("live", true) { "ライブ変換をオフにする" } else { "ライブ変換をオンにする" }.into(),
         "巻物の効果音" => if bool_of("maki_sound", true) { "巻物の効果音をオフにする" } else { "巻物の効果音をオンにする" }.into(),
         "巻物の中央" => if bool_of("maki_center", false) { "巻物：中央固定をやめる" } else { "巻物：位置を中央に固定する" }.into(),
         "巻物を消さない" => if bool_of("maki_keep", false) { "巻物：自動で消えるように戻す" } else { "巻物：消さないようにする" }.into(),
@@ -115,7 +117,8 @@ pub fn run(name: &str) {
             crate::maki::say(if off { "学習・予測をオフにしました（配信モード）" } else { "学習・予測をオンに戻しました" });
         }
         "ライブ変換" => {
-            flip("live", true);
+            let on = flip("live", true);
+            crate::maki::say(if on { "ライブ変換をオンにしました" } else { "ライブ変換をオフにしました" });
         }
         "ポモドーロ" => crate::pomodoro::toggle(),
         "ポモドーロ停止" => crate::pomodoro::hide(),
@@ -125,3 +128,4 @@ pub fn run(name: &str) {
         _ => {}
     }
 }
+
