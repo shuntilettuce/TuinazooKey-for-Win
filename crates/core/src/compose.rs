@@ -69,6 +69,8 @@ pub struct Config {
     pub punct_commit_marks: bool,
     /// 句読点での確定に「…」「‥」も使う
     pub punct_commit_leaders: bool,
+    /// Shift+英字の後、英字が続く間はそのまま半角で入れる (ATOK風)
+    pub alpha_run: bool,
     /// スペースは常に半角
     pub half_space: bool,
     /// 学習した候補と予測を出さない (配信モード)
@@ -107,6 +109,7 @@ impl Default for Config {
             punct_commit_comma: false,
             punct_commit_marks: false,
             punct_commit_leaders: true,
+            alpha_run: true,
             half_space: false,
             hide_learned: false,
             demote_emoji: true,
@@ -446,10 +449,19 @@ impl Composer {
     }
 
     fn type_char(&mut self, c: char, shift: bool, svc: &mut Services) {
+        // 直前が英字なら、英字が続く間はそのまま半角で入れる (ATOK風。設定で切れる)
+        let alpha_tail = self.head.units.last().map(|u| u.ch.is_ascii_alphabetic()).unwrap_or(false);
         // Shift+英字は大文字の英字をそのまま入れる (Mac版と同じ)
         if shift && c.is_ascii_alphabetic() {
-            self.head.flush(svc.table);
+            if !alpha_tail {
+                self.head.flush(svc.table);
+            }
             self.head.push_literal(c.to_ascii_uppercase());
+            self.update_live(svc);
+            return;
+        }
+        if svc.cfg.alpha_run && alpha_tail && c.is_ascii_alphabetic() {
+            self.head.push_literal(c.to_ascii_lowercase());
             self.update_live(svc);
             return;
         }
@@ -492,6 +504,11 @@ impl Composer {
         }
         let kana = self.head.kana();
         if kana.is_empty() {
+            return;
+        }
+        // 英字をそのまま入れている間は、変換しない (打った字のまま見せる)
+        if kana.chars().any(|c| c.is_ascii_alphabetic()) {
+            self.live = None;
             return;
         }
         // 安定化: 打ちかけのローマ字が増えただけなら、前の変換結果に打ちかけの字を足して見せる
@@ -1399,4 +1416,6 @@ fn letter_note(s: &str) -> &'static str {
         _ => "文字",
     }
 }
+
+
 

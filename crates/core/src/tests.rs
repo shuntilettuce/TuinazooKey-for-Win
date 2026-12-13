@@ -342,6 +342,31 @@ fn typo_candidates_from_user_dict() {
 }
 
 #[test]
+fn shift_letter_continues_alphabet() {
+    // Shift+英字の後は、英字が続く間そのまま半角で入る (ATOK風)
+    let mut r = Rig::new();
+    r.key_m(Key::Char('A'), Mods { shift: true, ctrl: false });
+    r.typ("bc");
+    assert_eq!(r.view().text, "Abc");
+    // 切ると、次の英字はかな入力に戻る (Mac版と同じ)
+    let mut r = Rig::new();
+    r.cfg.alpha_run = false;
+    r.key_m(Key::Char('A'), Mods { shift: true, ctrl: false });
+    r.typ("a");
+    assert_eq!(r.view().text, "Aあ");
+}
+
+#[test]
+fn punctuation_ends_alphabet_run() {
+    let mut r = Rig::new();
+    r.key_m(Key::Char('A'), Mods { shift: true, ctrl: false });
+    r.typ(".");
+    r.typ("a");
+    // 「。」の後はかなに戻る
+    assert!(r.view().text.ends_with('あ'), "{}", r.view().text);
+}
+
+#[test]
 fn consonant_backspace_then_vowel() {
     // 子音を2つ打って後ろを消し、母音を打つと最初の子音と組になる
     for (left, want) in [("kk", "か"), ("tt", "た"), ("ss", "さ"), ("nn", "な")] {

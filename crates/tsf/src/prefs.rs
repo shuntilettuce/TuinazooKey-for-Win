@@ -215,6 +215,7 @@ const TABS: &[Tab] = &[
                     t("AI言い換え提案を使う（Ctrl+Shift+5）", "ai_paraphrase", true),
                     r("", Ctl::Buttons { labels: &[("テキスト加工の定義を編集（連番・行頭記号・囲み）", A_TEXTDEF)] }),
                     t("打ち間違いの補正候補に「もしかして」の印を付ける", "typo", true),
+                    t("Shiftを押しながら英字を打つと、大文字のまま入る（続く英字も半角のまま。ATOK風）", "alpha_run", true),
                     t("巻物の空き時間にチップスを表示する（使い方・雑学）", "chips", true),
                     t("チップスをついなちゃん表示にする（「ついなちゃんの教え」＋関西弁）", "tsuina_tips", true),
                     t("郵便番号から住所を検索する（7桁の数字で住所候補を出す）", "show_postal", false),
