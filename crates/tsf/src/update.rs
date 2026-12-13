@@ -145,6 +145,8 @@ fn pump() {
 }
 
 fn maybe_check() {
+    // ほかのアプリ (別のプロセス) が確かめたかもしれないので、設定を読み直す
+    crate::settings::refresh_now();
     let mut st = match ST.lock() {
         Ok(g) => g,
         Err(p) => p.into_inner(),

@@ -1,4 +1,4 @@
-//! 開発の道具。`cargo run -p xtask --release -- <命令>`
+﻿//! 開発の道具。`cargo run -p xtask --release -- <命令>`
 //!
 //!   icons              アイコン (crates/tsf/res/*.ico) を描き直す
 //!   deploy-dev         ビルドしたDLLをdistに置き、HKCUのCOM登録をそこへ向ける (管理者権限は要らない)
@@ -36,6 +36,7 @@ fn main() {
         Some("deploy-dev") => deploy_dev(),
         Some("package") => package(),
         Some("manifest") => manifest(&args[1..]),
+        Some("geturl") => geturl(&args[1..]),
         Some("test-ui") => test_ui(&args[1..]),
         Some("png") => args[1..].iter().try_for_each(|a| bmp_to_png(Path::new(a))),
         Some("strings") => strings(&args[1..]),
@@ -847,6 +848,17 @@ fn package() -> R {
     Ok(())
 }
 
+/// 取得の道具を試す: URLの中身を取って、行数と先頭を出す。
+fn geturl(args: &[String]) -> R {
+    let url = args.first().ok_or("URLを指定する")?;
+    let t = tzk_install::net::get_text(url)?;
+    println!("{} バイト, {} 行", t.len(), t.lines().count());
+    for l in t.lines().take(4) {
+        println!("{l}");
+    }
+    Ok(())
+}
+
 /// 更新の表 (latest.tsv) と、配布物を平らに並べたフォルダ (dist/upload) を作る。
 /// 説明の文は引数のファイルから読む (Markdownの見出しと行頭の記号は落とす)。
 fn manifest(args: &[String]) -> R {
@@ -1153,3 +1165,4 @@ fn import_tables() -> R {
     }
     std::fs::write(&dst, out).map_err(e)
 }
+
