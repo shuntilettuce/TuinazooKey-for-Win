@@ -1,4 +1,4 @@
-# 開発の手引き
+﻿# 開発の手引き
 
 ## 構成
 
@@ -91,10 +91,31 @@ cargo build -p tzk-tsf --release
 
 ## 更新の配布物
 
-`xtask package`の後、リリース本文のファイルを渡して`xtask manifest <説明のファイル>`を実行します。
+リリースは版ごとに1つだけ。添付は4つ。
 
-1. `dist\upload\latest.tsv`に更新の表ができる (`version`・`base`・`page`・`note`・`file`の行)
-2. `dist\upload`に配布物を平らな名前で並べる (`x86\tuinazookey.dll`は`x86_tuinazookey.dll`)
-3. `dist\upload\*`と`latest.tsv`をリリースの添付ファイルに上げる
+1. `tuinazookey-v<版>-win64.zip` … 人が入れる一式
+2. `tuinazookey-update-<版>.zip` … 更新が落とす差分 (前の版と違うファイルだけ)
+3. `latest.tsv` … 更新の表。`version`・`base`・`page`・`zip`・`zipsize`・`zipsha`・`note`・`file`の行
+4. `tuinazookey-update.exe` … 0.1.0のように自動更新を持たない版から移る道具。毎回添付する
 
-アプリは`releases/latest/download/latest.tsv`を読みます。`TZK_UPDATE_URL`を付けると、その場所から読ませられます (試験用)。
+手順 (版を x.y.z にする時):
+
+1. 6つの`Cargo.toml`と`crates/setup/setup.rc`・`crates/tsf/res/tuinazookey.rc`の版を上げる
+2. `cargo build --release` → `xtask package`
+3. `tar.exe -a -c -f dist\tuinazookey-v<版>-win64.zip -C dist\package .`
+4. `xtask manifest release-notes\<版>-loop.txt <zip> <前の版のフォルダ>`
+   - 前の版のフォルダは`%LOCALAPPDATA%\TuinazooKey\app\<前の版>`。差分zipとlatest.tsvができる
+5. リリースに4つを添付する。Latestにする
+6. 本文は利用者が書く。勝手に書き換えない
+
+アプリは`releases/latest/download/latest.tsv`を読む。`TZK_UPDATE_URL`を付けると、その場所から読ませられる (試験用)。
+
+### 2026-12-13 に落ち着いた形
+
+- 版: 0.1.1 (`v0.1.1-win`)。中身は`5684f9d`
+- 添付: 上の4つ。0.1.0→0.1.1の差分は6.5MB
+- 置き場所: `%LOCALAPPDATA%\TuinazooKey\app\<版>`。登録はHKCUのCLSID (64bitと`WOW6432Node`)
+- 0.1.0のProgram Filesは版のフォルダを持たないので、版を0.0.0とみなして必ず更新させる
+- Program Filesからはハードリンクを作れないので、写しに切り替える
+- 使用中のDLLは名前を変えて退けてから写す (同じ版の入れ直しができる)
+
