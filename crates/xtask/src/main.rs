@@ -861,8 +861,10 @@ fn geturl(args: &[String]) -> R {
 
 /// 更新の表 (latest.tsv) と、配布物を平らに並べたフォルダ (dist/upload) を作る。
 /// 説明の文は引数のファイルから読む (Markdownの見出しと行頭の記号は落とす)。
-/// 更新の表 (latest.tsv) を作る。zipのパスを渡すと、そのzipを更新の源にする。
-/// 説明の文は引数のファイルから読む (Markdownの見出しと行頭の記号は落とす)。
+/// 更新の表 (latest.tsv) を作る。
+///
+/// 1つ目: 説明の文。2つ目: 配布のzip (人が入れる物)。3つ目: 前の版のフォルダ (省略可)。
+/// 3つ目を渡すと、変わったファイルだけを入れた更新用のzipも作る。
 fn manifest(args: &[String]) -> R {
     use tzk_install::hash::sha256_file;
     use tzk_install::manifest::{Entry, Manifest};
@@ -889,7 +891,6 @@ fn manifest(args: &[String]) -> R {
             }
         }
     }
-    // 配布のzip (人が入れる物と、更新が落とす物は同じ)
     let zip_path = args.get(1).map(PathBuf::from).ok_or("配布のzipを指定してください (先に package と zip を作る)")?;
     if !zip_path.exists() {
         return Err(format!("{} がありません", zip_path.display()));
@@ -897,13 +898,10 @@ fn manifest(args: &[String]) -> R {
     let zip_name = zip_path.file_name().map(|n| n.to_string_lossy().to_string()).ok_or("zipの名前が読めません")?;
     let zip_size = std::fs::metadata(&zip_path).map_err(e)?.len();
     let zip_sha = sha256_file(&zip_path);
+    let prev = args.get(2).map(PathBuf::from);
 
-    let upload = r.join("dist/upload");
-    if upload.exists() {
-        std::fs::remove_dir_all(&upload).map_err(e)?;
-    }
-    std::fs::create_dir_all(&upload).map_err(e)?;
-    let mut files = Vec::new();
+    // いまの一式
+    let mut files: Vec<Entry> = Vec::new();
     let mut stack = vec![String::new()];
     while let Some(rel) = stack.pop() {
         let dir = if rel.is_empty() { pkg.clone() } else { pkg.join(&rel) };
@@ -922,12 +920,56 @@ fn manifest(args: &[String]) -> R {
         }
     }
     files.sort_by(|a, b| a.path.cmp(&b.path));
+
+    // 前の版と違う物だけを更新用のzipにする
+    let mut changed: Vec<&str> = Vec::new();
+    for e in &files {
+        let same = prev
+            .as_ref()
+            .map(|p| {
+                let old = p.join(&e.path);
+                std::fs::metadata(&old).map(|m| m.len() == e.size).unwrap_or(false) && sha256_file(&old) == e.sha
+            })
+            .unwrap_or(false);
+        if !same {
+            changed.push(&e.path);
+        }
+    }
+    let delta = r.join("dist").join(format!("tuinazookey-update-{ver}.zip"));
+    let _ = std::fs::remove_file(&delta);
+    let mut delta_asset = None;
+    let mut delta_size = 0u64;
+    let mut delta_sha = String::new();
+    if prev.is_some() {
+        if changed.is_empty() {
+            println!("changed: 0 (全部そのまま)");
+        } else {
+            let mut cmd = std::process::Command::new("tar");
+            cmd.arg("-a").arg("-c").arg("-f").arg(&delta).arg("-C").arg(&pkg);
+            for c in &changed {
+                cmd.arg(c);
+            }
+            let st = cmd.status().map_err(e)?;
+            if !st.success() {
+                return Err("更新用のzipを作れませんでした".into());
+            }
+            delta_size = std::fs::metadata(&delta).map_err(e)?.len();
+            delta_sha = sha256_file(&delta);
+            delta_asset = Some(delta.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
+            println!("changed: {} files -> {:.1} MB", changed.len(), delta_size as f64 / 1048576.0);
+        }
+    }
+    let upload = r.join("dist/upload");
+    if upload.exists() {
+        std::fs::remove_dir_all(&upload).map_err(e)?;
+    }
+    std::fs::create_dir_all(&upload).map_err(e)?;
     let total: u64 = files.iter().map(|f| f.size).sum();
-    let m = Manifest { version: ver.to_string(), base, page, notes, zip: Some(zip_name), zip_size, zip_sha, files };
+    let m = Manifest { version: ver.to_string(), base, page, notes, zip: delta_asset, zip_size: delta_size, zip_sha: delta_sha, files };
     let body = m.write();
     std::fs::write(upload.join("latest.tsv"), &body).map_err(e)?;
-    println!("manifest v{ver}: {} files, {:.1} MB / zip {:.1} MB", m.files.len(), total as f64 / 1048576.0, zip_size as f64 / 1048576.0);
-    println!("upload {} と latest.tsv", plain(&upload));
+    println!("manifest v{ver}: {} files, {:.1} MB / full zip {:.1} MB", m.files.len(), total as f64 / 1048576.0, zip_size as f64 / 1048576.0);
+    println!("upload {}", plain(&upload));
     Ok(())
 }
 

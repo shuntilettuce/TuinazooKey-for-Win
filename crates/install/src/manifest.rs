@@ -74,9 +74,6 @@ impl Manifest {
         if m.base.is_empty() {
             return Err("更新の表に base がない".into());
         }
-        if m.zip.is_none() && m.zip_sha.is_empty() {
-            return Err("更新の表に配布のzipがない".into());
-        }
         Ok(m)
     }
 

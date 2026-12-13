@@ -1,4 +1,8 @@
-//! 配布のzipを落として、新しい版を組み立てる。setup・更新の道具・アプリの中の更新から使う。
+//! 更新用のファイルを落として、新しい版を組み立てる。setup・更新の道具・アプリの中の更新から使う。
+//!
+//! 配布のzipは2つ。人が入れる一式 (tuinazookey-vX-win64.zip) と、更新が落とす
+//! 変わったファイルだけのzip (tuinazookey-update-X.zip)。表が後者を指す。
+//! 前の版と同じファイルはハードリンクで済ませ、落とす量を増やさない。
 
 use crate::manifest::Manifest;
 use crate::ui::Progress;
@@ -13,15 +17,12 @@ pub fn manifest_url() -> String {
     "https://github.com/shuntilettuce/TuinazooKey-for-Win/releases/latest/download/latest.tsv".into()
 }
 
-/// いま使っている版のフォルダ (CLSIDの登録から)。
+/// いま使っている版のフォルダ。
 pub fn running_bundle() -> Option<PathBuf> {
     crate::current_bundle()
 }
 
-/// 新しい版を組み立てて、CLSIDを向け直す。
-///
-/// 配布のzipを1つ落として展開する。前の版と同じファイルはハードリンクに置き換えて、
-/// 置き場所を増やさない。途中で止まったら何も切り替えない。
+/// 新しい版を組み立てて、CLSIDを向け直す。途中で止まったら何も切り替えない。
 pub fn apply(m: &Manifest, current: &Path, p: &Progress) -> Result<(), String> {
     let target = crate::version_dir(&m.version);
     if same_path(&target, current) {
@@ -32,53 +33,61 @@ pub fn apply(m: &Manifest, current: &Path, p: &Progress) -> Result<(), String> {
     crate::remove_tree(&tmp);
     std::fs::create_dir_all(&tmp).map_err(|e| format!("置き場所を作れません: {e}"))?;
 
-    // 配布のzipを落として、SHA-256を確かめる
-    let zip = crate::app_dir().join(format!("{}.zip", m.version));
-    let _ = std::fs::remove_file(&zip);
-    p.text("配布のzipを取得しています");
-    p.set(0, m.zip_size);
-    net::get_file(&m.zip_url(), &zip, |n| p.set(n, m.zip_size))?;
-    if hash::sha256_file(&zip) != m.zip_sha {
+    // 変わったファイルのzipを落として、SHA-256を確かめて展開する
+    if let Some(_) = &m.zip {
+        let zip = crate::app_dir().join(format!("{}.zip", m.version));
         let _ = std::fs::remove_file(&zip);
-        crate::remove_tree(&tmp);
-        return Err("配布のzipの中身が更新の表と違います".into());
+        p.text("更新用のファイルを取得しています");
+        p.set(0, m.zip_size);
+        net::get_file(&m.zip_url(), &zip, |n| p.set(n, m.zip_size))?;
+        if hash::sha256_file(&zip) != m.zip_sha {
+            let _ = std::fs::remove_file(&zip);
+            crate::remove_tree(&tmp);
+            return Err("更新用のファイルの中身が更新の表と違います".into());
+        }
+        p.text("展開しています...");
+        let ok = std::process::Command::new("tar")
+            .args(["-xf"])
+            .arg(&zip)
+            .arg("-C")
+            .arg(&tmp)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        let _ = std::fs::remove_file(&zip);
+        if !ok {
+            crate::remove_tree(&tmp);
+            return Err("更新用のファイルを展開できませんでした".into());
+        }
     }
 
-    // 展開する (Windowsに入っているtar.exe。zipを読める)
-    p.text("展開しています...");
-    let ok = std::process::Command::new("tar")
-        .args(["-xf"])
-        .arg(&zip)
-        .arg("-C")
-        .arg(&tmp)
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false);
-    let _ = std::fs::remove_file(&zip);
-    if !ok {
-        crate::remove_tree(&tmp);
-        return Err("配布のzipを展開できませんでした".into());
-    }
-
-    // 1つずつ大きさとSHA-256を確かめる
+    // 1つずつ確かめる。zipに無い物は、前の版に同じ物があればハードリンクで済ませる
     p.text("ファイルを確かめています...");
     for e in &m.files {
         let f = tmp.join(&e.path);
-        let n = std::fs::metadata(&f).map(|x| x.len()).unwrap_or(0);
-        if n != e.size || hash::sha256_file(&f) != e.sha {
-            crate::remove_tree(&tmp);
-            return Err(format!("{} の中身が更新の表と違います", e.path));
+        if f.exists() {
+            let n = std::fs::metadata(&f).map(|x| x.len()).unwrap_or(0);
+            if n != e.size || hash::sha256_file(&f) != e.sha {
+                crate::remove_tree(&tmp);
+                return Err(format!("{} の中身が更新の表と違います", e.path));
+            }
+            continue;
         }
-    }
-    // 前の版と同じ物はハードリンクにする (置き場所を増やさない)
-    for e in &m.files {
         let old = current.join(&e.path);
-        if std::fs::metadata(&old).map(|x| x.len() == e.size).unwrap_or(false) && hash::sha256_file(&old) == e.sha {
-            let new = tmp.join(&e.path);
-            let _ = std::fs::remove_file(&new);
-            let _ = std::fs::hard_link(&old, &new);
+        let same = std::fs::metadata(&old).map(|x| x.len() == e.size).unwrap_or(false) && hash::sha256_file(&old) == e.sha;
+        if !same {
+            crate::remove_tree(&tmp);
+            return Err(format!("{} が更新用のファイルにありません。zipから入れ直してください", e.path));
+        }
+        if let Some(d) = f.parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        // 同じ物はハードリンクで済ませる。Program Files からはハードリンクを作れないことが
+        // あるので、その時は写す
+        if std::fs::hard_link(&old, &f).is_err() {
+            std::fs::copy(&old, &f).map_err(|e| format!("{}: {e}", f.display()))?;
         }
     }
 

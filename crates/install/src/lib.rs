@@ -1,4 +1,4 @@
-//! 配置と更新の共通処理。
+﻿//! 配置と更新の共通処理。
 //!
 //! 置き場所は `%LOCALAPPDATA%\TuinazooKey\`。中は3つに分ける。
 //!
@@ -158,26 +158,69 @@ fn delete_tree(root: HKEY, path: &str) {
     let _ = unsafe { RegDeleteTreeW(root, PCWSTR(p.as_ptr())) };
 }
 
-/// いま使われている版のフォルダ。CLSIDの登録から読み、無ければProgram Filesを見る。
+/// いま使われている版のフォルダ。HKCUの登録から読み、無ければHKLM (0.1.0の置き方) と
+/// Program Files も見る。TZK_CURRENT_BUNDLE で差し替えられる (試験用)。
 pub fn current_bundle() -> Option<PathBuf> {
-    let key = format!(r"Software\Classes\CLSID\{CLSID_STR}\InprocServer32");
-    let dll = get_sz(HKEY_CURRENT_USER, &key, None)?;
-    let dir = PathBuf::from(dll).parent()?.to_path_buf();
-    // 32bitのDLLから見た時は x86 の上
-    if dir.file_name().map(|n| n.eq_ignore_ascii_case("x86")).unwrap_or(false) {
-        return dir.parent().map(Path::to_path_buf);
+    if let Some(d) = std::env::var_os("TZK_CURRENT_BUNDLE") {
+        return Some(PathBuf::from(d));
     }
-    Some(dir)
+    let base = format!(r"Software\Classes\CLSID\{CLSID_STR}\InprocServer32");
+    let wow = format!(r"Software\Classes\WOW6432Node\CLSID\{CLSID_STR}\InprocServer32");
+    let dll = get_sz(HKEY_CURRENT_USER, &base, None)
+        .or_else(|| get_sz(HKEY_LOCAL_MACHINE, &base, None))
+        .or_else(|| get_sz(HKEY_LOCAL_MACHINE, &wow, None));
+    if let Some(dll) = dll {
+        let dir = PathBuf::from(dll).parent()?.to_path_buf();
+        // 32bitのDLLから見た時は x86 の上
+        if dir.file_name().map(|n| n.eq_ignore_ascii_case("x86")).unwrap_or(false) {
+            return dir.parent().map(Path::to_path_buf);
+        }
+        return Some(dir);
+    }
+    // 0.1.0 は Program Files に置いた
+    let base = std::env::var_os("ProgramW6432").or_else(|| std::env::var_os("ProgramFiles"))?;
+    let p = PathBuf::from(base).join("Tuinazookey");
+    p.join("tuinazookey.dll").exists().then_some(p)
 }
 
 pub fn installed_version() -> Option<String> {
     let dir = current_bundle()?;
     let name = dir.file_name()?.to_string_lossy().to_string();
-    // 版の番号だけを返す (Program Files の旧配置なら None)
     if name.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false) {
-        Some(name)
-    } else {
-        None
+        return Some(name);
+    }
+    // 版のフォルダを持たない古い置き方 (0.1.0のProgram Files) は、版が読めない。
+    // 0.1.0のDLLは版の情報が 0.2.0 になっていて当てにならないので、古いとみなして更新させる。
+    Some("0.0.0".into())
+}
+
+#[allow(dead_code)]
+/// DLLの版 (ファイルの版の情報)。0.1.0のように版のフォルダを持たない物でも読める。
+pub fn version_of_dll(p: &Path) -> Option<String> {
+    use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
+    unsafe {
+        let name = HSTRING::from(p.as_os_str());
+        let size = GetFileVersionInfoSizeW(&name, None);
+        if size == 0 {
+            return None;
+        }
+        let mut buf = vec![0u8; size as usize];
+        if GetFileVersionInfoW(&name, 0, size, buf.as_mut_ptr() as *mut _).is_err() {
+            return None;
+        }
+        let sub = windows::core::HSTRING::from(r"\");
+        let mut ptr: *mut core::ffi::c_void = std::ptr::null_mut();
+        let mut len = 0u32;
+        if !VerQueryValueW(buf.as_ptr() as *const _, &sub, &mut ptr, &mut len).as_bool() || ptr.is_null() {
+            return None;
+        }
+        let fixed = &*(ptr as *const windows::Win32::Storage::FileSystem::VS_FIXEDFILEINFO);
+        if fixed.dwSignature != 0xFEEF04BD {
+            return None;
+        }
+        let ms = fixed.dwFileVersionMS;
+        let ls = fixed.dwFileVersionLS;
+        Some(format!("{}.{}.{}", (ms >> 16) & 0xffff, ms & 0xffff, (ls >> 16) & 0xffff))
     }
 }
 
@@ -396,4 +439,6 @@ pub fn message(text: &str, error: bool) {
         MessageBoxW(None, &HSTRING::from(text), w!("TuinazooKey"), MB_OK | if error { MB_ICONERROR } else { MB_ICONINFORMATION });
     }
 }
+
+
 
