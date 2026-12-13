@@ -23,6 +23,7 @@ mod canvas;
 mod ai;
 mod aipanel;
 mod charinfo;
+mod updatedlg;
 mod commands;
 mod dictui;
 mod tableui;
@@ -314,6 +315,7 @@ pub unsafe extern "system" fn TzkTestSetting(key: *const u16, value: *const u16)
             "hand-pick" => canvas::test_pick(num(0)),
             "notes" => notes::test_set(&rest.join(" ").replace("\\\\n", "\\r\\n")),
             "charcode" => charinfo::test_show(rest.join(" ")),
+            "update-demo" => updatedlg::demo(),
             "dict-add" => dictui::test_add(rest.first().copied().unwrap_or(""), rest.get(1).copied().unwrap_or(""), num(2)),
             "dict-filter" => dictui::test_filter(rest.first().copied().unwrap_or("")),
             "maki" => maki::test_expand(num(0) == 1),
@@ -359,6 +361,12 @@ pub unsafe extern "system" fn TzkTestSetting(key: *const u16, value: *const u16)
             _ => {}
         }
     } else if k == "prefs!" {
+        if let Some(v) = v.trim().strip_prefix("scroll ") {
+            if let Ok(y) = v.parse::<f32>() {
+                prefs::test_scroll(y);
+            }
+            return;
+        }
         // 「分類」なら開いてその分類へ、「分類,行,番号」ならその部品を押す
         let n: Vec<i32> = v.split(',').filter_map(|s| s.trim().parse().ok()).collect();
         match n.as_slice() {
@@ -411,4 +419,6 @@ pub(crate) fn install_panic_log() {
         }));
     });
 }
+
+
 

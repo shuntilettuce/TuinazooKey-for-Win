@@ -10,7 +10,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tzk_install::manifest::Manifest;
-use tzk_install::ui::{self, Choice};
+use crate::updatedlg;
 use windows::core::{w, HSTRING};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -96,6 +96,7 @@ pub fn start() {
             if !h.is_invalid() {
                 c.set(h.0 as isize);
                 let _ = SetTimer(h, 1, 20_000, None);
+                crate::diag("update: watch ready");
             }
         }
     });
@@ -138,6 +139,7 @@ fn pump() {
     }
     let m = ST.lock().ok().and_then(|mut g| g.pending.take());
     if let Some(m) = m {
+        crate::diag(&format!("update: show v{}", m.version));
         if tzk_install::newer(&m.version, VERSION) {
             ask_and_install(&m);
         }
@@ -157,6 +159,7 @@ fn maybe_check() {
     st.checking = true;
     st.status = "確認しています...".into();
     drop(st);
+    crate::diag("update: check start");
     mark_checked();
     std::thread::spawn(|| {
         let r = fetch();
@@ -170,7 +173,9 @@ fn maybe_check() {
             Ok(m) => st.status = format!("最新版です (v{})", m.version),
             Err(e) => st.status = format!("確認できませんでした: {e}"),
         }
+        let status = st.status.clone();
         drop(st);
+        crate::diag(&format!("update: {status}"));
         wake();
     });
 }
@@ -187,8 +192,7 @@ pub fn check_manual() {
     let result: Arc<Mutex<Option<Result<Manifest, String>>>> = Arc::new(Mutex::new(None));
     let r = {
         let result = result.clone();
-        ui::progress(
-            "更新の確認",
+        updatedlg::progress(
             "最新版を確認しています",
             "インターネットに接続して、最新版があるか確かめています。",
             move |p| {
@@ -207,7 +211,7 @@ pub fn check_manual() {
     mark_checked();
     if let Err(e) = r {
         if e != "中止しました" {
-            ui::error("更新を確認できませんでした", &e);
+            updatedlg::say("更新を確認できませんでした", &e);
         }
         return;
     }
@@ -223,14 +227,9 @@ pub fn check_manual() {
             if let Ok(mut st) = ST.lock() {
                 st.status = format!("最新版です (v{})", m.version);
             }
-            ui::choose(
-                "更新の確認",
-                "最新版をお使いです",
-                &format!("お使いの版は v{VERSION} です。新しい版はありません。"),
-                &[Choice { label: "閉じる", id: 0, default: true }],
-            );
+            updatedlg::say("最新版をお使いです", &format!("お使いの版は v{VERSION} です。新しい版はありません。"));
         }
-        Err(e) => ui::error("更新を確認できませんでした", &e),
+        Err(e) => updatedlg::say("更新を確認できませんでした", &e),
     }
 }
 
@@ -241,14 +240,9 @@ fn ask_and_install(m: &Manifest) {
         return;
     }
     let notes = if m.notes.is_empty() { "（内容の説明はありません）".to_string() } else { m.notes.iter().take(4).cloned().collect::<Vec<_>>().join("\n") };
-    let body = format!("内容:\n{notes}\n\nインストールしますか？\n（辞書とモデルはそのまま使うので、通信量は変わる部分だけです）");
-    let picked = ui::choose(
-        "TuinazooKeyの更新",
-        &format!("最新版 (v{}) がリリースされています", m.version),
-        &body,
-        &[Choice { label: "はい", id: 1, default: true }, Choice { label: "あとで", id: 0, default: false }],
-    );
-    if picked == 1 {
+    let body = format!("{notes}\n\nインストールしますか？\n辞書とモデルはそのまま使うので、通信量は変わる部分だけです。");
+    let yes = updatedlg::ask(&format!("最新版 (v{}) がリリースされています", m.version), &body);
+    if yes {
         install(m);
     }
     SHOWING.store(false, Ordering::SeqCst);
@@ -259,8 +253,7 @@ fn install(m: &Manifest) {
     let current = tzk_install::apply::running_bundle().unwrap_or_else(crate::shared::dll_dir);
     let m2 = m.clone();
     let done = tzk_install::apply::running_bundle().is_some();
-    let r = ui::progress(
-        "TuinazooKeyの更新",
+    let r = updatedlg::progress(
         &format!("インストールしています... (v{})", m.version),
         "ダウンロードが終わるまで、このままお待ちください。「中止」で元の版のまま戻せます。",
         move |p| {
@@ -272,16 +265,14 @@ fn install(m: &Manifest) {
     );
     match r {
         Ok(()) => {
-            ui::choose(
+            updatedlg::say(
                 "インストール完了",
-                &format!("v{} をインストールしました", m.version),
-                "次に起動したアプリから新しい版になります。いま開いているアプリは、そのまま使い続けられます。",
-                &[Choice { label: "閉じる", id: 0, default: true }],
+                &format!("v{} をインストールしました。\n\n次に起動したアプリから新しい版になります。いま開いているアプリは、そのまま使い続けられます。", m.version),
             );
         }
         Err(e) if e == "中止しました" => {}
         Err(e) => {
-            ui::error("インストールできませんでした", &format!("{e}\n\nお使いの版はそのまま使えます。"));
+            updatedlg::say("インストールできませんでした", &format!("{e}\n\nお使いの版はそのまま使えます。"));
         }
     }
 }

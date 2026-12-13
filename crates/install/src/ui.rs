@@ -1,4 +1,4 @@
-//! 確認と進捗のダイアログ。Windowsの標準の部品 (BUTTON・Progress) だけで作る。
+﻿//! 確認と進捗のダイアログ。Windowsの標準の部品 (BUTTON・Progress) だけで作る。
 //!
 //! 呼んだスレッドでそのまま動く (中でメッセージを回す)。TSFの側から呼ぶと、
 //! アプリのウィンドウの前に出せる。
@@ -36,6 +36,10 @@ pub struct Progress {
 }
 
 impl Progress {
+    /// 仕事をする側で作る (tsfの更新ダイアログもこれを使う)。
+    pub fn new() -> Progress {
+        Progress { done: AtomicU64::new(0), total: AtomicU64::new(0), label: Mutex::new(String::new()), cancel: AtomicBool::new(false) }
+    }
     pub fn set(&self, done: u64, total: u64) {
         self.done.store(done, Ordering::Relaxed);
         self.total.store(total, Ordering::Relaxed);
@@ -48,7 +52,16 @@ impl Progress {
     pub fn cancelled(&self) -> bool {
         self.cancel.load(Ordering::Relaxed)
     }
-    fn label(&self) -> String {
+    pub fn done(&self) -> u64 {
+        self.done.load(Ordering::Relaxed)
+    }
+    pub fn total(&self) -> u64 {
+        self.total.load(Ordering::Relaxed)
+    }
+    pub fn cancel(&self) {
+        self.cancel.store(true, Ordering::SeqCst);
+    }
+    pub fn label(&self) -> String {
         self.label.lock().map(|g| g.clone()).unwrap_or_default()
     }
 }
@@ -426,6 +439,8 @@ pub fn error(title: &str, body: &str) {
 pub fn _unused() {
     let _ = scale(96);
 }
+
+
 
 
 

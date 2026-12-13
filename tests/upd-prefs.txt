@@ -1,0 +1,5 @@
+wait 900
+set prefs! 16
+wait 300
+set prefs! scroll 560
+wait 700

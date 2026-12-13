@@ -1,6 +1,6 @@
-[package]
+﻿[package]
 name = "tzk-install"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 publish = false
 description = "TuinazooKey for Windows の配置・更新・ダイアログ"
@@ -22,5 +22,6 @@ features = [
     "Win32_Graphics_Gdi",
     "Win32_Networking_WinHttp",
 ]
+
 
 

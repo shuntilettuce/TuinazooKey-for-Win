@@ -1,4 +1,4 @@
-//! 設定のウィンドウ。Mac版の設定画面 (macOS 13の仮想マシンで撮った画面) に合わせた形:
+﻿//! 設定のウィンドウ。Mac版の設定画面 (macOS 13の仮想マシンで撮った画面) に合わせた形:
 //! 上に「基本・カスタマイズ・詳細設定」のタブ、その下に見出しと灰色の枠、枠の中に1行ずつ設定を並べる。
 //!
 //! 行の右端の部品: スイッチ・選ぶ (押すと一覧のメニュー)・数の上げ下げ・ボタン。変えるとすぐ効く。
@@ -1132,6 +1132,16 @@ fn scroll_by(dy: f32) {
 }
 
 /// 試験用: 見出し (タブをまたいだ通し番号) を出し、行の部品を押す。選ぶ部品はk番目を選ぶ。
+/// 試験用: 縦に送る位置を決める (設定の見た目を撮るため)。
+pub fn test_scroll(v: f32) {
+    P.with(|p| {
+        if let Some(st) = p.borrow_mut().as_mut() {
+            st.scroll = v.max(0.0);
+        }
+    });
+    invalidate();
+}
+
 pub fn test_act(section: usize, row: usize, k: i32) {
     if P.with(|p| p.borrow().is_none()) {
         open();
@@ -1347,4 +1357,5 @@ fn set_ai_test(s: &str) {
     });
     invalidate();
 }
+
 

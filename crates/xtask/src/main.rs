@@ -870,9 +870,10 @@ fn manifest(args: &[String]) -> R {
         return Err("先に package を実行してください".into());
     }
     let ver = env!("CARGO_PKG_VERSION");
-    let tag = format!("v{ver}-win");
+    // 2つ目の引数で、ファイルを置くリリースのタグを変えられる (更新用の別リリース)
+    let tag = args.get(1).cloned().unwrap_or_else(|| format!("v{ver}-win"));
     let base = format!("https://github.com/shuntilettuce/TuinazooKey-for-Win/releases/download/{tag}");
-    let page = format!("https://github.com/shuntilettuce/TuinazooKey-for-Win/releases/tag/{tag}");
+    let page = format!("https://github.com/shuntilettuce/TuinazooKey-for-Win/releases/tag/v{ver}-win");
     let mut notes = Vec::new();
     if let Some(p) = args.first() {
         let body = std::fs::read_to_string(p).map_err(e)?;
@@ -1165,4 +1166,5 @@ fn import_tables() -> R {
     }
     std::fs::write(&dst, out).map_err(e)
 }
+
 
