@@ -129,19 +129,34 @@ fn draw(c: &Card, kind: Kind, foot: &str, place: impl FnOnce(i32, i32, f32) -> (
         p.card = c.clone();
         let gfx = &p.gfx;
         let (Some(body_f), Some(foot_f)) = (crate::ui::text_format(&gfx.dw, 12.5, false), crate::ui::text_format(&gfx.dw, 9.5, false)) else { return };
-        let mut s = c.title.clone();
-        if !c.sub.is_empty() {
-            s.push_str(&format!(" | {}", c.sub));
-        }
-        for (head, body) in &c.rows {
-            s.push_str(&format!(" | {head} {body}"));
+        let mut s = String::new();
+        if kind == Kind::Char {
+            // 付箋紙: 1項目に1行
+            s.push_str(&c.title);
+            if !c.sub.is_empty() {
+                s.push('\n');
+                s.push_str(&c.sub);
+            }
+            for (head, body) in &c.rows {
+                s.push('\n');
+                s.push_str(&format!("{head}: {body}"));
+            }
+        } else {
+            s.push_str(&c.title);
+            if !c.sub.is_empty() {
+                s.push_str(&format!(" | {0}", c.sub));
+            }
+            for (head, body) in &c.rows {
+                s.push_str(&format!(" | {head} {body}"));
+            }
         }
         // Mac版を測った値
         const MW: f32 = 308.0;
         const MAX_H: f32 = 254.0;
         let Some((bl, bh)) = wrapped(gfx, &s, &body_f, MW - 26.0) else { return };
         let foot = gfx.layout(foot, &foot_f);
-        let body_h = bh.min(MAX_H - 40.0);
+        let max_h = if kind == Kind::Char { 420.0 } else { MAX_H };
+        let body_h = bh.min(max_h - 40.0);
         let h = 10.0 + body_h + 8.0 + 18.0;
         let (cw, ch) = (MW + SHADOW * 2.0, h + SHADOW * 2.0);
         let dpi = unsafe { GetDpiForWindow(p.hwnd).max(96) } as f32 / 96.0;
@@ -153,9 +168,14 @@ fn draw(c: &Card, kind: Kind, foot: &str, place: impl FnOnce(i32, i32, f32) -> (
         }
         present(p.hwnd, gfx, x, y, pw, ph, |rt, _| unsafe {
             let (l, t) = (SHADOW, SHADOW);
-            crate::candwin::card_with(rt, l, t, l + MW, t + h, 10.0, 0xf6f6f6, 0xc4c4c4);
+            // 文字の情報は付箋紙 (Mac版と同じ黄色)。意味パネルは灰色の札
+            let (paper, line, ink, sub) = match kind {
+                Kind::Char => (0xfff1a9u32, 0xebd67du32, 0x4a3a1au32, 0x8a6a22u32),
+                _ => (0xf6f6f6, 0xc4c4c4, 0x242424, 0x6e6e6e),
+            };
+            crate::candwin::card_with(rt, l, t, l + MW, t + h, 10.0, paper, line);
             rt.PushAxisAlignedClip(&crate::ui::rect(l, t + 8.0, l + MW, t + 10.0 + body_h), windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_ALIASED);
-            text(rt, &bl, l + 10.0, t + 10.0, rgba(0x242424, 1.0));
+            text(rt, &bl, l + 10.0, t + 10.0, rgba(ink, 1.0));
             rt.PopAxisAlignedClip();
             // 続きがある時の送りの印
             if bh > body_h {
@@ -165,7 +185,7 @@ fn draw(c: &Card, kind: Kind, foot: &str, place: impl FnOnce(i32, i32, f32) -> (
                 }
             }
             if let Some((fl, _, fh)) = &foot {
-                text(rt, fl, l + 12.0, t + h - 9.0 - fh / 2.0 - 2.0, rgba(0x6e6e6e, 1.0));
+                text(rt, fl, l + 12.0, t + h - 9.0 - fh / 2.0 - 2.0, rgba(sub, 1.0));
             }
         });
         unsafe {
@@ -278,4 +298,7 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         _ => DefWindowProcW(hwnd, msg, wp, lp),
     }
 }
+
+
+
 
