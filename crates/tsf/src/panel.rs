@@ -472,6 +472,7 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                     crate::notes::append(&st.summary());
                 } else if hit(bc) {
                     crate::ui::copy_text(&st.head());
+                    crate::toast::show("文字コードをコピーしました");
                 }
             }
             crate::ui::hide_float(hwnd);
