@@ -1,0 +1,191 @@
+//! 配布物の取得 (WinHTTP)。リダイレクトを追い、取った量を進捗として返す。
+
+use std::path::Path;
+use windows::core::{w, PCWSTR, PWSTR};
+use windows::Win32::Networking::WinHttp::*;
+
+struct Url {
+    host: Vec<u16>,
+    path: Vec<u16>,
+    port: u16,
+    secure: bool,
+}
+
+fn crack(url: &str) -> Result<Url, String> {
+    let u: Vec<u16> = url.encode_utf16().chain(Some(0)).collect();
+    let mut host = vec![0u16; 256];
+    let mut path = vec![0u16; 2048];
+    let mut extra = vec![0u16; 1024];
+    let mut uc = URL_COMPONENTS {
+        dwStructSize: std::mem::size_of::<URL_COMPONENTS>() as u32,
+        lpszHostName: PWSTR(host.as_mut_ptr()),
+        dwHostNameLength: host.len() as u32,
+        lpszUrlPath: PWSTR(path.as_mut_ptr()),
+        dwUrlPathLength: path.len() as u32,
+        lpszExtraInfo: PWSTR(extra.as_mut_ptr()),
+        dwExtraInfoLength: extra.len() as u32,
+        ..Default::default()
+    };
+    unsafe { WinHttpCrackUrl(&u[..u.len() - 1], 0, &mut uc) }.map_err(|_| "URLの形が正しくありません".to_string())?;
+    let s = |v: &[u16]| -> Vec<u16> {
+        let end = v.iter().position(|c| *c == 0).unwrap_or(v.len());
+        v[..end].to_vec()
+    };
+    let mut p = s(&path);
+    let e = s(&extra);
+    if !e.is_empty() && e[0] == b'?' as u16 {
+        p.extend_from_slice(&e);
+    }
+    p.push(0);
+    let mut h = s(&host);
+    h.push(0);
+    Ok(Url { host: h, path: p, port: uc.nPort, secure: uc.nScheme == WINHTTP_INTERNET_SCHEME_HTTPS })
+}
+
+fn status_of(req: *mut core::ffi::c_void) -> u32 {
+    let mut status = 0u32;
+    let mut len = 4u32;
+    unsafe {
+        let _ = WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, PCWSTR::null(), Some(&mut status as *mut u32 as *mut _), &mut len, std::ptr::null_mut());
+    }
+    status
+}
+
+fn location_of(req: *mut core::ffi::c_void) -> Option<String> {
+    let mut buf = vec![0u16; 2048];
+    let mut len = (buf.len() * 2) as u32;
+    unsafe {
+        WinHttpQueryHeaders(req, WINHTTP_QUERY_LOCATION, PCWSTR::null(), Some(buf.as_mut_ptr() as *mut _), &mut len, std::ptr::null_mut()).ok()?;
+    }
+    let n = (len as usize / 2).min(buf.len());
+    let end = buf[..n].iter().position(|c| *c == 0).unwrap_or(n);
+    Some(String::from_utf16_lossy(&buf[..end]))
+}
+
+/// GETして、受け取った部分を f に渡す。f が false を返したら中止。
+fn get(url: &str, mut f: impl FnMut(&[u8]) -> bool) -> Result<(), String> {
+    let mut url = url.to_string();
+    for _ in 0..6 {
+        let u = crack(&url)?;
+        unsafe {
+            let ses = WinHttpOpen(w!("TuinazooKey"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0);
+            if ses.is_null() {
+                return Err("サーバーにつながりません".into());
+            }
+            let _ = WinHttpSetTimeouts(ses, 15_000, 15_000, 30_000, 120_000);
+            let con = WinHttpConnect(ses, PCWSTR(u.host.as_ptr()), u.port, 0);
+            if con.is_null() {
+                let _ = WinHttpCloseHandle(ses);
+                return Err("サーバーにつながりません".into());
+            }
+            let flags = if u.secure { WINHTTP_FLAG_SECURE } else { WINHTTP_OPEN_REQUEST_FLAGS(0) };
+            let req = WinHttpOpenRequest(con, w!("GET"), PCWSTR(u.path.as_ptr()), PCWSTR::null(), PCWSTR::null(), std::ptr::null(), flags);
+            if req.is_null() {
+                let _ = WinHttpCloseHandle(con);
+                let _ = WinHttpCloseHandle(ses);
+                return Err("要求を組み立てられません".into());
+            }
+            let policy = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS.to_le_bytes();
+            let _ = WinHttpSetOption(Some(req), WINHTTP_OPTION_REDIRECT_POLICY, Some(&policy));
+            let headers: Vec<u16> = "Accept: */*\r\nUser-Agent: TuinazooKey\r\n".encode_utf16().collect();
+            let mut ok = WinHttpSendRequest(req, Some(&headers), None, 0, 0, 0).is_ok();
+            if ok {
+                ok = WinHttpReceiveResponse(req, std::ptr::null_mut()).is_ok();
+            }
+            if !ok {
+                let _ = WinHttpCloseHandle(req);
+                let _ = WinHttpCloseHandle(con);
+                let _ = WinHttpCloseHandle(ses);
+                return Err("サーバーから応答がありません".into());
+            }
+            let status = status_of(req);
+            if matches!(status, 301 | 302 | 303 | 307 | 308) {
+                let next = location_of(req);
+                let _ = WinHttpCloseHandle(req);
+                let _ = WinHttpCloseHandle(con);
+                let _ = WinHttpCloseHandle(ses);
+                match next {
+                    Some(n) if !n.is_empty() => {
+                        url = if n.starts_with("http") { n } else { format!("https://{}{}", String::from_utf16_lossy(&u.host[..u.host.len() - 1]), n) };
+                        continue;
+                    }
+                    _ => return Err("移転先が分かりません".into()),
+                }
+            }
+            if status != 200 {
+                let _ = WinHttpCloseHandle(req);
+                let _ = WinHttpCloseHandle(con);
+                let _ = WinHttpCloseHandle(ses);
+                return Err(format!("サーバーが {status} を返しました"));
+            }
+            let mut quit = false;
+            loop {
+                let mut avail = 0u32;
+                if WinHttpQueryDataAvailable(req, &mut avail).is_err() || avail == 0 {
+                    break;
+                }
+                let mut buf = vec![0u8; avail as usize];
+                let mut got = 0u32;
+                if WinHttpReadData(req, buf.as_mut_ptr() as *mut _, avail, &mut got).is_err() || got == 0 {
+                    break;
+                }
+                if !f(&buf[..got as usize]) {
+                    quit = true;
+                    break;
+                }
+            }
+            let _ = WinHttpCloseHandle(req);
+            let _ = WinHttpCloseHandle(con);
+            let _ = WinHttpCloseHandle(ses);
+            if quit {
+                return Err("中止しました".into());
+            }
+            return Ok(());
+        }
+    }
+    Err("移転が多すぎます".into())
+}
+
+/// 文字として取る (更新の表)。
+pub fn get_text(url: &str) -> Result<String, String> {
+    if !url.starts_with("http") {
+        return std::fs::read_to_string(url).map_err(|e| format!("読めません: {e}"));
+    }
+    let mut out = Vec::new();
+    get(url, |b| {
+        out.extend_from_slice(b);
+        true
+    })?;
+    Ok(String::from_utf8_lossy(&out).into_owned())
+}
+
+/// ファイルとして取る。取った量の合計を返す。
+pub fn get_file(url: &str, dst: &Path, mut progress: impl FnMut(u64)) -> Result<u64, String> {
+    if let Some(d) = dst.parent() {
+        std::fs::create_dir_all(d).map_err(|e| format!("保存先を作れません: {e}"))?;
+    }
+    if !url.starts_with("http") {
+        std::fs::copy(url, dst).map_err(|e| format!("写せません: {e}"))?;
+        let n = std::fs::metadata(dst).map(|m| m.len()).unwrap_or(0);
+        progress(n);
+        return Ok(n);
+    }
+    let mut file = std::fs::File::create(dst).map_err(|e| format!("保存先を作れません: {e}"))?;
+    let mut total = 0u64;
+    let mut err = None;
+    let r = get(url, |b| {
+        use std::io::Write;
+        if let Err(e) = file.write_all(b) {
+            err = Some(format!("書き込めません: {e}"));
+            return false;
+        }
+        total += b.len() as u64;
+        progress(total);
+        true
+    });
+    if let Some(e) = err {
+        return Err(e);
+    }
+    r?;
+    Ok(total)
+}

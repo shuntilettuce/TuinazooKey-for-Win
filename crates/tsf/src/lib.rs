@@ -37,6 +37,7 @@ mod toranomaki;
 mod host;
 mod ipc;
 mod session;
+mod update;
 
 /// 常駐の本体 (tuinazookey-host.exe) の入口。
 pub fn host_main() -> ! {
@@ -239,6 +240,20 @@ pub extern "system" fn DllUnregisterServer() -> HRESULT {
 #[no_mangle]
 pub extern "system" fn TzkTestKey(vk: u32, lparam: isize) -> i32 {
     service::test_key(vk, lparam)
+}
+
+/// このDLLの版。更新のときに、新しいDLLが本当に読めるかを確かめるために使う。
+#[no_mangle]
+pub extern "system" fn TzkVersionString(out: *mut u16, cap: i32) -> i32 {
+    if out.is_null() || cap <= 0 {
+        return 0;
+    }
+    let v: Vec<u16> = env!("CARGO_PKG_VERSION").encode_utf16().collect();
+    let n = v.len().min(cap as usize);
+    unsafe {
+        std::ptr::copy_nonoverlapping(v.as_ptr(), out, n);
+    }
+    n as i32
 }
 
 /// 試験用: 道具のウィンドウのクラス名。

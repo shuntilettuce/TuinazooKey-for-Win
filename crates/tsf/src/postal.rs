@@ -1,6 +1,6 @@
 //! 住所データ (郵便番号): 同梱の表を使い、設定の「住所データをダウンロード／更新」で日本郵便の最新の表に入れ替える。
 //!
-//! Mac版と同じく、日本郵便のutf_ken_all.zipを取ってきて、%APPDATA%\TuinazookeyWin\postal.tsv (郵便番号TAB住所) にする。
+//! Mac版と同じく、日本郵便のutf_ken_all.zipを取ってきて、%LOCALAPPDATA%\TuinazooKey\user\postal.tsv (郵便番号TAB住所) にする。
 //! zipはWindowsに入っているtar.exeで開く。
 
 use std::sync::Mutex;
@@ -106,3 +106,4 @@ fn fetch() -> Result<usize, String> {
     std::fs::write(user_path(), out).map_err(|_| "保存先が見つかりませんでした".to_string())?;
     Ok(n)
 }
+

@@ -2,8 +2,8 @@
 1 ICON "../tsf/res/app.ico"
 
 1 VERSIONINFO
-FILEVERSION 0,1,0,0
-PRODUCTVERSION 0,1,0,0
+FILEVERSION 0,1,1,0
+PRODUCTVERSION 0,1,1,0
 FILEOS 0x40004
 FILETYPE 0x1
 BEGIN
@@ -13,9 +13,9 @@ BEGIN
     BEGIN
       VALUE "CompanyName", "Tuinazookey for Windows"
       VALUE "FileDescription", "Tuinazookey 日本語入力のインストール"
-      VALUE "FileVersion", "0.1.0"
+      VALUE "FileVersion", "0.1.1"
       VALUE "ProductName", "Tuinazookey for Windows"
-      VALUE "ProductVersion", "0.1.0"
+      VALUE "ProductVersion", "0.1.1"
     END
   END
   BLOCK "VarFileInfo"
@@ -23,3 +23,4 @@ BEGIN
     VALUE "Translation", 0x0411, 0x04B0
   END
 END
+

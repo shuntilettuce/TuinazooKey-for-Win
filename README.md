@@ -10,15 +10,20 @@ Tuinazookey for Windowsは、macOSの日本語入力TuinazooKey (azooKey-Desktop
 - `tuinazookey-host.exe`: 辞書・モデル・学習を持つ常駐の本体
 - DLLと本体は名前付きパイプで接続
 - 本体に頼めない時はDLLの中で変換
-- 設定と学習は`%APPDATA%\TuinazookeyWin`に
+- 設定と学習は`%LOCALAPPDATA%\TuinazooKey\user`に
 
 ## 導入
 
 1. Releaseの`tuinazookey-setup.exe`を実行
-2. 管理者の確認が出たら「はい」を押す
-3. 入力方式の一覧に「Tuinazookey」が加わる。`Win+Space`などで切り替える
+2. 入力方式の一覧に「Tuinazookey」が加わる。`Win+Space`などで切り替える
 
-`C:\Program Files\Tuinazookey`にインストールされます。アンインストールと配布物の説明はDISTRIBUTION.mdを参照ください。
+`%LOCALAPPDATA%\TuinazooKey\app\<版>`にインストールされます。管理者の確認は出ません。
+
+## 更新
+
+アプリの中で1日1回、新しい版を確かめます。見つかると「最新版(v0.1.1)がリリースされています」と聞いてくるので、「はい」を選ぶとその場で入ります。管理者の確認は出ません。設定の「詳細設定」＞「アプリ情報」の「更新を確認」から手で確かめることもできます。
+
+0.1.0から更新する場合は、Releaseの`tuinazookey-update.exe`を実行してください。辞書とモデルはそのまま使うので、落とすのは変わったファイルだけです。
 
 ## 動作環境
 

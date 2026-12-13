@@ -424,7 +424,7 @@ impl Composer {
         if self.is_empty() {
             return match key {
                 Key::Char(c) if !m.ctrl => {
-                    self.type_char(c, svc);
+                    self.type_char(c, m.shift, svc);
                     true
                 }
                 // 日本語入力の時のスペースは全角 (Shiftで半角)。「常に半角」の設定なら逆
@@ -442,7 +442,14 @@ impl Composer {
         self.key_input(key, m, svc)
     }
 
-    fn type_char(&mut self, c: char, svc: &mut Services) {
+    fn type_char(&mut self, c: char, shift: bool, svc: &mut Services) {
+        // Shift+英字は大文字の英字をそのまま入れる (Mac版と同じ)
+        if shift && c.is_ascii_alphabetic() {
+            self.head.flush(svc.table);
+            self.head.push_literal(c.to_ascii_uppercase());
+            self.update_live(svc);
+            return;
+        }
         self.head.push(svc.table, c);
         self.map_punct(svc.cfg.punct);
         self.update_live(svc);
@@ -524,7 +531,7 @@ impl Composer {
                 if m.ctrl {
                     return true; // 入力中のCtrl+英字はアプリに渡さない
                 }
-                self.type_char(c, svc);
+                self.type_char(c, m.shift, svc);
             }
             Key::Backspace => {
                 if m.ctrl {
@@ -782,7 +789,7 @@ impl Composer {
                 // 変換中に打ったら、いまの変換を確定して続きを打つ
                 self.finish(svc);
                 let done = self.commit.take();
-                self.type_char(c, svc);
+                self.type_char(c, m.shift, svc);
                 self.commit = done;
             }
             Key::Up | Key::Down if m.ctrl && m.shift => {

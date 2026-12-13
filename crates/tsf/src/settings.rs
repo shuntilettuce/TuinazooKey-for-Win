@@ -1,4 +1,4 @@
-//! 設定の読み書き (%APPDATA%\TuinazookeyWin\settings.tsv、1行に「キーTAB値」)。
+//! 設定の読み書き (%LOCALAPPDATA%\TuinazooKey\user\settings.tsv、1行に「キーTAB値」)。
 //!
 //! 設定はプロセスの中で共有し、ファイルが変わったら読み直す (別のアプリで変えた設定も届く)。
 //! 設定のウィンドウはprefs.rs。
@@ -156,3 +156,4 @@ pub fn refresh_now() {
     STAMP.lock().unwrap_or_else(|e| e.into_inner()).0 = None;
     refresh_if_changed();
 }
+

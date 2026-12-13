@@ -6,12 +6,13 @@ macOS用の日本語入力TuinazooKeyをWindowsの入力方式(TSF)に移植し�
 ## インストールとアンインストール
 
 1. Releaseの`tuinazookey-setup.exe`を実行してください
-2. 管理者の確認が出たら「はい」を押してください
-3. 入力方式の一覧に「Tuinazookey」が加わります。`Win+Space`などで切り替えてください
+2. 入力方式の一覧に「Tuinazookey」が加わります。`Win+Space`などで切り替えてください
 
-インストール先は`C:\Program Files\Tuinazookey`です。32bitのアプリ用は`x86`の中に入ります。
-アンインストールはWindowsの「設定 → アプリ」で「Tuinazookey 日本語入力」を外すか、`tuinazookey-setup.exe --uninstall`を実行します。
-設定と学習 (`%APPDATA%\TuinazookeyWin`)はアンインストール後も残ります。
+インストール先は`%LOCALAPPDATA%\TuinazooKey\app\<版>`です。32bitのアプリ用は`x86`の中に入ります。管理者の確認は出ません。
+アンインストールはWindowsの「設定 → アプリ」で「TuinazooKey for Windows」を外すか、`tuinazookey-setup.exe --uninstall`を実行します。
+設定と学習 (`%LOCALAPPDATA%\TuinazooKey\user`)は、アンインストールの時に消すかどうか聞きます。
+
+更新はアプリの中で1日1回確かめます。見つかると「最新版がリリースされています」と聞いてくるので、「はい」を選ぶとその場で入ります。0.1.0から移る時は、Releaseの`tuinazookey-update.exe`を実行してください。
 
 動作環境はWindows10/11の64bit版です。32bitのアプリでも使えます。
 
@@ -29,7 +30,7 @@ macOS用の日本語入力TuinazooKeyをWindowsの入力方式(TSF)に移植し�
 | 頁送り | PageUp、PageDown、マウスのホイール |
 | 文節を移る / 長さを変える | ←→ / Shift+←→ (設定でATOK式にすると逆) |
 | 予測 (読みの続き) | Tabか↓ |
-| ひらがな・カタカナ・半角カナ・全角英字・半角英字 | F6・F7・F8・F9・F10。F9とF10は続けて押すと小文字・大文字・先頭だけ大文字 |
+| ひらがな・カタカナ・半角カナ・全角英字・半角英字 | F6・F7・F8・F9・F10。F9とF10は続けて押すと小文字・大文字・先頭だけ大文字。カタカナはCtrl+K (Mac版) かCtrl+I (WindowsのIME) でもよい |
 | 候補の順位を上げる / 下げる | Ctrl+Shift+↑ / Ctrl+Shift+↓ |
 | 候補の学習を忘れる | 候補を選んでCtrl+Delete |
 | 打ちかけの読みを消す | Ctrl+Backspace |
@@ -119,7 +120,7 @@ Ctrl+Shiftのショートカットは、入力の入切に関係なく効きま�
 
 ## データの置き場所
 
-設定と学習は`%APPDATA%\TuinazookeyWin`に置きます。
+設定と学習は`%LOCALAPPDATA%\TuinazooKey\user`に置きます。
 
 | ファイル | 中身 |
 |-|-|
@@ -138,7 +139,7 @@ Ctrl+Shiftのショートカットは、入力の入切に関係なく効きま�
 | `postal.tsv` | 設定からダウンロードした郵便番号データ |
 | `とらのまき` | 虎の巻の定型文のフォルダ |
 
-辞書の索引`lex.idx`は`%LOCALAPPDATA%\TuinazookeyWin`にキャッシュします。
+辞書の索引`lex-<大きさ>.idx`は`%LOCALAPPDATA%\TuinazooKey\cache`にキャッシュします。
 記録は`%TEMP%\tuinazookey.log`に書きますが、環境変数`TZK_DEBUG`がある時か、`%TEMP%\tuinazookey.debug`がある時だけです。
 
 ## 同梱データとライセンス

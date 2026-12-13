@@ -66,22 +66,35 @@ cargo build -p tzk-tsf --release
 
 ## 試験
 
-- 単体: `cargo test --release -p tzk-core -p tzk-tsf`
+- 単体: `cargo test --release -p tzk-install -p tzk-core -p tzk-tsf`
 - 画面: `xtask test-ui basic.txt` (台本は`tests\*.txt`)。台本の命令:
   - `type 文字`、`key [shift+][ctrl+][alt+]名前`、`keyrepeat [修飾+]名前` (押しっぱなしの繰り返し)、`expect 期待する文`、`show`、`clear`、`settext`、`selectall`、`wait ミリ秒`
   - `set キー 値`: 設定を変える。特別なキー: `preset!`・`table!`・`picker!`・`cand!` (候補のクリック)・`prefs!` (設定のウィンドウ)・`tool!` (道具のウィンドウ)
 - 環境変数`TZK_SNAP_DIR`を付けると、ウィンドウを画面の外に出し、描くたびに絵をBMPで書き出す。普通のウィンドウの絵には子のEDITは写らない
 - 試験ごとに`TZK_USER_DIR`で設定と学習を別の場所にする
-- 試すDLLは`dist\tuinazookey.dll`。環境変数`TZK_DLL`で、登録してあるDLL (インストール後の`C:\Program Files\Tuinazookey\tuinazookey.dll`など)を指せる。登録していないDLLを渡すと、TSFは登録先のDLLを使うので台本は空振りする
+- 試すDLLは`dist\tuinazookey.dll`。環境変数`TZK_DLL`で、登録してあるDLL (インストール後の`%LOCALAPPDATA%\TuinazooKey\app\<版>\tuinazookey.dll`など)を指せる。登録していないDLLを渡すと、TSFは登録先のDLLを使うので台本は空振りする
 
 記録は`%TEMP%\tuinazookey.log`です。panicも場所と中身をここに書きます。
 
 ## インストーラ
 
-`tuinazookey-setup.exe`は利用者の権限で動き、管理者の部分だけ自分を管理者で開き直します。
+`tuinazookey-setup.exe`は利用者の権限だけで動きます。管理者の確認は出ません。
 
-1. この利用者に残った開発用の登録(HKCU)を消す
-2. 管理者で`C:\Program Files\Tuinazookey`に写し、64bitと32bitの`regsvr32`を走らせ、アンインストールの項目を書く
-3. 利用者で入力方式の一覧に加える (`InstallLayoutOrTip`)
+1. 一式を`%LOCALAPPDATA%\TuinazooKey\app\<版>`に写す (前の版と同じファイルはハードリンクで済ませる)
+2. 旧`%APPDATA%\TuinazookeyWin`の設定と学習を`%LOCALAPPDATA%\TuinazooKey\user`に写す
+3. HKCUのCOM (CLSID) を64bitと32bitのDLLへ向け、`InstallLayoutOrTip`で入力方式の一覧に加える
+4. アンインストールの項目をHKCUに書く
+
+版を上げるときは`app\<版>`を足してCLSIDを向け直すだけなので、実行中のアプリは止まりません。古い版は2つまで残し、それより前は消します。
 
 `--uninstall`で外します。`--quiet`で確認を出しません。記録は`%TEMP%\tuinazookey-setup.log`です。
+
+## 更新の配布物
+
+`xtask package`の後、リリース本文のファイルを渡して`xtask manifest <説明のファイル>`を実行します。
+
+1. `dist\upload\latest.tsv`に更新の表ができる (`version`・`base`・`page`・`note`・`file`の行)
+2. `dist\upload`に配布物を平らな名前で並べる (`x86\tuinazookey.dll`は`x86_tuinazookey.dll`)
+3. `dist\upload\*`と`latest.tsv`をリリースの添付ファイルに上げる
+
+アプリは`releases/latest/download/latest.tsv`を読みます。`TZK_UPDATE_URL`を付けると、その場所から読ませられます (試験用)。

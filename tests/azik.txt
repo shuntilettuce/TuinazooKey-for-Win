@@ -1,0 +1,15 @@
+﻿wait 1200
+set preset! azik
+set live 0
+type kr
+expect から
+key ESC
+key ESC
+clear
+type kq
+expect かい
+key ESC
+key ESC
+clear
+type ka
+expect か

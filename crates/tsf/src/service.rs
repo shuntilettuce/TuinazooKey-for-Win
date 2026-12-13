@@ -18,6 +18,8 @@ const PK_TOGGLE_ALT: GUID = GUID::from_u128(0x8f3d1a01_6a4b_4b6e_9d2c_7e5f0a1b2c
 const PK_TOGGLE_KANJI: GUID = GUID::from_u128(0x8f3d1a01_6a4b_4b6e_9d2c_7e5f0a1b2c02);
 const PK_TOGGLE_AUTO: GUID = GUID::from_u128(0x8f3d1a01_6a4b_4b6e_9d2c_7e5f0a1b2c03);
 const PK_TOGGLE_ENLW: GUID = GUID::from_u128(0x8f3d1a01_6a4b_4b6e_9d2c_7e5f0a1b2c04);
+const PK_TOGGLE_ALT_KANA: GUID = GUID::from_u128(0x8f3d1a01_6a4b_4b6e_9d2c_7e5f0a1b2c05);
+const PK_TOGGLE_KANA: GUID = GUID::from_u128(0x8f3d1a01_6a4b_4b6e_9d2c_7e5f0a1b2c06);
 
 const CONVERSION_ON: i32 = (TF_CONVERSIONMODE_NATIVE | TF_CONVERSIONMODE_FULLSHAPE | TF_CONVERSIONMODE_ROMAN) as i32;
 
@@ -334,6 +336,10 @@ impl TextService {
         }
         if !open {
             return Action::Pass;
+        }
+        // 文字種の変換: カタカナはCtrl+K (Mac版) とCtrl+I (WindowsのIME)。
+        if ctrl && !shift && !empty && matches!(vk, 0x4B | 0x49) {
+            return Action::Compose(Key::F(7), Mods { shift: false, ctrl: false });
         }
         if tools {
             return match vkk {
@@ -692,7 +698,7 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
                 }
                 if let Ok(km) = tm.cast::<ITfKeystrokeMgr>() {
                     let _ = km.UnadviseKeyEventSink(tid);
-                    for g in [PK_TOGGLE_ALT, PK_TOGGLE_KANJI, PK_TOGGLE_AUTO, PK_TOGGLE_ENLW] {
+                    for g in [PK_TOGGLE_ALT, PK_TOGGLE_KANJI, PK_TOGGLE_AUTO, PK_TOGGLE_ENLW, PK_TOGGLE_ALT_KANA, PK_TOGGLE_KANA] {
                         let _ = km.UnpreserveKey(&g, std::ptr::null());
                     }
                 }
@@ -749,9 +755,11 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
             km.AdviseKeyEventSink(tid, &ks, TRUE)?;
             for (g, vk, m, d) in [
                 (PK_TOGGLE_ALT, VK_OEM_3.0 as u32, TF_MOD_ALT, "入切 (Alt+`)"),
+                (PK_TOGGLE_ALT_KANA, VK_OEM_AUTO.0 as u32, TF_MOD_ALT, "入切 (Alt+半角/全角)"),
                 (PK_TOGGLE_KANJI, VK_KANJI.0 as u32, 0, "入切 (漢字)"),
+                (PK_TOGGLE_KANA, VK_KANA.0 as u32, 0, "入切 (かな)"),
                 (PK_TOGGLE_AUTO, VK_OEM_AUTO.0 as u32, 0, "入切 (半角/全角)"),
-                (PK_TOGGLE_ENLW, VK_OEM_ENLW.0 as u32, 0, "入切 (半角/全角)"),
+                (PK_TOGGLE_ENLW, VK_OEM_ENLW.0 as u32, 0, "入切 (英数)"),
             ] {
                 let pk = TF_PRESERVEDKEY { uVKey: vk, uModifiers: m };
                 let _ = km.PreserveKey(tid, &g, &pk, &wide(d));
@@ -788,6 +796,8 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
         }
         // 既定で日本語入力を入れる
         self.set_open(true);
+        // 1日1回の更新の確認を始める (通信は別のスレッド)
+        crate::update::start();
         Ok(())
     }
 }
@@ -938,8 +948,9 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
 
     fn OnPreservedKey(&self, _pic: Option<&ITfContext>, rguid: *const GUID) -> Result<BOOL> {
         let g = unsafe { *rguid };
-        if [PK_TOGGLE_ALT, PK_TOGGLE_KANJI, PK_TOGGLE_AUTO, PK_TOGGLE_ENLW].contains(&g) {
+        if [PK_TOGGLE_ALT, PK_TOGGLE_KANJI, PK_TOGGLE_AUTO, PK_TOGGLE_ENLW, PK_TOGGLE_ALT_KANA, PK_TOGGLE_KANA].contains(&g) {
             let on = !self.is_open();
+            log(&format!("preserved toggle {g:?} on={on}"));
             self.set_open(on);
             return Ok(TRUE);
         }
@@ -1277,6 +1288,15 @@ pub fn open_tools_now() -> bool {
 /// いま入力している所の矩形 (巻物を文字の下に出すため)。
 pub fn caret_anchor() -> Option<RECT> {
     CURRENT.with(|c| c.borrow().as_ref().and_then(|me| me.st.borrow().last_anchor))
+}
+
+/// 変換中か (更新のダイアログを出す前に見る)。
+pub fn is_composing_now() -> bool {
+    CURRENT.with(|c| {
+        let Some(me) = c.borrow().clone() else { return false };
+        let st = me.st.borrow();
+        !st.composer.is_empty() || st.composer.is_converting()
+    })
 }
 
 /// 巻物のボタンから、選んでいる文に道具を使う (再変換・文字数・英語変換・シソーラス・意味・TEXT加工・付箋)。

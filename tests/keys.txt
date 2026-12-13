@@ -1,0 +1,31 @@
+﻿wait 1200
+set live 0
+# カタカナ: Ctrl+K (Mac版) と Ctrl+I (WindowsのIME)
+type ka
+wait 200
+key ctrl+K
+wait 300
+expect カ
+key ESC
+key ESC
+clear
+type ka
+key ctrl+I
+wait 300
+expect カ
+key ESC
+key ESC
+clear
+# Shift+英字は大文字のまま
+key shift+A
+expect A
+key ESC
+key ESC
+clear
+# 子音を2つ打って後ろを消し、母音を打つ
+type kk
+key BACK
+type a
+expect か
+key ESC
+key ESC

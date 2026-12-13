@@ -134,12 +134,14 @@ const A_KAOMOJI: u32 = 6;
 const A_TUINAZIK: u32 = 7;
 const I_VERSION: u32 = 1;
 const I_ENGINE: u32 = 2;
+const I_UPDATE: u32 = 3;
 const A_TEXTDEF: u32 = 8;
 const A_MAKI_POS: u32 = 9;
 const A_SYSDICT_LOAD: u32 = 10;
 const A_SYSDICT_RESET: u32 = 11;
 const A_POSTAL: u32 = 12;
 const A_CUSTOM_TABLE: u32 = 13;
+const A_UPDATE: u32 = 14;
 
 // 言葉と並びはMac版の設定画面のまま (macOS 13の仮想マシンで撮った画面から写した)。
 // Mac版の「Zenzai」の所は、Windows版の変換エンジンshuntelligenceの設定に置き換えた。
@@ -347,7 +349,12 @@ const TABS: &[Tab] = &[
             Section {
                 icon: '\u{E946}',
                 name: "アプリ情報",
-                rows: &[r("shuntelligence Version", Ctl::Info { id: I_ENGINE }), r("TuinazooKey Version", Ctl::Info { id: I_VERSION })],
+                rows: &[
+                    r("shuntelligence Version", Ctl::Info { id: I_ENGINE }),
+                    r("TuinazooKey Version", Ctl::Info { id: I_VERSION }),
+                    r("最終確認", Ctl::Info { id: I_UPDATE }),
+                    r("", Ctl::Buttons { labels: &[("更新を確認", A_UPDATE)] }),
+                ],
             },
         ],
     },
@@ -359,6 +366,7 @@ fn info(id: u32) -> String {
     match id {
         I_VERSION => format!("v{}", env!("CARGO_PKG_VERSION")),
         I_ENGINE => format!("Open v2 {}", crate::shared::model_name()),
+        I_UPDATE => crate::update::status_text(),
         _ => String::new(),
     }
 }
@@ -1043,6 +1051,7 @@ fn action(id: u32) {
             status("システムのユーザ辞書をリセットしました");
         }
         A_CUSTOM_TABLE => crate::tableui::toggle(),
+        A_UPDATE => crate::update::check_manual(),
         A_POSTAL => {
             let hwnd = P.with(|p| p.borrow().as_ref().map(|s| s.hwnd.0 as isize)).unwrap_or(0);
             crate::postal::download(move || unsafe {
@@ -1337,3 +1346,4 @@ fn set_ai_test(s: &str) {
     });
     invalidate();
 }
+

@@ -1,0 +1,374 @@
+//! 配置と更新の共通処理。
+//!
+//! 置き場所は `%LOCALAPPDATA%\TuinazooKey\`。中は3つに分ける。
+//!
+//!   app\<版>\    DLL・本体・同梱データ。版ごとに丸ごと置く
+//!   user\        設定・学習・ユーザ辞書。バックアップはここをコピーする
+//!   cache\       索引など、消しても作り直せる物
+//!
+//! 登録はHKCUのCOM (CLSID) と入力プロファイルだけ。管理者の権限は要らない。
+//! 版を上げるときは `app\<新しい版>\` を足してCLSIDを向け直す。実行中のアプリは
+//! 前のDLLを持ったまま動き続け、次に起動したアプリから新しい版になる。
+
+use std::path::{Path, PathBuf};
+use windows::core::{w, HSTRING, PCWSTR};
+use windows::Win32::Foundation::*;
+use windows::Win32::System::Registry::*;
+
+pub mod apply;
+pub mod hash;
+pub mod manifest;
+pub mod net;
+pub mod ui;
+
+pub const CLSID_STR: &str = "{B3B0E2B4-6C2A-4B2E-9C6E-2B0F2E4D7A11}";
+pub const PROFILE_STR: &str = "{9E3A2F11-7C4B-4D2A-8E61-5D0B3C7A9F22}";
+pub const NAME: &str = "TuinazooKey";
+pub const LANG_SPEC: &str = "0411";
+
+// ------------------------------------------------------------------ 置き場所
+
+/// `%LOCALAPPDATA%\TuinazooKey`。TZK_ROOTで差し替えられる (試験用)。
+pub fn root() -> PathBuf {
+    if let Some(d) = std::env::var_os("TZK_ROOT") {
+        return PathBuf::from(d);
+    }
+    let base = std::env::var("LOCALAPPDATA").unwrap_or_else(|_| std::env::temp_dir().display().to_string());
+    PathBuf::from(base).join(NAME)
+}
+
+pub fn app_dir() -> PathBuf {
+    root().join("app")
+}
+
+pub fn version_dir(ver: &str) -> PathBuf {
+    app_dir().join(ver)
+}
+
+/// 設定と学習。旧 `%APPDATA%\TuinazookeyWin` から1回だけ写す。
+pub fn user_dir() -> PathBuf {
+    if let Some(d) = std::env::var_os("TZK_USER_DIR") {
+        return PathBuf::from(d);
+    }
+    let d = root().join("user");
+    migrate_user_dir(&d);
+    d
+}
+
+pub fn cache_dir() -> PathBuf {
+    root().join("cache")
+}
+
+/// 設定と学習を旧フォルダから写す (新しい側に無いファイルだけ)。1プロセス1回。
+pub fn migrate_user_dir(to: &Path) {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        if std::env::var_os("TZK_USER_DIR").is_some() {
+            return;
+        }
+        let _ = std::fs::create_dir_all(to);
+        let Some(base) = std::env::var_os("APPDATA") else { return };
+        let old = PathBuf::from(base).join("TuinazookeyWin");
+        if !old.is_dir() {
+            return;
+        }
+        copy_missing(&old, to);
+    });
+}
+
+fn copy_missing(from: &Path, to: &Path) {
+    let Ok(rd) = std::fs::read_dir(from) else { return };
+    for ent in rd.flatten() {
+        let src = ent.path();
+        let dst = to.join(ent.file_name());
+        match std::fs::metadata(&src) {
+            Ok(m) if m.is_dir() => {
+                let _ = std::fs::create_dir_all(&dst);
+                copy_missing(&src, &dst);
+            }
+            Ok(m) if m.is_file() && !dst.exists() => {
+                let _ = std::fs::copy(&src, &dst);
+            }
+            _ => {}
+        }
+    }
+}
+
+// ------------------------------------------------------------------ レジストリ
+
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(Some(0)).collect()
+}
+
+fn open_key(root: HKEY, path: &str, create: bool) -> Option<HKEY> {
+    let p = wide(path);
+    let mut key = HKEY::default();
+    let r = unsafe {
+        if create {
+            RegCreateKeyExW(root, PCWSTR(p.as_ptr()), 0, None, REG_OPTION_NON_VOLATILE, KEY_READ | KEY_WRITE, None, &mut key, None)
+        } else {
+            RegOpenKeyExW(root, PCWSTR(p.as_ptr()), 0, KEY_READ, &mut key)
+        }
+    };
+    r.is_ok().then_some(key)
+}
+
+fn get_sz(root: HKEY, path: &str, name: Option<&str>) -> Option<String> {
+    let key = open_key(root, path, false)?;
+    let n = name.map(wide);
+    let mut len = 0u32;
+    let ok = unsafe { RegGetValueW(root, &HSTRING::from(path), n.as_ref().map(|x| PCWSTR(x.as_ptr())).unwrap_or(PCWSTR::null()), RRF_RT_REG_SZ, None, None, Some(&mut len)) };
+    if ok.is_err() || len == 0 {
+        let _ = unsafe { RegCloseKey(key) };
+        return None;
+    }
+    let mut buf = vec![0u16; (len as usize + 1) / 2 + 1];
+    let mut got = (buf.len() * 2) as u32;
+    let r = unsafe {
+        RegGetValueW(
+            root,
+            &HSTRING::from(path),
+            n.as_ref().map(|x| PCWSTR(x.as_ptr())).unwrap_or(PCWSTR::null()),
+            RRF_RT_REG_SZ,
+            None,
+            Some(buf.as_mut_ptr() as *mut core::ffi::c_void),
+            Some(&mut got),
+        )
+    };
+    let _ = unsafe { RegCloseKey(key) };
+    if r.is_err() {
+        return None;
+    }
+    let end = buf.iter().position(|c| *c == 0).unwrap_or(buf.len());
+    Some(String::from_utf16_lossy(&buf[..end]))
+}
+
+pub fn set_sz(root: HKEY, path: &str, name: Option<&str>, value: &str) -> Result<(), String> {
+    let key = open_key(root, path, true).ok_or_else(|| format!("レジストリを開けませんでした: {path}"))?;
+    let v = wide(value);
+    let bytes = unsafe { std::slice::from_raw_parts(v.as_ptr() as *const u8, v.len() * 2) };
+    let n = name.map(wide);
+    let r = unsafe { RegSetValueExW(key, n.as_ref().map(|x| PCWSTR(x.as_ptr())).unwrap_or(PCWSTR::null()), 0, REG_SZ, Some(bytes)) };
+    let _ = unsafe { RegCloseKey(key) };
+    r.ok().map_err(|e| format!("レジストリに書けませんでした: {e}"))
+}
+
+fn delete_tree(root: HKEY, path: &str) {
+    let p = wide(path);
+    let _ = unsafe { RegDeleteTreeW(root, PCWSTR(p.as_ptr())) };
+}
+
+/// いま使われている版のフォルダ。CLSIDの登録から読み、無ければProgram Filesを見る。
+pub fn current_bundle() -> Option<PathBuf> {
+    let key = format!(r"Software\Classes\CLSID\{CLSID_STR}\InprocServer32");
+    let dll = get_sz(HKEY_CURRENT_USER, &key, None)?;
+    let dir = PathBuf::from(dll).parent()?.to_path_buf();
+    // 32bitのDLLから見た時は x86 の上
+    if dir.file_name().map(|n| n.eq_ignore_ascii_case("x86")).unwrap_or(false) {
+        return dir.parent().map(Path::to_path_buf);
+    }
+    Some(dir)
+}
+
+pub fn installed_version() -> Option<String> {
+    let dir = current_bundle()?;
+    let name = dir.file_name()?.to_string_lossy().to_string();
+    // 版の番号だけを返す (Program Files の旧配置なら None)
+    if name.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false) {
+        Some(name)
+    } else {
+        None
+    }
+}
+
+/// CLIIDの登録を新しいDLLへ向ける。64bitと32bitを別々の場所に書く。
+pub fn set_install(dll64: &Path, dll32: &Path) -> Result<(), String> {
+    let base = format!(r"Software\Classes\CLSID\{CLSID_STR}");
+    set_sz(HKEY_CURRENT_USER, &base, None, NAME)?;
+    set_sz(HKEY_CURRENT_USER, &format!("{base}\\InprocServer32"), None, &dll64.display().to_string())?;
+    set_sz(HKEY_CURRENT_USER, &format!("{base}\\InprocServer32"), Some("ThreadingModel"), "Apartment")?;
+    let wow = format!(r"Software\Classes\WOW6432Node\CLSID\{CLSID_STR}");
+    set_sz(HKEY_CURRENT_USER, &wow, None, NAME)?;
+    set_sz(HKEY_CURRENT_USER, &format!("{wow}\\InprocServer32"), None, &dll32.display().to_string())?;
+    set_sz(HKEY_CURRENT_USER, &format!("{wow}\\InprocServer32"), Some("ThreadingModel"), "Apartment")?;
+    Ok(())
+}
+
+pub fn clear_install() {
+    delete_tree(HKEY_CURRENT_USER, &format!(r"Software\Classes\CLSID\{CLSID_STR}"));
+    delete_tree(HKEY_CURRENT_USER, &format!(r"Software\Classes\WOW6432Node\CLSID\{CLSID_STR}"));
+}
+
+const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\TuinazooKey";
+
+pub fn write_uninstall(ver: &str, setup: &Path) {
+    let dir = setup.parent().map(|p| p.display().to_string()).unwrap_or_default();
+    let _ = set_sz(HKEY_CURRENT_USER, UNINSTALL_KEY, Some("DisplayName"), "TuinazooKey for Windows");
+    let _ = set_sz(HKEY_CURRENT_USER, UNINSTALL_KEY, Some("DisplayVersion"), ver);
+    let _ = set_sz(HKEY_CURRENT_USER, UNINSTALL_KEY, Some("Publisher"), "TuinazooKey for Windows");
+    let _ = set_sz(HKEY_CURRENT_USER, UNINSTALL_KEY, Some("InstallLocation"), &dir);
+    let _ = set_sz(HKEY_CURRENT_USER, UNINSTALL_KEY, Some("DisplayIcon"), &setup.display().to_string());
+    let _ = set_sz(HKEY_CURRENT_USER, UNINSTALL_KEY, Some("UninstallString"), &format!("\"{}\" --uninstall", setup.display()));
+    let _ = set_sz(HKEY_CURRENT_USER, UNINSTALL_KEY, Some("QuietUninstallString"), &format!("\"{}\" --uninstall --quiet", setup.display()));
+    let _ = set_sz(HKEY_CURRENT_USER, UNINSTALL_KEY, Some("NoModify"), "1");
+    let _ = set_sz(HKEY_CURRENT_USER, UNINSTALL_KEY, Some("NoRepair"), "1");
+}
+
+pub fn remove_uninstall() {
+    delete_tree(HKEY_CURRENT_USER, UNINSTALL_KEY);
+}
+
+// ------------------------------------------------------------------ 入力プロファイル
+
+type InstallLayoutFn = unsafe extern "system" fn(PCWSTR, u32) -> BOOL;
+
+fn layout_call(remove: bool) -> Result<(), String> {
+    unsafe {
+        let m = windows::Win32::System::LibraryLoader::LoadLibraryW(w!("input.dll")).map_err(|e| e.to_string())?;
+        let p = windows::Win32::System::LibraryLoader::GetProcAddress(m, windows::core::s!("InstallLayoutOrTip")).ok_or("InstallLayoutOrTipが見つかりません")?;
+        let f: InstallLayoutFn = std::mem::transmute(p);
+        let spec = HSTRING::from(format!("{LANG_SPEC}:{CLSID_STR}{PROFILE_STR}"));
+        // 1 = ILOT_UNINSTALL
+        if !f(PCWSTR(spec.as_ptr()), if remove { 1 } else { 0 }).as_bool() {
+            return Err("入力方式の一覧に登録できませんでした".into());
+        }
+        let _ = windows::Win32::Foundation::FreeLibrary(m);
+    }
+    Ok(())
+}
+
+pub fn register_layout() -> Result<(), String> {
+    layout_call(false)
+}
+
+pub fn unregister_layout() -> Result<(), String> {
+    layout_call(true)
+}
+
+// ------------------------------------------------------------------ ファイル
+
+/// 前の版にあって中身が同じ物はハードリンクで済ませ、それ以外を写す。
+pub fn install_tree(src: &Path, dst: &Path, prev: Option<&Path>) -> Result<u64, String> {
+    std::fs::create_dir_all(dst).map_err(|e| format!("{}: {e}", dst.display()))?;
+    let mut n = 0u64;
+    let mut stack = vec![PathBuf::new()];
+    while let Some(rel) = stack.pop() {
+        let dir = src.join(&rel);
+        let rd = std::fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        for ent in rd.flatten() {
+            let name = ent.file_name();
+            let r = rel.join(&name);
+            let from = src.join(&r);
+            let to = dst.join(&r);
+            let m = ent.metadata().map_err(|e| e.to_string())?;
+            if m.is_dir() {
+                std::fs::create_dir_all(&to).map_err(|e| format!("{}: {e}", to.display()))?;
+                stack.push(r);
+                continue;
+            }
+            if let Some(d) = to.parent() {
+                std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
+            }
+            let same = prev
+                .map(|p| p.join(&r))
+                .and_then(|p| std::fs::metadata(&p).ok().map(|x| (p.clone(), x.len())))
+                .map(|(p, len)| len == m.len() && std::fs::hard_link(&p, &to).is_ok())
+                .unwrap_or(false);
+            if !same {
+                std::fs::copy(&from, &to).map_err(|e| format!("{} → {}: {e}", from.display(), to.display()))?;
+            }
+            n += m.len();
+        }
+    }
+    Ok(n)
+}
+
+pub fn remove_tree(p: &Path) {
+    let _ = std::fs::remove_dir_all(p);
+}
+
+/// 古い版のフォルダを消す (いま使う版と、その1つ前だけ残す)。
+pub fn cleanup_versions(keep: &str) {
+    let Ok(rd) = std::fs::read_dir(app_dir()) else { return };
+    let mut vers: Vec<(std::time::SystemTime, PathBuf, String)> = rd
+        .flatten()
+        .filter(|e| e.path().is_dir())
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().to_string();
+            let t = e.metadata().ok()?.modified().ok()?;
+            Some((t, e.path(), name))
+        })
+        .collect();
+    vers.sort_by(|a, b| b.0.cmp(&a.0));
+    let mut kept = 0;
+    for (_, path, name) in vers {
+        if name == keep {
+            kept += 1;
+            continue;
+        }
+        if name.ends_with(".tmp") {
+            remove_tree(&path);
+            continue;
+        }
+        if kept < 2 {
+            kept += 1;
+            continue;
+        }
+        remove_tree(&path);
+    }
+}
+
+// ------------------------------------------------------------------ 版の比較
+
+/// aがbより新しいか (1.2.10 > 1.2.9)。
+pub fn newer(a: &str, b: &str) -> bool {
+    let num = |s: &str| -> Vec<u64> {
+        s.split(|c: char| !c.is_ascii_digit())
+            .filter(|x| !x.is_empty())
+            .map(|x| x.parse().unwrap_or(0))
+            .collect()
+    };
+    let (x, y) = (num(a), num(b));
+    for i in 0..x.len().max(y.len()) {
+        let (p, q) = (x.get(i).copied().unwrap_or(0), y.get(i).copied().unwrap_or(0));
+        if p != q {
+            return p > q;
+        }
+    }
+    false
+}
+
+/// 新しいDLLを実際に読み込んで、版の文字列を確かめる。
+pub fn self_test(dll: &Path, want: &str) -> Result<(), String> {
+    type VerFn = unsafe extern "system" fn(*mut u16, i32) -> i32;
+    unsafe {
+        let h = windows::Win32::System::LibraryLoader::LoadLibraryW(&HSTRING::from(dll.as_os_str())).map_err(|e| format!("新しいDLLを読み込めません: {e}"))?;
+        let p = windows::Win32::System::LibraryLoader::GetProcAddress(h, windows::core::s!("TzkVersionString"));
+        let Some(p) = p else {
+            let _ = windows::Win32::Foundation::FreeLibrary(h);
+            return Err("新しいDLLに版の情報がありません".into());
+        };
+        let f: VerFn = std::mem::transmute(p);
+        let mut buf = [0u16; 64];
+        let n = f(buf.as_mut_ptr(), buf.len() as i32);
+        let _ = windows::Win32::Foundation::FreeLibrary(h);
+        if n <= 0 {
+            return Err("新しいDLLが版を答えません".into());
+        }
+        let got = String::from_utf16_lossy(&buf[..(n as usize).min(buf.len())]);
+        if got.trim() != want {
+            return Err(format!("新しいDLLの版が {} でした ({} を期待)", got.trim(), want));
+        }
+    }
+    Ok(())
+}
+
+// ------------------------------------------------------------------ 小さな表示
+
+pub fn message(text: &str, error: bool) {
+    unsafe {
+        use windows::Win32::UI::WindowsAndMessaging::*;
+        MessageBoxW(None, &HSTRING::from(text), w!("TuinazooKey"), MB_OK | if error { MB_ICONERROR } else { MB_ICONINFORMATION });
+    }
+}
+

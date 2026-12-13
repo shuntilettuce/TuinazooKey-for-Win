@@ -35,6 +35,7 @@ fn main() {
         Some("icons") => icons(),
         Some("deploy-dev") => deploy_dev(),
         Some("package") => package(),
+        Some("manifest") => manifest(&args[1..]),
         Some("test-ui") => test_ui(&args[1..]),
         Some("png") => args[1..].iter().try_for_each(|a| bmp_to_png(Path::new(a))),
         Some("strings") => strings(&args[1..]),
@@ -816,6 +817,7 @@ fn package() -> R {
     copy(&r.join("target/release/tuinazookey.dll"), &out.join("tuinazookey.dll"))?;
     copy(&r.join("target/i686-pc-windows-msvc/release/tuinazookey.dll"), &out.join("x86/tuinazookey.dll"))?;
     copy(&r.join("target/release/tuinazookey-setup.exe"), &out.join("tuinazookey-setup.exe"))?;
+    copy(&r.join("target/release/tuinazookey-update.exe"), &out.join("tuinazookey-update.exe"))?;
     copy(&r.join("target/release/tuinazookey-host.exe"), &out.join("tuinazookey-host.exe"))?;
     for f in ["kkc_lex_clean.bin", "kkc_variants_clean.tsv", "shuntelligence-open-S9.bin", "shuntelligence-open-PureXS2.bin", "LICENSE.txt"] {
         copy(&top.join("assets").join(f), &out.join("assets").join(f))?;
@@ -842,6 +844,73 @@ fn package() -> R {
         }
     }
     println!("package {} ({:.1} MB)", plain(&out), total as f64 / 1048576.0);
+    Ok(())
+}
+
+/// 更新の表 (latest.tsv) と、配布物を平らに並べたフォルダ (dist/upload) を作る。
+/// 説明の文は引数のファイルから読む (Markdownの見出しと行頭の記号は落とす)。
+fn manifest(args: &[String]) -> R {
+    use tzk_install::hash::sha256_file;
+    use tzk_install::manifest::{asset_name, Entry, Manifest};
+    let r = root();
+    let pkg = r.join("dist/package");
+    if !pkg.is_dir() {
+        return Err("先に package を実行してください".into());
+    }
+    let ver = env!("CARGO_PKG_VERSION");
+    let tag = format!("v{ver}-win");
+    let base = format!("https://github.com/shuntilettuce/TuinazooKey-for-Win/releases/download/{tag}");
+    let page = format!("https://github.com/shuntilettuce/TuinazooKey-for-Win/releases/tag/{tag}");
+    let mut notes = Vec::new();
+    if let Some(p) = args.first() {
+        let body = std::fs::read_to_string(p).map_err(e)?;
+        for line in body.trim_start_matches('\u{feff}').lines() {
+            let l = line.trim_start_matches('#').trim();
+            let l = l.trim_start_matches('-').trim();
+            if l.is_empty() || l.starts_with("##") {
+                continue;
+            }
+            notes.push(l.chars().take(110).collect::<String>());
+            if notes.len() >= 4 {
+                break;
+            }
+        }
+    }
+    let upload = r.join("dist/upload");
+    if upload.exists() {
+        std::fs::remove_dir_all(&upload).map_err(e)?;
+    }
+    std::fs::create_dir_all(&upload).map_err(e)?;
+    let mut files = Vec::new();
+    let mut stack = vec![String::new()];
+    while let Some(rel) = stack.pop() {
+        let dir = if rel.is_empty() { pkg.clone() } else { pkg.join(&rel) };
+        for ent in std::fs::read_dir(&dir).map_err(e)?.flatten() {
+            let name = ent.file_name().to_string_lossy().to_string();
+            let path = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
+            if name == "latest.tsv" || name == "latest-notes.txt" {
+                continue;
+            }
+            let m = ent.metadata().map_err(e)?;
+            if m.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            let asset = asset_name(&path);
+            let to = upload.join(&asset);
+            if std::fs::hard_link(ent.path(), &to).is_err() {
+                std::fs::copy(ent.path(), &to).map_err(e)?;
+            }
+            files.push(Entry { path, size: m.len(), sha: sha256_file(&upload.join(&asset)), asset });
+        }
+    }
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+    let total: u64 = files.iter().map(|f| f.size).sum();
+    let m = Manifest { version: ver.to_string(), base, page, notes, files };
+    let body = m.write();
+    std::fs::write(upload.join("latest.tsv"), &body).map_err(e)?;
+    println!("manifest v{ver}: {} files, {:.1} MB", m.files.len(), total as f64 / 1048576.0);
+    println!("upload {}", plain(&upload));
     Ok(())
 }
 

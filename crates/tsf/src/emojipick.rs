@@ -134,16 +134,19 @@ fn build_tabs(has: Option<&dyn Fn(&str) -> bool>) -> Vec<Tab> {
 }
 
 /// 読みで探す: 読みがqで始まる絵文字と顔文字 (読みが同じものを先に)。
+/// 濁点・半濁点の有無は同じとみなす (「みずてっぽう」で「みずでっぽう」も当たる)。
 fn search(q: &str, has: Option<&dyn Fn(&str) -> bool>) -> Vec<String> {
     let d = crate::shared::data();
     let mut exact = Vec::new();
     let mut prefix = Vec::new();
-    let mut keys: Vec<&String> = d.emoji.keys().chain(d.kaomoji.keys()).filter(|r| r.starts_with(q)).collect();
+    let qs = soft(q);
+    let mut keys: Vec<&String> = d.emoji.keys().chain(d.kaomoji.keys()).filter(|r| r.starts_with(q) || soft(r).starts_with(&qs)).collect();
     keys.sort_by_key(|r| (r.chars().count(), r.to_string()));
     for r in keys {
+        let is_exact = r == q || (soft(r) == qs);
         for e in d.emoji.get(r).into_iter().chain(d.kaomoji.get(r)).flatten() {
             if !exact.contains(e) && !prefix.contains(e) && (is_face(e) || has.map(|f| f(e)).unwrap_or(true)) {
-                if r == q {
+                if is_exact {
                     exact.push(e.clone());
                 } else {
                     prefix.push(e.clone());
@@ -154,6 +157,14 @@ fn search(q: &str, has: Option<&dyn Fn(&str) -> bool>) -> Vec<String> {
     exact.extend(prefix);
     exact.truncate(240);
     exact
+}
+
+/// 濁点・半濁点を落とした読み (連濁の有無を同じに扱う)。
+fn soft(s: &str) -> String {
+    const V: &str = "がぎぐげござじずぜぞだぢづでどばびぶべぼぱぴぷぺぽガギグゲゴザジズゼゾダヂヅデドバビブベボパピプペポ";
+    const P: &str = "かきくけこさしすせそたちつてとはひふへほはひふへほカキクケコサシスセソタチツテトハヒフヘホハヒフヘホ";
+    let pairs: Vec<(char, char)> = V.chars().zip(P.chars()).collect();
+    s.chars().map(|c| pairs.iter().find(|(v, _)| *v == c).map(|(_, p)| *p).unwrap_or(c)).collect()
 }
 
 /// 顔文字か (絵文字より長い字の並び)。

@@ -220,6 +220,13 @@ impl Romaji {
         self.feed(t, c);
     }
 
+    /// 表を使わず、その字をそのまま読みに置く (Shift+英字の大文字など)。
+    pub fn push_literal(&mut self, c: char) {
+        self.keys.push(c);
+        let keys = self.keys.chars().count();
+        self.units.push(Unit { ch: c, keys_end: keys });
+    }
+
     fn feed(&mut self, t: &Table, c: char) {
         if self.ghost {
             self.ghost = false;
@@ -321,13 +328,23 @@ impl Romaji {
     /// 末尾を1つ消す。打ちかけのキーがあればそれを、無ければ読みの最後の字を。
     pub fn backspace(&mut self) {
         if self.ghost {
-            // 見えていないnごと「ん」を消す
+            // 「ん」を消し、最初の n は打ちかけに戻す (n n ⌫ a で「な」)
             self.ghost = false;
-            self.pending.clear();
+            self.units.pop();
             self.keys.pop();
+            self.pending = "n".into();
+            return;
         }
         if self.pending.pop().is_some() {
             self.keys.pop();
+            // 「っk」の k を消した時は「っ」も戻し、打ちかけの k に戻す (k k ⌫ a で「か」)
+            if self.pending.is_empty() {
+                let live = self.keys.chars().count();
+                if self.units.last().map(|u| u.ch == 'っ' && u.keys_end == live).unwrap_or(false) {
+                    self.units.pop();
+                    self.pending = self.keys.clone();
+                }
+            }
             return;
         }
         if let Some(u) = self.units.pop() {

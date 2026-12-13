@@ -28,18 +28,21 @@ pub fn bundle_dir(name: &str) -> PathBuf {
     dll_dir().join(name)
 }
 
-/// ユーザーの設定と学習の置き場所 (%APPDATA%\TuinazookeyWin)。
+/// ユーザーの設定と学習の置き場所 (%LOCALAPPDATA%\TuinazooKey\user)。
+/// 旧 %APPDATA%\TuinazookeyWin からは初回に写す (tzk_install が行う)。
 pub fn user_dir() -> PathBuf {
     if let Some(d) = std::env::var_os("TZK_USER_DIR") {
         return PathBuf::from(d);
     }
-    let base = std::env::var("APPDATA").unwrap_or_else(|_| ".".into());
-    PathBuf::from(base).join("TuinazookeyWin")
+    tzk_install::user_dir()
 }
 
 fn cache_dir() -> PathBuf {
-    let base = std::env::var("LOCALAPPDATA").unwrap_or_else(|_| std::env::temp_dir().display().to_string());
-    PathBuf::from(base).join("TuinazookeyWin")
+    if std::env::var_os("TZK_USER_DIR").is_some() {
+        // 試験はユーザーフォルダの中に置く (実物のキャッシュを汚さない)
+        return PathBuf::from(std::env::var_os("TZK_USER_DIR").unwrap()).join("cache");
+    }
+    tzk_install::cache_dir()
 }
 
 pub fn log(msg: &str) {
@@ -90,7 +93,11 @@ pub fn warm_up() {
     std::thread::spawn(|| {
         let assets = bundle_dir("assets");
         let t = std::time::Instant::now();
-        let r = Engine::open(&assets.join("kkc_lex_clean.bin"), &assets.join(model_name()), Some(&cache_dir().join("lex.idx")));
+        let lex = assets.join("kkc_lex_clean.bin");
+        // 索引は辞書の大きさごとに分ける (版をまたいで古い索引を使わない)
+        let size = std::fs::metadata(&lex).map(|m| m.len()).unwrap_or(0);
+        let idx = cache_dir().join(format!("lex-{size:x}.idx"));
+        let r = Engine::open(&lex, &assets.join(model_name()), Some(&idx));
         let mut g = ENGINE.lock().unwrap();
         match r {
             Ok(mut e) => {

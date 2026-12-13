@@ -9,6 +9,7 @@ Tuinazookey for Windowsは、macOSの日本語入力azooKey-Desktopの非公式�
 - `tuinazookey.dll`: 64bitのアプリ用DLL
 - `x86\tuinazookey.dll`: 32bitのアプリ用DLL
 - `tuinazookey-host.exe`: 辞書・モデル・学習を持つ常駐の本体
+- `tuinazookey-update.exe`: 0.1.0から移るための更新の道具
 - `assets`: 変換モデル、辞書、表記ゆれ、ライセンス
 - `data`と文書: 同梱データ、`MANUAL.md`、`NOTICE-KanjiVG.txt`、`LICENSE-shuntelligence-engine.txt`
 
@@ -17,29 +18,29 @@ Tuinazookey for Windowsは、macOSの日本語入力azooKey-Desktopの非公式�
 ## インストール
 
 1. `tuinazookey-setup.exe`を実行してください
-2. 管理者の確認が出たら「はい」を押してください
-3. 入力方式の一覧に「Tuinazookey」が加わります。`Win+Space`で切り替えてください
-4. すでに開いているアプリは、開き直すと新しい版になります
+2. 入力方式の一覧に「Tuinazookey」が加わります。`Win+Space`で切り替えてください
+3. すでに開いているアプリは、開き直すと新しい版になります
 
-インストール先は`C:\Program Files\Tuinazookey`です。32bitのアプリ用は`x86`の中に入ります。
+インストール先は`%LOCALAPPDATA%\TuinazooKey\app\<版>`です。32bitのアプリ用は`x86`の中に入ります。管理者の確認は出ません。
 
 ## 更新
 
-1. 新しい版の`tuinazookey-setup.exe`を実行してください
-2. すでに開いているアプリを開き直してください
+アプリの中で1日1回、新しい版を確かめます。見つかると「最新版(v0.1.1)がリリースされています」と聞いてくるので、「はい」を選んでください。新しい版は`app\<版>`に組み立てて、COMの登録を向け直します。すでに開いているアプリは前のDLLのまま動き続け、開き直したアプリから新しい版になります。
 
-セットアップは常駐の本体`tuinazookey-host.exe`を止めてから、DLL・本体・`assets`・`data`・文書を置き換えます。先に旧版を外す必要はありません。設定と学習は`%APPDATA%\TuinazookeyWin`に残ります。
+設定の「詳細設定」＞「アプリ情報」の「更新を確認」から、手で確かめることもできます。
+
+0.1.0から移る場合は、Releaseの`tuinazookey-update.exe`を実行してください。前の版の辞書とモデルをそのまま使い、変わったファイルだけを落とします。管理者の確認は出ません。
 
 ## アンインストール
 
-1. Windowsの「設定 → アプリ」で「Tuinazookey 日本語入力」を外してください
+1. Windowsの「設定 → アプリ」で「TuinazooKey for Windows」を外してください
 2. または`tuinazookey-setup.exe --uninstall`を実行してください
 
-`C:\Program Files\Tuinazookey`を消します。設定と学習`%APPDATA%\TuinazookeyWin`は残ります。残った設定と学習も消す時は、アプリを閉じてからそのフォルダを消します。セットアップはこのフォルダを消しません。
+`%LOCALAPPDATA%\TuinazooKey\app`と`cache`を消します。設定と学習`%LOCALAPPDATA%\TuinazooKey\user`を消すかどうかは、その場で聞きます。
 
 ## 設定と学習の置き場所
 
-`%APPDATA%\TuinazookeyWin`に置きます。
+`%LOCALAPPDATA%\TuinazooKey\user`に置きます。
 
 - `settings.tsv`: 設定。1行に「キー TAB 値」
 - `history.tsv`: 学習。選んだ候補と順位。学習を消すと`history.tsv.bak`に控えが残る
@@ -68,3 +69,5 @@ Tuinazookey for Windowsは、macOSの日本語入力azooKey-Desktopの非公式�
 
 - 巻物とポモドーロの音は、Mac版の録音ではなくこのプログラムが作る音です
 - 郵便番号データは、同梱した時点のものか設定からダウンロードしたものです。自動では更新しません
+- 配布物に署名はしていません。更新はHTTPSとSHA-256で確かめていますが、配布元が乗っ取られた場合は防げません
+- 0.1.0を`C:\Program Files\Tuinazookey`に入れたままの場合は、その写しが残ります。いまの版はそちらを使いません。要らなくなったら、Windowsの「設定 → アプリ」から古い方を消してください

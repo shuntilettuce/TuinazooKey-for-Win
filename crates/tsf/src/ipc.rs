@@ -41,7 +41,8 @@ fn fnv(s: &str) -> u32 {
 
 pub fn pipe_name() -> String {
     let dir = crate::shared::user_dir().to_string_lossy().to_lowercase();
-    format!(r"\\.\pipe\tuinazookey-{}-{:08x}", user_sid().unwrap_or_default(), fnv(&dir))
+    // 版ごとに別の本体を使う。更新の後も、前の版のDLLは前の版の本体と話し続けられる。
+    format!(r"\\.\pipe\tuinazookey-{}-{:08x}-{}", user_sid().unwrap_or_default(), fnv(&dir), env!("CARGO_PKG_VERSION"))
 }
 
 // ------------------------------------------------------------------ 本体の側

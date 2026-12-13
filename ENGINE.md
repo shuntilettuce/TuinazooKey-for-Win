@@ -19,12 +19,12 @@
 - MSVCのx86/x64では、行列計算のAVX2版を別に作り、CPUが対応している時だけ使います
 - `crates/kkc/src/lib.rs`がCの関数をRustから呼ぶ形にまとめます。文字列はUTF-16で渡します
 - 辞書とモデルはファイルをメモリに写して渡します。同じファイルを開いた別のアプリとはOSがページを共有します
-- 辞書の索引は`%LOCALAPPDATA%\TuinazookeyWin\lex.idx`に一度だけ書きます。次からはそれを写して使います
+- 辞書の索引は`%LOCALAPPDATA%\TuinazooKey\cache\lex-<大きさ>.idx`に一度だけ書きます。次からはそれを写して使います
 - エンジンは最初の起動の時に裏のスレッドで開きます (`shared::warm_up`)。開いている間に打ったキーは、かなのまま進めます
 
 ## 使うファイル
 
-DLLの隣の`assets`を使います (インストール後は`C:\Program Files\Tuinazookey\assets`)。無ければ上の階層の`assets`を探します (開発中のビルド)。
+DLLの隣の`assets`を使います (インストール後は`%LOCALAPPDATA%\TuinazooKey\app\<版>\assets`)。無ければ上の階層の`assets`を探します (開発中のビルド)。
 
 | ファイル | 中身 |
 |-|-|
@@ -53,3 +53,4 @@ DLLの隣の`assets`を使います (インストール後は`C:\Program Files\T
 ## エンジンの外(Rust)ですること
 
 ローマ字とかなの表、ライブ変換の組み立て、学習と順位、計算、郵便番号、数字の形、字の名前、絵文字と顔文字、ジャンル辞書、異体字、意味パネル、校正は`crates/core`で行います。`crates/tsf`はTSFとの受け渡し、候補ウィンドウ、巻物や設定などのウィンドウを持ちます。
+

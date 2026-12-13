@@ -326,6 +326,26 @@ fn typo_candidates_from_user_dict() {
 }
 
 #[test]
+fn consonant_backspace_then_vowel() {
+    // 子音を2つ打って後ろを消し、母音を打つと最初の子音と組になる
+    for (left, want) in [("kk", "か"), ("tt", "た"), ("ss", "さ"), ("nn", "な")] {
+        let mut r = Rig::new();
+        r.cfg.live = false;
+        r.typ(left);
+        r.key(Key::Backspace);
+        r.key(Key::Backspace);
+        r.typ("a");
+        assert_eq!(r.view().text, "あ", "消しすぎ: {left}");
+        let mut r = Rig::new();
+        r.cfg.live = false;
+        r.typ(left);
+        r.key(Key::Backspace);
+        r.typ("a");
+        assert_eq!(r.view().text, want, "{left}");
+    }
+}
+
+#[test]
 fn typo_candidates_from_history() {
     // 学習した語も、1字違いなら「もしかして」に出す
     let mut r = Rig::new();
