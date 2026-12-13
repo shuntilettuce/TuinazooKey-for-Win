@@ -1,6 +1,6 @@
 ﻿[package]
 name = "xtask"
-version = "0.1.2"
+version = "0.1.1"
 edition = "2021"
 publish = false
 description = "開発の道具: アイコンの生成・開発用の配置・配布の一式・試験の実行"
@@ -28,6 +28,7 @@ features = [
 [dependencies]
 lzfse_rust = "0.2"
 tzk-install = { path = "../install" }
+
 
 
 

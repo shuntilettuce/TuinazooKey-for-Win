@@ -275,7 +275,16 @@ pub fn install_tree(src: &Path, dst: &Path, prev: Option<&Path>) -> Result<u64, 
                 .map(|(p, len)| len == m.len() && std::fs::hard_link(&p, &to).is_ok())
                 .unwrap_or(false);
             if !same {
-                std::fs::copy(&from, &to).map_err(|e| format!("{} → {}: {e}", from.display(), to.display()))?;
+                if let Err(e) = std::fs::copy(&from, &to) {
+                    // 使用中のDLLは上書きできないので、名前を変えて退けてから写す
+                    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+                    let ext = to.extension().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
+                    let old = to.with_extension(format!("{ext}.old-{stamp}"));
+                    if std::fs::rename(&to, &old).is_err() {
+                        return Err(format!("{} → {}: {e}", from.display(), to.display()));
+                    }
+                    std::fs::copy(&from, &to).map_err(|e2| format!("{} → {}: {e2}", from.display(), to.display()))?;
+                }
             }
             n += m.len();
         }
@@ -285,6 +294,22 @@ pub fn install_tree(src: &Path, dst: &Path, prev: Option<&Path>) -> Result<u64, 
 
 pub fn remove_tree(p: &Path) {
     let _ = std::fs::remove_dir_all(p);
+}
+
+/// 前の版が退けた `.old-` のファイルを消す (使用中なら残す)。
+pub fn cleanup_old_files(dir: &Path) {
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&d) else { continue };
+        for ent in rd.flatten() {
+            let p = ent.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else if p.file_name().map(|n| n.to_string_lossy().contains(".old-")).unwrap_or(false) {
+                let _ = std::fs::remove_file(p);
+            }
+        }
+    }
 }
 
 /// 古い版のフォルダを消す (いま使う版と、その1つ前だけ残す)。

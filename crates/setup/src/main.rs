@@ -81,6 +81,7 @@ fn install(quiet: bool) -> Result<(), String> {
     // 前の版の本体を止める (次の打鍵で新しい本体が起きる)
     stop_hosts();
     tzk_install::remove_tree(&dst);
+    tzk_install::cleanup_old_files(&dst);
     let bytes = tzk_install::install_tree(&src, &dst, prev.as_deref())?;
     log(&format!("copied {:.1} MB", bytes as f64 / 1048576.0));
 

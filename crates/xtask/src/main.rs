@@ -1,4 +1,4 @@
-﻿//! 開発の道具。`cargo run -p xtask --release -- <命令>`
+//! 開発の道具。`cargo run -p xtask --release -- <命令>`
 //!
 //!   icons              アイコン (crates/tsf/res/*.ico) を描き直す
 //!   deploy-dev         ビルドしたDLLをdistに置き、HKCUのCOM登録をそこへ向ける (管理者権限は要らない)
@@ -861,18 +861,18 @@ fn geturl(args: &[String]) -> R {
 
 /// 更新の表 (latest.tsv) と、配布物を平らに並べたフォルダ (dist/upload) を作る。
 /// 説明の文は引数のファイルから読む (Markdownの見出しと行頭の記号は落とす)。
+/// 更新の表 (latest.tsv) を作る。zipのパスを渡すと、そのzipを更新の源にする。
+/// 説明の文は引数のファイルから読む (Markdownの見出しと行頭の記号は落とす)。
 fn manifest(args: &[String]) -> R {
     use tzk_install::hash::sha256_file;
-    use tzk_install::manifest::{asset_name, Entry, Manifest};
+    use tzk_install::manifest::{Entry, Manifest};
     let r = root();
     let pkg = r.join("dist/package");
     if !pkg.is_dir() {
         return Err("先に package を実行してください".into());
     }
     let ver = env!("CARGO_PKG_VERSION");
-    // 2つ目の引数で、ファイルを置くリリースのタグを変えられる (更新用の別リリース)
-    let tag = args.get(1).cloned().unwrap_or_else(|| format!("v{ver}-win"));
-    let base = format!("https://github.com/shuntilettuce/TuinazooKey-for-Win/releases/download/{tag}");
+    let base = format!("https://github.com/shuntilettuce/TuinazooKey-for-Win/releases/download/v{ver}-win");
     let page = format!("https://github.com/shuntilettuce/TuinazooKey-for-Win/releases/tag/v{ver}-win");
     let mut notes = Vec::new();
     if let Some(p) = args.first() {
@@ -889,6 +889,15 @@ fn manifest(args: &[String]) -> R {
             }
         }
     }
+    // 配布のzip (人が入れる物と、更新が落とす物は同じ)
+    let zip_path = args.get(1).map(PathBuf::from).ok_or("配布のzipを指定してください (先に package と zip を作る)")?;
+    if !zip_path.exists() {
+        return Err(format!("{} がありません", zip_path.display()));
+    }
+    let zip_name = zip_path.file_name().map(|n| n.to_string_lossy().to_string()).ok_or("zipの名前が読めません")?;
+    let zip_size = std::fs::metadata(&zip_path).map_err(e)?.len();
+    let zip_sha = sha256_file(&zip_path);
+
     let upload = r.join("dist/upload");
     if upload.exists() {
         std::fs::remove_dir_all(&upload).map_err(e)?;
@@ -909,21 +918,16 @@ fn manifest(args: &[String]) -> R {
                 stack.push(path);
                 continue;
             }
-            let asset = asset_name(&path);
-            let to = upload.join(&asset);
-            if std::fs::hard_link(ent.path(), &to).is_err() {
-                std::fs::copy(ent.path(), &to).map_err(e)?;
-            }
-            files.push(Entry { path, size: m.len(), sha: sha256_file(&upload.join(&asset)), asset });
+            files.push(Entry { path, size: m.len(), sha: sha256_file(&ent.path()) });
         }
     }
     files.sort_by(|a, b| a.path.cmp(&b.path));
     let total: u64 = files.iter().map(|f| f.size).sum();
-    let m = Manifest { version: ver.to_string(), base, page, notes, files };
+    let m = Manifest { version: ver.to_string(), base, page, notes, zip: Some(zip_name), zip_size, zip_sha, files };
     let body = m.write();
     std::fs::write(upload.join("latest.tsv"), &body).map_err(e)?;
-    println!("manifest v{ver}: {} files, {:.1} MB", m.files.len(), total as f64 / 1048576.0);
-    println!("upload {}", plain(&upload));
+    println!("manifest v{ver}: {} files, {:.1} MB / zip {:.1} MB", m.files.len(), total as f64 / 1048576.0, zip_size as f64 / 1048576.0);
+    println!("upload {} と latest.tsv", plain(&upload));
     Ok(())
 }
 
