@@ -1,0 +1,15 @@
+wait 1000
+# 文字コードの札: 漢字 (符号位置・画数・説明)
+set tool! charcode 漢
+wait 500
+# 英字
+set tool! charcode A
+wait 500
+# 絵文字 (Shift_JIS に無い)
+set tool! charcode 🥷
+wait 500
+# かな
+set tool! charcode あ
+wait 500
+set tool! vis charinfo
+wait 200

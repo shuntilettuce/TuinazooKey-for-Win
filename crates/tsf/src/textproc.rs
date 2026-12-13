@@ -1,4 +1,4 @@
-//! テキスト加工 (Mac版と同じ形): 選んだ文に連番・行頭記号・囲み・Markdownを付けるパネル。フォーカスを取らない浮きウィンドウ。
+﻿//! テキスト加工 (Mac版と同じ形): 選んだ文に連番・行頭記号・囲み・Markdownを付けるパネル。フォーカスを取らない浮きウィンドウ。
 //!
 //! Ctrl+Shift+Jか巻物の「TEX...」で開く (設定の「選択テキスト加工を使う」がオンの時)。
 //! ボタンを押すと、文書で選んでいる文を書き換える。Ctrl+Shift+Uで直前の加工を元に戻す。
@@ -240,6 +240,7 @@ enum Hit {
     Rewrite,
     Continue,
     Lookup,
+    CharCode,
     Item(usize, usize),
 }
 
@@ -344,7 +345,7 @@ fn paint(st: &Panel, pen: &Pen, h: f32, hits: &mut Hits<Hit>) {
     let heading = |s: &str, x: f32, y: f32| pen.text(s, &f.head, x, y, 300.0, rgba(HEAD_INK, 1.0));
     heading("AIによるテキスト加工", 15.0, 56.0);
     heading("調べる", 291.0, 56.0);
-    for (hit, label, l) in [(Hit::Rewrite, "文章の書き換え", COL_X[0]), (Hit::Continue, "続きを書く", COL_X[1]), (Hit::Lookup, "辞書で調べる", COL_X[3])] {
+    for (hit, label, l) in [(Hit::Rewrite, "文章の書き換え", COL_X[0]), (Hit::Continue, "続きを書く", COL_X[1]), (Hit::CharCode, "文字コード", COL_X[2]), (Hit::Lookup, "辞書で調べる", COL_X[3])] {
         let r = rect(l, 78.0, l + BTN_W, 98.0);
         button(pen, &f.btn, label, r, st.hover == Some(hit));
         hits.add(r, hit);
@@ -474,6 +475,7 @@ fn press(h: Hit) {
         }
         Hit::Rewrite | Hit::Continue => crate::commands::run(if h == Hit::Rewrite { "言い換え" } else { "続きを書く" }),
         Hit::Lookup => crate::service::maki_action("意味"),
+        Hit::CharCode => crate::service::maki_action("文字コード"),
         Hit::Item(g, i) => {
             let got = PANEL.with(|p| p.borrow().as_ref().and_then(|s| s.groups.get(g).and_then(|(_, v)| v.get(i)).map(|it| (it.kind.clone(), s.start, s.step))));
             if let Some((kind, start, step)) = got {
@@ -560,3 +562,4 @@ mod tests {
         assert_eq!(apply(&Kind::Wrap("「".into(), "」".into()), "x", 1, 1), "「x」");
     }
 }
+

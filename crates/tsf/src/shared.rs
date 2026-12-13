@@ -266,6 +266,7 @@ pub fn config() -> Config {
     c.punct_commit = bool_of("punct_commit", false);
     c.punct_commit_comma = bool_of("punct_commit_comma", true);
     c.punct_commit_marks = bool_of("punct_commit_marks", true);
+    c.punct_commit_leaders = bool_of("punct_commit_leaders", true);
     c.half_space = bool_of("half_space", false);
     c.demote_emoji = bool_of("demote_emoji", true);
     c.show_english = bool_of("show_english", false);

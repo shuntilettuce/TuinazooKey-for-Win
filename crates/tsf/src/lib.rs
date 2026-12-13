@@ -1,4 +1,4 @@
-//! Tuinazookey for Windows: TSFのテキストサービス (日本語入力) のDLL。
+﻿//! Tuinazookey for Windows: TSFのテキストサービス (日本語入力) のDLL。
 //!
 //! 変換エンジン (shuntelligence Open v2) をこのDLLの中で動かす。ほかのIMEやサーバーには頼らない。
 
@@ -22,6 +22,7 @@ mod tools;
 mod canvas;
 mod ai;
 mod aipanel;
+mod charinfo;
 mod commands;
 mod dictui;
 mod tableui;
@@ -270,6 +271,7 @@ fn win_class(name: &str) -> Option<windows::core::PCWSTR> {
         "dict" => w!("TzkDictWindow"),
         "table" => w!("TzkTableWindow"),
         "prefs" => w!("TuinazookeyPrefs"),
+        "charinfo" => w!("TuinazookeyCharInfo"),
         _ => return None,
     })
 }
@@ -310,7 +312,8 @@ pub unsafe extern "system" fn TzkTestSetting(key: *const u16, value: *const u16)
                 canvas::test_stroke(&pts);
             }
             "hand-pick" => canvas::test_pick(num(0)),
-            "notes" => notes::test_set(&rest.join(" ").replace("\\n", "\r\n")),
+            "notes" => notes::test_set(&rest.join(" ").replace("\\\\n", "\\r\\n")),
+            "charcode" => charinfo::test_show(rest.join(" ")),
             "dict-add" => dictui::test_add(rest.first().copied().unwrap_or(""), rest.get(1).copied().unwrap_or(""), num(2)),
             "dict-filter" => dictui::test_filter(rest.first().copied().unwrap_or("")),
             "maki" => maki::test_expand(num(0) == 1),
@@ -408,3 +411,4 @@ pub(crate) fn install_panic_log() {
         }));
     });
 }
+

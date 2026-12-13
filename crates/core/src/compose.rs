@@ -1,4 +1,4 @@
-//! 未確定文字列の状態と、キーごとの動き。
+﻿//! 未確定文字列の状態と、キーごとの動き。
 //!
 //! TSFには依存しない。キーを受けて状態を変え、表示 (`View`) と確定した文字列を返す。
 //! 変換はエンジン (`tzk_kkc::Engine`) に任せる。エンジンが無い (開けなかった) 時は、かなのまま扱う。
@@ -67,6 +67,8 @@ pub struct Config {
     pub punct_commit_comma: bool,
     /// 句読点での確定に「！」「？」も使う
     pub punct_commit_marks: bool,
+    /// 句読点での確定に「…」「‥」も使う
+    pub punct_commit_leaders: bool,
     /// スペースは常に半角
     pub half_space: bool,
     /// 学習した候補と予測を出さない (配信モード)
@@ -104,6 +106,7 @@ impl Default for Config {
             punct_commit: false,
             punct_commit_comma: false,
             punct_commit_marks: false,
+            punct_commit_leaders: true,
             half_space: false,
             hide_learned: false,
             demote_emoji: true,
@@ -479,6 +482,7 @@ impl Composer {
         matches!(last, '。' | '．')
             || (cfg.punct_commit_comma && matches!(last, '、' | '，'))
             || (cfg.punct_commit_marks && matches!(last, '！' | '？' | '!' | '?'))
+            || (cfg.punct_commit_leaders && matches!(last, '…' | '‥'))
     }
 
     fn update_live(&mut self, svc: &mut Services) {
@@ -1395,3 +1399,4 @@ fn letter_note(s: &str) -> &'static str {
         _ => "文字",
     }
 }
+

@@ -1469,6 +1469,14 @@ impl TextService {
                 crate::diag(&format!("CHARCOUNT count={n}"));
                 crate::maki::say(&format!("文字数：{n}字（原稿用紙 約{:.1}枚／400字詰め）", n as f32 / 400.0));
             }
+            // 選んだ文の先頭1文字の符号位置・符号化・画数・辞書の説明を出す (Mac版2.681と同じ)
+            "文字コード" => {
+                let Some(ch) = text.chars().find(|c| !c.is_whitespace() && *c != '\r' && *c != '\n') else {
+                    crate::maki::say("文字を選んでから押してね");
+                    return;
+                };
+                crate::charinfo::show(ch, rect);
+            }
             // 打っていない時は、選んだ文から英語・類語を引く (道具の一覧と同じ並び)
             "英語変換" | "シソーラス" => {
                 let english = name == "英語変換";

@@ -1,4 +1,4 @@
-//! 道具のウィンドウで共通に使う描き方: Direct2Dの筆 (Pen)、字の形、普通のウィンドウの描き先 (Surface)、
+﻿//! 道具のウィンドウで共通に使う描き方: Direct2Dの筆 (Pen)、字の形、普通のウィンドウの描き先 (Surface)、
 //! 浮きウィンドウのカード (float)、当たり判定 (Hits)、試験用の絵の書き出し。
 //!
 //! 色は候補ウィンドウと同じ (candwin::theme)。単位はすべてDIP (96 dpiの画素)。
@@ -813,6 +813,31 @@ pub fn open_url(url: &str) {
     }
 }
 
+/// 文字列をクリップボードに入れる。
+pub fn copy_text(s: &str) {
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
+    use windows::Win32::System::Ole::CF_UNICODETEXT;
+    use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+    unsafe {
+        if OpenClipboard(None).is_err() {
+            return;
+        }
+        let _ = EmptyClipboard();
+        let w: Vec<u16> = s.encode_utf16().chain(Some(0)).collect();
+        let bytes = w.len() * 2;
+        if let Ok(h) = GlobalAlloc(GMEM_MOVEABLE, bytes) {
+            let p = GlobalLock(h);
+            if !p.is_null() {
+                std::ptr::copy_nonoverlapping(w.as_ptr() as *const u8, p as *mut u8, bytes);
+                let _ = GlobalUnlock(h);
+                let _ = SetClipboardData(CF_UNICODETEXT.0 as u32, HANDLE(h.0));
+            }
+        }
+        let _ = CloseClipboard();
+    }
+}
+
 /// Windowsの通知 (通知領域の吹き出し) を出す。Mac版の「Macの通知にも出す」に当たる。
 pub fn balloon(title: &str, text: &str) {
     use windows::Win32::UI::Shell::*;
@@ -861,3 +886,4 @@ pub fn focus_is_password() -> bool {
         name.contains("edit") && (GetWindowLongW(gi.hwndFocus, GWL_STYLE) as u32 & 0x20) != 0
     }
 }
+

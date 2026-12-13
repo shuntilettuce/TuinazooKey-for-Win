@@ -292,6 +292,22 @@ fn punct_commit_splits_sentences() {
 }
 
 #[test]
+fn punct_commit_leaders() {
+    // 「…」でも区切る (既定)
+    let mut r = Rig::new();
+    r.cfg.punct_commit = true;
+    r.typ("soukaz.");
+    assert!(r.out.contains('…'), "{}", r.out);
+    assert!(r.c.is_empty(), "「…」で確定していない");
+    // 切ったら確定しない
+    let mut r = Rig::new();
+    r.cfg.punct_commit = true;
+    r.cfg.punct_commit_leaders = false;
+    r.typ("soukaz.");
+    assert!(!r.c.is_empty(), "「…」で確定してしまった");
+}
+
+#[test]
 fn space_when_empty() {
     let mut r = Rig::new();
     assert!(r.key(Key::Space));

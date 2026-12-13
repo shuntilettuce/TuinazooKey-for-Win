@@ -205,6 +205,7 @@ const TABS: &[Tab] = &[
                     t("句読点で文を区切る（句読点変換）", "punct_commit", false),
                     td("「、」でも区切る", "punct_commit_comma", true, "punct_commit"),
                     td("「！」「？」でも区切る", "punct_commit_marks", true, "punct_commit"),
+                    td("「‥」「…」でも区切る", "punct_commit_leaders", true, "punct_commit"),
                     t("縦書きのとき、候補ウィンドウを本文の右側に出す", "vertical_cands_right", true),
                     t("ライブ変換で、続きを打っても変換結果がかなに戻らないようにする", "live_stable", true),
                     t("ユーザ辞書の単語は、読みが一致する部分から変換して表示する（文の途中でも）", "user_dict_partial", true),

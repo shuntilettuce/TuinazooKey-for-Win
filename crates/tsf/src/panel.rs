@@ -1,4 +1,4 @@
-//! 候補ウィンドウのそばに出す札: 意味パネル (候補の語の説明) と、校正の知らせ。
+﻿//! 候補ウィンドウのそばに出す札: 意味パネル (候補の語の説明) と、校正の知らせ。
 //!
 //! 候補ウィンドウと同じ描き方 (Direct2D・角丸・影) で、フォーカスを取らない。知らせは数秒で消え、クリックでも消える。
 
@@ -28,6 +28,7 @@ pub struct Card {
 enum Kind {
     Meaning,
     Notice,
+    Char,
 }
 
 struct Panel {
@@ -39,19 +40,21 @@ struct Panel {
 thread_local! {
     static MEANING: RefCell<Option<Panel>> = const { RefCell::new(None) };
     static NOTICE: RefCell<Option<Panel>> = const { RefCell::new(None) };
+    static CHAR: RefCell<Option<Panel>> = const { RefCell::new(None) };
 }
 
 fn slot(k: Kind) -> &'static std::thread::LocalKey<RefCell<Option<Panel>>> {
     match k {
         Kind::Meaning => &MEANING,
         Kind::Notice => &NOTICE,
+        Kind::Char => &CHAR,
     }
 }
 
 fn class(k: Kind) -> PCWSTR {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| unsafe {
-        for name in [w!("TuinazookeyMeaning"), w!("TuinazookeyNotice")] {
+        for name in [w!("TuinazookeyMeaning"), w!("TuinazookeyNotice"), w!("TuinazookeyCharInfo")] {
             let wc = WNDCLASSW {
                 lpfnWndProc: Some(proc_),
                 hInstance: GetModuleHandleW(None).unwrap_or_default().into(),
@@ -65,6 +68,7 @@ fn class(k: Kind) -> PCWSTR {
     match k {
         Kind::Meaning => w!("TuinazookeyMeaning"),
         Kind::Notice => w!("TuinazookeyNotice"),
+        Kind::Char => w!("TuinazookeyCharInfo"),
     }
 }
 
@@ -108,12 +112,17 @@ fn wrapped(gfx: &Gfx, s: &str, f: &IDWriteTextFormat, width: f32) -> Option<(IDW
     }
 }
 
-/// 意味パネル (Mac版と同じ形): 見出しと中身を1つの段落に流し、下に「クリックして…続きを読む」。
+/// 意味パネル (Mac版と同じ形): 見出しと中身を1つの段落に流し、下に説明を1行置く。
 fn draw_meaning(c: &Card, place: impl FnOnce(i32, i32, f32) -> (i32, i32)) {
-    if !ensure(Kind::Meaning) {
+    draw(c, Kind::Meaning, "クリックして辞書サイトで続きを読む", place);
+}
+
+/// 札を描いて出す。footは下の1行。
+fn draw(c: &Card, kind: Kind, foot: &str, place: impl FnOnce(i32, i32, f32) -> (i32, i32)) {
+    if !ensure(kind) {
         return;
     }
-    MEANING.with(|s| {
+    slot(kind).with(|s| {
         let mut g = s.borrow_mut();
         let p = g.as_mut().unwrap();
         crate::ui::show_float(p.hwnd);
@@ -131,7 +140,7 @@ fn draw_meaning(c: &Card, place: impl FnOnce(i32, i32, f32) -> (i32, i32)) {
         const MW: f32 = 308.0;
         const MAX_H: f32 = 254.0;
         let Some((bl, bh)) = wrapped(gfx, &s, &body_f, MW - 26.0) else { return };
-        let foot = gfx.layout("クリックして辞書サイトで続きを読む", &foot_f);
+        let foot = gfx.layout(foot, &foot_f);
         let body_h = bh.min(MAX_H - 40.0);
         let h = 10.0 + body_h + 8.0 + 18.0;
         let (cw, ch) = (MW + SHADOW * 2.0, h + SHADOW * 2.0);
@@ -196,6 +205,27 @@ pub fn show_meaning(c: &Card, beside: RECT) {
 pub fn hide_meaning() {
     hide(Kind::Meaning);
 }
+
+/// 1文字の情報を出す。押すと符号位置をコピーする。
+pub fn show_char(c: &Card, beside: RECT) {
+    draw(c, Kind::Char, "クリックで符号位置をコピー／Ctrl+クリックで付箋へ", |pw, ph, dpi| {
+        let sh = (SHADOW * dpi) as i32;
+        let wa = work_area(POINT { x: beside.left, y: beside.bottom });
+        let mut x = beside.left;
+        if x + pw - sh > wa.right {
+            x = wa.right - pw + sh;
+        }
+        let mut y = beside.bottom + (6.0 * dpi) as i32;
+        if y + ph - sh > wa.bottom {
+            y = beside.top - ph + sh * 2;
+        }
+        (x.max(wa.left - sh), y.max(wa.top - sh))
+    });
+}
+
+pub fn hide_char() {
+    hide(Kind::Char);
+}
 fn hide(k: Kind) {
     slot(k).with(|s| {
         if let Some(p) = s.borrow().as_ref() {
@@ -205,7 +235,7 @@ fn hide(k: Kind) {
 }
 
 pub fn destroy() {
-    for k in [Kind::Meaning, Kind::Notice] {
+    for k in [Kind::Meaning, Kind::Notice, Kind::Char] {
         slot(k).with(|s| {
             if let Some(p) = s.borrow_mut().take() {
                 unsafe {
@@ -227,6 +257,19 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             crate::ui::hide_float(hwnd);
             LRESULT(0)
         }
+        WM_LBUTTONUP if CHAR.with(|s| s.borrow().as_ref().map(|p| p.hwnd == hwnd).unwrap_or(false)) => {
+            // 押したら符号位置をコピーする。Ctrlを押しながらなら付箋へ送る
+            use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL};
+            let card = CHAR.with(|s| s.borrow().as_ref().map(|p| p.card.clone())).unwrap_or_default();
+            let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) < 0 };
+            if ctrl {
+                crate::notes::append(&crate::charinfo::summary(&card));
+            } else if !card.sub.is_empty() {
+                crate::ui::copy_text(&card.sub);
+            }
+            crate::ui::hide_float(hwnd);
+            LRESULT(0)
+        }
         WM_TIMER | WM_LBUTTONUP => {
             let _ = KillTimer(hwnd, 1);
             crate::ui::hide_float(hwnd);
@@ -235,3 +278,4 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         _ => DefWindowProcW(hwnd, msg, wp, lp),
     }
 }
+
