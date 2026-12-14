@@ -18,7 +18,7 @@ const DUR: f32 = 0.60;
 
 /// Mac版の60fps録画から読んだ、広がりと薄れ方 (経過秒, 値)。20fpsのこまに合わせる。
 const SCALE_KEYS: [(f32, f32); 6] = [(0.00, 0.366), (0.10, 0.549), (0.20, 0.739), (0.25, 0.887), (0.35, 1.000), (0.45, 1.000)];
-const ALPHA_KEYS: [(f32, f32); 5] = [(0.00, 1.0), (0.40, 1.0), (0.45, 0.8), (0.55, 0.4), (0.60, 0.0)];
+const ALPHA_KEYS: [(f32, f32); 6] = [(0.00, 1.0), (0.40, 1.0), (0.45, 0.7), (0.50, 0.4), (0.55, 0.15), (0.60, 0.0)];
 
 fn key(keys: &[(f32, f32)], t: f32) -> f32 {
     let mut v = keys[0].1;
@@ -196,9 +196,10 @@ mod tests {
         assert_eq!(key(&SCALE_KEYS, 0.20), 0.739);
         assert_eq!(key(&SCALE_KEYS, 0.350), 1.0);
         assert_eq!(key(&ALPHA_KEYS, 0.400), 1.0);
-        assert_eq!(key(&ALPHA_KEYS, 0.450), 0.8);
+        assert_eq!(key(&ALPHA_KEYS, 0.450), 0.7);
         assert_eq!(key(&ALPHA_KEYS, 0.60), 0.0);
     }
 }
+
 
 
