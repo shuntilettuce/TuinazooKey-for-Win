@@ -1,6 +1,7 @@
 ﻿//! 巻物が消える時の煙 (Mac版2.681の SmokePuffView)。
 //!
-//! 白い雲を、消えた巻物の真ん中に重ねる。0.35秒かけて広がり、0.55秒で消える。
+//! 白い雲を、消えた巻物の真ん中に重ねる。0.55秒かけて広がって消える。
+//! 絵はMac版の20fpsのコマを、橙の背景から白い雲と灰色の影に分けて抜いたもの。
 
 use std::cell::RefCell;
 use windows::core::{w, PCWSTR};
@@ -13,7 +14,7 @@ const CLASS: PCWSTR = w!("TuinazookeySmoke");
 const TIMER: usize = 1;
 const W: f32 = 360.0;
 const H: f32 = 260.0;
-const DUR: f32 = 0.60;
+const DUR: f32 = 0.55;
 /// Mac版の20fpsのコマ。0.05秒ごとに次の絵へ。
 const FRAME_S: f32 = 0.05;
 
@@ -67,7 +68,7 @@ pub fn puff(cx: i32, cy: i32) {
         ui::show_float(s.hwnd);
         draw(s);
         unsafe {
-            SetTimer(s.hwnd, TIMER, 16, None);
+            SetTimer(s.hwnd, TIMER, 50, None);
         }
     });
 }
@@ -81,10 +82,8 @@ fn draw(s: &Smoke) {
     let d = ui::dpi_of(s.hwnd);
     let (x, y) = (s.at.0 - ((W * d) / 2.0) as i32, s.at.1 - ((H * d) / 2.0) as i32);
     ui::float_with(s.hwnd, &s.gfx, &s.fonts, x, y, W, H, false, |pen| {
-        // Macのコマをそのまま置く。スプライト内の巻物中心は (113, 70)、煙は巻物の5px下が中心
-        let sx = W / 2.0 - 113.0;
-        let sy = H / 2.0 + 9.0 - 70.0;
-        pen.image(crate::ui::Img::Smoke(idx), 0, ui::rect(sx, sy, sx + 320.0, sy + 210.0), 1.0);
+        // Macのコマをそのまま置く。スプライト内の巻物中心は (180, 100)
+        pen.image(crate::ui::Img::Smoke(idx), 0, ui::rect(0.0, H / 2.0 - 100.0, W, H / 2.0 - 100.0 + 260.0), 1.0);
     });
 }
 
@@ -142,6 +141,7 @@ mod tests {
         assert_eq!(sprite_index(9.0), 11);
     }
 }
+
 
 
 

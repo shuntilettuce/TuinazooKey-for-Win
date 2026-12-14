@@ -693,7 +693,7 @@ fn animate_to(target_rolled: bool) {
     });
     kill(TIMER_TICK);
     kill(TIMER_LATCH);
-    timer(TIMER_ANIM, 16);
+    timer(TIMER_ANIM, 30);
     redraw();
 }
 
@@ -1148,5 +1148,6 @@ mod tests {
         assert_eq!(open_progress(9.0), (1.0, 1.0, 1.0));
     }
 }
+
 
 

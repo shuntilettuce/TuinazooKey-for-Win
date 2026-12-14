@@ -4,7 +4,7 @@
 //! 色は候補ウィンドウと同じ (candwin::theme)。単位はすべてDIP (96 dpiの画素)。
 
 use std::mem::ManuallyDrop;
-use windows::core::{w, PCWSTR};
+use windows::core::{w, Interface, PCWSTR};
 use windows::Foundation::Numerics::Matrix3x2;
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::Common::*;
@@ -218,11 +218,17 @@ impl Pen<'_> {
 
     /// 絵を矩形に描く (縦横の比は呼ぶ側が合わせる)。
     pub fn image(&self, i: Img, tint: u32, r: D2D_RECT_F, opacity: f32) {
-        let Some(src) = image(i, tint) else { return };
+        let rt = self.rt.as_raw() as usize;
+        let key = (rt, i, tint);
+        let mut b = D2D_IMAGES.with(|m| m.borrow().get(&key).cloned());
+        if b.is_none() {
+            let Some(src) = image(i, tint) else { return };
+            let Ok(made) = (unsafe { self.rt.CreateBitmapFromWicBitmap(&src, None) }) else { return };
+            D2D_IMAGES.with(|m| m.borrow_mut().insert(key, made.clone()));
+            b = Some(made);
+        }
         unsafe {
-            if let Ok(b) = self.rt.CreateBitmapFromWicBitmap(&src, None) {
-                self.rt.DrawBitmap(&b, Some(&r), opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None);
-            }
+            self.rt.DrawBitmap(b.as_ref(), Some(&r), opacity, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None);
         }
     }
 
@@ -280,6 +286,8 @@ fn img_bytes(i: Img) -> &'static [u8] {
 
 thread_local! {
     static IMAGES: std::cell::RefCell<std::collections::HashMap<(Img, u32), windows::Win32::Graphics::Imaging::IWICBitmap>> = std::cell::RefCell::new(Default::default());
+    /// 描き先ごとに一度作った D2D の絵。20fps で同じコマを何度も貼るので作り直さない。
+    static D2D_IMAGES: std::cell::RefCell<std::collections::HashMap<(usize, Img, u32), ID2D1Bitmap>> = std::cell::RefCell::new(Default::default());
 }
 
 /// 絵を乗算済みBGRAで読む (一度読んだものは覚える)。tint = 形はそのままに色を塗り替える (0 = そのまま)。
