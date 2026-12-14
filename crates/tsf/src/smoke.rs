@@ -18,30 +18,29 @@ const DUR: f32 = 0.55;
 const GROW: f32 = 0.35;
 
 /// 雲を形づくる円 (中心からのずれと半径。CLOUD を 1 とした割合)。
-const PUFFS: [(f32, f32, f32); 21] = [
-    // 外側のふくらみ
-    (-0.380, -0.055, 0.058),
-    (-0.240, -0.140, 0.112),
-    (-0.060, -0.190, 0.098),
-    (0.090, -0.175, 0.094),
-    (0.225, -0.105, 0.088),
-    (0.375, -0.045, 0.076),
-    (-0.275, 0.040, 0.100),
-    (-0.150, 0.105, 0.072),
-    (-0.030, 0.125, 0.070),
-    (0.095, 0.120, 0.070),
-    (0.215, 0.100, 0.066),
-    (0.290, 0.030, 0.096),
-    // 中の埋め
-    (-0.300, -0.030, 0.095),
-    (-0.165, 0.010, 0.115),
-    (-0.020, 0.030, 0.130),
-    (0.135, 0.020, 0.120),
-    (0.255, -0.010, 0.100),
-    (-0.095, -0.085, 0.110),
-    (0.055, -0.075, 0.110),
-    (0.180, -0.060, 0.100),
-    (0.000, 0.095, 0.095),
+const PUFFS: [(f32, f32, f32); 17] = [
+    // 胴 (先に描く)
+    (-0.270, 0.050, 0.105),
+    (-0.090, 0.080, 0.125),
+    (0.100, 0.080, 0.120),
+    (0.270, 0.040, 0.100),
+    // 真ん中の埋め (上のふくらみとの隙間を塞ぐ)
+    (-0.150, 0.010, 0.105),
+    (0.000, 0.020, 0.130),
+    (0.150, 0.010, 0.105),
+    // 下のふくらみ
+    (-0.220, 0.130, 0.065),
+    (-0.070, 0.150, 0.070),
+    (0.090, 0.150, 0.070),
+    (0.230, 0.120, 0.060),
+    // 上の大きなふくらみ
+    (-0.250, -0.090, 0.105),
+    (-0.080, -0.150, 0.115),
+    (0.080, -0.140, 0.110),
+    (0.240, -0.080, 0.095),
+    // 左右の耳
+    (-0.400, -0.020, 0.060),
+    (0.400, -0.020, 0.070),
 ];
 
 struct Smoke {
@@ -111,44 +110,11 @@ fn draw(s: &Smoke) {
     let d = ui::dpi_of(s.hwnd);
     let (x, y) = (s.at.0 - ((W * d) / 2.0) as i32, s.at.1 - ((H * d) / 2.0) as i32);
     ui::float_with(s.hwnd, &s.gfx, &s.fonts, x, y, W, H, false, |pen| {
-        use windows::Win32::Graphics::Direct2D::Common::*;
-        use windows::Win32::Graphics::Direct2D::*;
         let (cx, cy) = (W / 2.0, H / 2.0 + 4.0);
-        let bounds = D2D_RECT_F { left: 0.0, top: 0.0, right: W, bottom: H };
-        let white = D2D1_LAYER_PARAMETERS { contentBounds: bounds, opacity: alpha, ..Default::default() };
-        // 影は2枚重ねて、下と右を柔らかくする
-        let shades = [(1.0f32, 3.0f32, 0.20f32), (2.0, 6.0, 0.10)];
-        if let Ok(layer) = unsafe { pen.rt.CreateLayer(None) } {
-            for (ox, oy, a) in shades {
-                let p = D2D1_LAYER_PARAMETERS { contentBounds: bounds, opacity: a * alpha, ..Default::default() };
-                unsafe {
-                    let _ = pen.rt.PushLayer(&p, &layer);
-                }
-                for (dx, dy, r) in PUFFS {
-                    pen.circle(cx + dx * CLOUD * scale + ox, cy + dy * CLOUD * scale + oy, r * CLOUD * scale + 0.5, rgba(0x8c8c8c, 1.0));
-                }
-                unsafe {
-                    pen.rt.PopLayer();
-                }
-            }
-            unsafe {
-                let _ = pen.rt.PushLayer(&white, &layer);
-            }
-            for (dx, dy, r) in PUFFS {
-                pen.circle(cx + dx * CLOUD * scale, cy + dy * CLOUD * scale, r * CLOUD * scale, rgba(0xf7f7f7, 1.0));
-            }
-            unsafe {
-                pen.rt.PopLayer();
-            }
-        } else {
-            for (ox, oy, a) in shades {
-                for (dx, dy, r) in PUFFS {
-                    pen.circle(cx + dx * CLOUD * scale + ox, cy + dy * CLOUD * scale + oy, r * CLOUD * scale + 0.5, rgba(0x8c8c8c, a * alpha));
-                }
-            }
-            for (dx, dy, r) in PUFFS {
-                pen.circle(cx + dx * CLOUD * scale, cy + dy * CLOUD * scale, r * CLOUD * scale, rgba(0xf7f7f7, alpha));
-            }
+        // 円ごとに影を敷いてから白を重ねる。重なった所ほど濃くなり、薄れる時も円が見える
+        for (dx, dy, r) in PUFFS {
+            pen.circle(cx + dx * CLOUD * scale + 1.5, cy + dy * CLOUD * scale + 3.5, r * CLOUD * scale + 0.5, rgba(0x8c8c8c, 0.22 * alpha));
+            pen.circle(cx + dx * CLOUD * scale, cy + dy * CLOUD * scale, r * CLOUD * scale, rgba(0xf7f7f7, 0.92 * alpha));
         }
     });
 }
