@@ -1,0 +1,7 @@
+﻿wait 1200
+type ka
+key SPACE
+wait 200
+type a
+wait 300
+show

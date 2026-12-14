@@ -1,0 +1,26 @@
+# 別の候補を確定してから、かなキー2回で再変換する
+wait 1200
+set kana_double 1
+type kanji
+wait 250
+key SPACE
+wait 250
+key DOWN
+wait 120
+key ENTER
+wait 400
+expect 漢字
+key 0x15
+wait 150
+key 0x15
+wait 1200
+# 再変換の候補が出て、元と同じ 漢字 が選ばれている
+expect 漢字
+key ESC
+wait 600
+# 変換を取り消すと、かなに戻る
+expect 感じ
+key ESC
+wait 600
+# もう一度取り消すと、元の文に戻る
+expect 漢字

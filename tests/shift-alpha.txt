@@ -1,0 +1,17 @@
+# 日本語入力中に Shift+英字 (大文字をそのまま、二重にならない)
+wait 1200
+type ka
+wait 250
+expect か
+type A
+wait 250
+expect かA
+type B
+wait 250
+expect かAB
+type C
+wait 250
+expect かABC
+key ENTER
+wait 300
+expect かABC

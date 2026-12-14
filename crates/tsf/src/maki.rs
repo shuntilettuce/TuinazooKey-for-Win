@@ -166,8 +166,6 @@ struct Typing {
 /// 開く・巻く途中の形。窓の幅と高さを変えながら、最後に左へ寄せる。
 struct Anim {
     start: std::time::Instant,
-    from: (f32, f32),
-    to: (f32, f32),
     from_at: (i32, i32),
     to_at: (i32, i32),
     /// 開く途中なら true (終わりに開いた形、false なら巻いた形)
@@ -339,12 +337,17 @@ fn geometry(st: &Maki) -> (f32, f32, (i32, i32), bool) {
     let mut animating = false;
     if let Some(a) = &st.anim {
         let t = a.start.elapsed().as_secs_f32();
-        // 開く時は録画のこま割りのまま。巻く時は同じ表を逆にたどる
+        // 開く時は録画のこま割りのまま。巻く時は同じ道を逆にたどる。
+        // right/left/h は「開いた形を1とした割合」なので、どちらの向きでも巻いた形を起点に足す。
         let (right, left, hh) = if a.opening { open_progress(t) } else { open_progress(ANIM_ALL_S - t) };
-        w = a.from.0 + (a.to.0 - a.from.0) * right;
-        h = a.from.1 + (a.to.1 - a.from.1) * hh;
-        at.0 = a.from_at.0 + ((a.to_at.0 - a.from_at.0) as f32 * left) as i32;
-        at.1 = a.from_at.1 + ((a.to_at.1 - a.from_at.1) as f32 * left) as i32;
+        let (rw, rh) = size(true);
+        let (ow, oh) = size(false);
+        w = rw + (ow - rw) * right;
+        h = rh + (oh - rh) * hh;
+        // 位置も同じ: 巻いた位置から開いた位置へ left の割合で動かす
+        let (roll_at, open_at) = if a.opening { (a.from_at, a.to_at) } else { (a.to_at, a.from_at) };
+        at.0 = roll_at.0 + ((open_at.0 - roll_at.0) as f32 * left) as i32;
+        at.1 = roll_at.1 + ((open_at.1 - roll_at.1) as f32 * left) as i32;
         animating = true;
     }
     (w, h, at, animating)
@@ -665,6 +668,19 @@ fn show(rolled: bool) {
     with(|s| ui::show_float(s.hwnd));
     redraw();
     if !shown {
+        if !rolled {
+            // 登場は巻いた形から開く (音と動きを揃える)。
+            // 左端は「開いた形が画面に収まる位置」のまま。巻いた形を置き直すと
+            // 右端に寄って、開く途中で画面からはみ出す。
+            with(|s| {
+                s.rolled = true;
+                s.anim = None;
+            });
+            redraw();
+            animate_to(false);
+            crate::diag(&format!("maki show rolled={rolled} was_shown={shown} entrance"));
+            return;
+        }
         play_cue(crate::sound::Cue::Unroll);
     }
     crate::diag(&format!("maki show rolled={rolled} was_shown={shown}"));
@@ -675,16 +691,23 @@ fn animate_to(target_rolled: bool) {
     play_cue(if target_rolled { crate::sound::Cue::Rollup } else { crate::sound::Cue::Unroll });
     let Some(hwnd) = with(|s| s.hwnd) else { return };
     with(|s| {
-        let from = size(s.rolled);
-        let to = size(target_rolled);
+        let mut to_at = place(hwnd, target_rolled);
+        // 左端は動かさない。ただし開く時は「開いた形が画面に収まる左端」に合わせる
+        // (巻いた位置のままだと、開いた幅が右端からはみ出す)。
+        let mut from_at = s.at;
+        if !target_rolled {
+            from_at.0 = to_at.0;
+            s.at.0 = to_at.0;
+        } else {
+            to_at.0 = s.at.0;
+        }
         s.anim = Some(Anim {
             start: std::time::Instant::now(),
-            from,
-            to,
-            from_at: s.at,
-            to_at: place(hwnd, target_rolled),
+            from_at,
+            to_at,
             opening: !target_rolled,
         });
+        crate::diag(&format!("maki anim start opening={} from=({}, {}) to=({}, {})", !target_rolled, from_at.0, from_at.1, to_at.0, to_at.1));
         // 途中は開いた形を描き、窓の幅で切り取る (Mac版と同じ見え方)
         s.rolled = false;
         s.scroll = -60.0;
@@ -730,6 +753,12 @@ pub fn hide() {
 
 /// 時が来て消す (打ち終わった・少し経った)。次に打てばまた出る。
 fn hide_auto() {
+    // 打っている間は消さない (本家は変換が終わるまで出したまま)。
+    // 変換が終われば monitor が猶予をはかって、その時に消す。
+    if crate::service::is_composing_now() {
+        timer(TIMER_LATCH, latch_ms());
+        return;
+    }
     hide_with(false);
 }
 
@@ -771,6 +800,7 @@ pub fn is_visible() -> bool {
     MAKI.with(|m| m.borrow().as_ref().map(|s| unsafe { IsWindowVisible(s.hwnd).as_bool() }).unwrap_or(false))
 }
 
+#[allow(dead_code)]
 pub fn destroy() {
     MAKI.with(|m| {
         if let Some(st) = m.borrow_mut().take() {
@@ -856,28 +886,13 @@ pub fn monitor(view: &tzk_core::View) {
         return;
     }
     if view.text.is_empty() {
-        // 変換が終わった。閉じた状態も解いて、次に打てばまた出す
+        // 変換が終わった。閉じた状態も解いて、次に打てばまた出す。
+        // Mac版と同じく、ここで自動では消さない (自分で閉じるまで残す)。
         with(|s| s.closed = false);
-        let auto = with(|s| s.auto).unwrap_or(false);
-        // 打っていた字は消す (最後の1文字が巻物に残らないように)
+        kill(TIMER_LATCH);
         if is_visible() {
             with(|s| s.typing = Typing::default());
             redraw();
-        }
-        if auto && is_visible() && !crate::settings::bool_of("maki_keep", false) {
-            // 打ち終わってすぐ消すと、知らせや文を読み返せない。しばらく残してから消す。
-            let armed = with(|s| {
-                if s.grace {
-                    true
-                } else {
-                    s.grace = true;
-                    false
-                }
-            })
-            .unwrap_or(true);
-            if !armed {
-                timer(TIMER_LATCH, grace_ms());
-            }
         }
         return;
     }
@@ -953,6 +968,14 @@ pub fn test_expand(on: bool) {
         s.typing = Typing { reading: "きょう".into(), text: "経".into(), romaji: "kyou".into(), strokes: 4 };
     });
     show(!on);
+}
+
+/// 試験用: 巻く・開くのアニメーションを動かす。
+pub fn test_animate(rolled: bool) {
+    if !ensure() {
+        return;
+    }
+    animate_to(rolled);
 }
 
 /// 試験用: 道具のボタンを押す。

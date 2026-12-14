@@ -1,0 +1,18 @@
+﻿wait 1200
+type ka
+wait 300
+show
+key ctrl+I
+wait 300
+show
+key ESC
+key ESC
+clear
+key shift+A
+wait 300
+show
+clear
+set preset! azik
+type kr
+wait 300
+show

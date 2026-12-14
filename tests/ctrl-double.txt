@@ -1,0 +1,17 @@
+﻿# Ctrl 2回で巻物を出す → もう一度で開く → もう一度で消す
+wait 1200
+key CTRL
+wait 150
+key CTRL
+wait 900
+set tool! vis maki
+key CTRL
+wait 150
+key CTRL
+wait 900
+set tool! vis maki
+key CTRL
+wait 150
+key CTRL
+wait 900
+set tool! vis maki

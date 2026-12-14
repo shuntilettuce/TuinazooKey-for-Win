@@ -418,3 +418,22 @@ fn mac_extra_readings() {
         assert!(!crate::dates::relative_candidates(r).is_empty(), "{r}");
     }
 }
+
+#[test]
+fn fork_merges_clause_boundary_and_shift_restores() {
+    // きょうは|いい|いえ の「いい|いえ」をまとめた別経路 (fork) が「良い家」を出す
+    let mut r = Rig::new();
+    r.typ("きょうはいいいえ");
+    r.key(Key::Space);
+    assert_eq!(r.view().spans.len(), 3);
+    r.key(Key::Right);
+    r.key(Key::Space);
+    let v = r.view();
+    assert_eq!(v.spans.len(), 2);
+    assert_eq!(v.text, "今日は良い家");
+    // Shift+→ でまとめる前の文節に戻す
+    r.key_m(Key::Right, Mods { shift: true, ..Default::default() });
+    let v = r.view();
+    assert_eq!(v.spans.len(), 3);
+    assert_eq!(v.text, "今日はいい家");
+}

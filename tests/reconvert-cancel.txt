@@ -1,0 +1,19 @@
+# 再変換 → Esc で元の文に戻る
+wait 1200
+set kana_double 1
+type kanji
+wait 300
+key ENTER
+wait 300
+expect 感じ
+key 0x15
+wait 150
+key 0x15
+wait 500
+expect 感じ
+key ESC
+wait 250
+expect 感じ
+key ESC
+wait 350
+expect 感じ

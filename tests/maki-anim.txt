@@ -1,0 +1,8 @@
+# 巻物を開いて、巻いて、また開く。寸法と位置の並びを記録する
+wait 1200
+set tool! maki 1
+wait 900
+set tool! maki-anim 1
+wait 900
+set tool! maki-anim 0
+wait 900

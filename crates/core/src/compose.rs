@@ -9,7 +9,7 @@ use crate::pos;
 use crate::romaji::{Romaji, Table, Unit};
 use crate::store::{History, UserWord};
 use crate::text::{self, u16len};
-use tzk_kkc::{Engine, Suggest};
+use tzk_kkc::{Engine, Path16, Suggest};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
@@ -216,12 +216,38 @@ struct Clause {
 }
 
 #[derive(Clone, Debug)]
+struct Fork {
+    /// まとめる文節の範囲 [lo, hi)
+    lo: usize,
+    hi: usize,
+    /// まとめた時の表記
+    text: String,
+    prob: f32,
+}
+
+#[derive(Clone, Debug)]
 struct Conv {
     clauses: Vec<Clause>,
     focus: usize,
     list_open: bool,
     /// 予測の一覧 (Tab) のときはtrue。確定しても学習しない
     predict: bool,
+    /// 読み全体の別表記 (区切りの違う候補)。文節が2つ以上に割れた時、文節0の候補に混ぜる
+    whole: Vec<String>,
+    /// その時の読み全体
+    whole_reading: String,
+    /// 文節の境界をまたぐ別の経路 (fork)。lo の文節の候補に混ぜ、選ぶと lo..hi をまとめる
+    forks: Vec<Fork>,
+    /// fork でまとめる前の状態 (Shift+←→ で元に戻す)
+    merge_backup: Option<MergeBackup>,
+}
+
+#[derive(Clone, Debug)]
+struct MergeBackup {
+    clauses: Vec<Clause>,
+    whole: Vec<String>,
+    forks: Vec<Fork>,
+    whole_reading: String,
 }
 
 #[derive(Default)]
@@ -500,7 +526,9 @@ impl Composer {
                 if let Some(rest) = kana.strip_prefix(pk.as_str()) {
                     if !rest.is_empty() && rest.is_ascii() {
                         self.live = Some(format!("{pt}{rest}"));
-                        self.live_kana = pk.clone();
+                        // 表示は「前の結果 + 増えた字」だが、対応する読みは今の全部に進める。
+                        // 前の読みのままにすると、次の字で同じ部分をもう一度足して二重になる。
+                        self.live_kana = kana;
                         return;
                     }
                 }
@@ -640,7 +668,36 @@ impl Composer {
         } else {
             split_clauses(svc, svc.left.to_string(), &reading, keys, true)
         };
-        self.conv = Some(Conv { clauses, focus: 0, list_open: false, predict: false });
+        // 読み全体の別表記と、文節の境界をまたぐ別経路 (fork)。
+        // 文節が2つ以上に割れた時だけ、候補に混ぜて、区切りを直さなくても選べるようにする。
+        let (whole_alts, forks) = if clauses.len() > 1 && reading.chars().count() <= 12 {
+            let full = surfaces(&clauses);
+            let mut alts = Vec::new();
+            let mut forks = Vec::new();
+            if let Some(e) = svc.engine.as_deref_mut() {
+                if !svc.right.is_empty() {
+                    e.set_right_ctx(svc.right);
+                }
+                alts = e.convert(svc.left, &reading, 30);
+                let paths = e.last_paths(40);
+                forks = build_forks(&clauses, &paths);
+            }
+            alts.retain(|s| s != &full);
+            alts.truncate(12);
+            (alts, forks)
+        } else {
+            (Vec::new(), Vec::new())
+        };
+        self.conv = Some(Conv {
+            clauses,
+            focus: 0,
+            list_open: false,
+            predict: false,
+            whole: whole_alts,
+            whole_reading: reading.clone(),
+            forks,
+            merge_backup: None,
+        });
         self.live = None;
     }
 
@@ -730,7 +787,7 @@ impl Composer {
         }
         push_unique(&mut items, Cand::plain(reading.clone()));
         let clause = Clause { reading, surface: items[0].text.clone(), cands: Some(items), sel: 0, top: 0 };
-        self.conv = Some(Conv { clauses: vec![clause], focus: 0, list_open: true, predict: true });
+        self.conv = Some(Conv { clauses: vec![clause], focus: 0, list_open: true, predict: true, whole: Vec::new(), whole_reading: String::new(), forks: Vec::new(), merge_backup: None });
         self.live = None;
     }
 
@@ -744,7 +801,7 @@ impl Composer {
         let forms = fkey_forms(&reading, if self.tail.is_empty() { &keys } else { "" });
         let idx = fkey_index(n, &mut self.fcycle, &forms);
         let clause = Clause { reading, surface: forms[idx].text.clone(), cands: Some(forms), sel: idx, top: 0 };
-        self.conv = Some(Conv { clauses: vec![clause], focus: 0, list_open: false, predict: false });
+        self.conv = Some(Conv { clauses: vec![clause], focus: 0, list_open: false, predict: false, whole: Vec::new(), whole_reading: String::new(), forks: Vec::new(), merge_backup: None });
         self.live = None;
     }
 
@@ -774,19 +831,32 @@ impl Composer {
                 let open = self.conv.as_ref().map(|c| c.list_open).unwrap_or(false);
                 if open && ('1'..='9').contains(&c) {
                     let n = c as usize - '1' as usize;
-                    let conv = self.conv.as_mut().unwrap();
-                    let cl = &mut conv.clauses[conv.focus];
-                    let base = cl.top;
-                    if let Some(items) = &cl.cands {
-                        if base + n < items.len() && n < page {
-                            cl.sel = base + n;
+                    let mut picked = false;
+                    let mut fork_pick = false;
+                    let mut done = false;
+                    {
+                        let conv = self.conv.as_mut().unwrap();
+                        let cl = &mut conv.clauses[conv.focus];
+                        let base = cl.top;
+                        if let Some(items) = &cl.cands {
+                            if base + n < items.len() && n < page {
+                                cl.sel = base + n;
+                                picked = true;
+                                fork_pick = items.get(cl.sel).map(|x| x.note == SEG_NOTE).unwrap_or(false);
+                                done = conv.predict || conv.clauses.len() == 1;
+                            }
+                        }
+                        if picked {
                             conv.list_open = false;
-                            if conv.predict || conv.clauses.len() == 1 {
+                            if done && !fork_pick {
                                 self.finish(svc);
-                            } else if conv.focus + 1 < conv.clauses.len() {
+                            } else if !fork_pick && conv.focus + 1 < conv.clauses.len() {
                                 conv.focus += 1;
                             }
                         }
+                    }
+                    if picked && fork_pick {
+                        self.take_whole(svc);
                     }
                     return true;
                 }
@@ -882,7 +952,11 @@ impl Composer {
             Key::Left | Key::Right => {
                 let resize = if atok { !m.shift } else { m.shift };
                 if resize {
-                    self.resize(if key == Key::Left { -1 } else { 1 }, svc);
+                    if self.conv.as_ref().map(|c| c.merge_backup.is_some()).unwrap_or(false) {
+                        self.unmerge();
+                    } else {
+                        self.resize(if key == Key::Left { -1 } else { 1 }, svc);
+                    }
                 } else {
                     let conv = self.conv.as_mut().unwrap();
                     if conv.predict {
@@ -946,6 +1020,8 @@ impl Composer {
             }
             _ => {}
         }
+        // 区切り違いの候補に移っていたら、読み全体をその表記にまとめ直す
+        self.take_whole(svc);
         true
     }
 
@@ -958,10 +1034,130 @@ impl Composer {
         let left = format!("{}{}", svc.left, surfaces(&conv.clauses[..i]));
         let right = format!("{}{}", surfaces(&conv.clauses[i + 1..]), svc.right);
         let whole = conv.clauses.len() == 1;
+        let (reading, surface) = {
+            let cl = &conv.clauses[i];
+            (cl.reading.clone(), cl.surface.clone())
+        };
+        let mut items = clause_cands(svc, &left, &right, &reading, &surface, whole);
+        // 読み全体の区切り違い (whole) は文節0に、文節境界をまたぐ fork は lo の文節に混ぜる。
+        // 選ぶとその範囲を1つにまとめ直す (take_whole → make_whole / merge_range)。
+        let has_whole = i == 0 && conv.clauses.len() > 1 && !conv.whole.is_empty();
+        let has_forks = conv.clauses.len() > 1 && conv.forks.iter().any(|f| f.lo == i && f.hi - f.lo >= 2);
+        if has_whole || has_forks {
+            let full = surfaces(&conv.clauses);
+            let mut out: Vec<Cand> = Vec::with_capacity(items.len() + conv.whole.len() + conv.forks.len());
+            if let Some(first) = items.first() {
+                out.push(first.clone());
+            }
+            if has_whole {
+                for w in &conv.whole {
+                    if *w != full && !out.iter().any(|c| c.text == *w) {
+                        out.push(Cand::with(w.clone(), SEG_NOTE));
+                    }
+                }
+            }
+            if has_forks {
+                for f in &conv.forks {
+                    if f.lo == i && f.hi - f.lo >= 2 && !out.iter().any(|c| c.text == f.text) {
+                        out.push(Cand::with(f.text.clone(), SEG_NOTE));
+                    }
+                }
+            }
+            for c in items.into_iter() {
+                if !out.iter().any(|x| x.text == c.text) {
+                    out.push(c);
+                }
+            }
+            items = out;
+        }
         let cl = &mut conv.clauses[i];
-        let items = clause_cands(svc, &left, &right, &cl.reading, &cl.surface, whole);
         cl.sel = items.iter().position(|c| c.text == cl.surface).unwrap_or(0);
         cl.cands = Some(items);
+    }
+
+    /// 区切り違いの候補に移ったか。移ったら、その範囲を1つにまとめ直す。
+    fn take_whole(&mut self, svc: &mut Services) {
+        let picked = self.conv.as_ref().and_then(|c| {
+            let cl = c.clauses.get(c.focus)?;
+            let cand = cl.cands.as_ref()?.get(cl.sel)?;
+            (cand.note == SEG_NOTE).then(|| cand.text.clone())
+        });
+        let Some(t) = picked else { return };
+        let fork = self.conv.as_ref().and_then(|c| c.forks.iter().find(|f| f.lo == c.focus && f.text == t).cloned());
+        let n = self.conv.as_ref().map(|c| c.clauses.len()).unwrap_or(0);
+        match fork {
+            Some(f) if !(f.lo == 0 && f.hi == n) => self.merge_range(f.lo, f.hi, t, svc),
+            _ => self.make_whole(t, svc),
+        }
+    }
+
+    /// fork を選んだ: [lo, hi) の文節を1つにまとめる。
+    fn merge_range(&mut self, lo: usize, hi: usize, text: String, svc: &mut Services) {
+        let Some(conv) = self.conv.as_ref() else { return };
+        if lo >= hi || hi > conv.clauses.len() || hi - lo < 2 {
+            return;
+        }
+        let clauses = conv.clauses.clone();
+        let reading: String = clauses[lo..hi].iter().map(|c| c.reading.as_str()).collect();
+        let left = format!("{}{}", svc.left, surfaces(&clauses[..lo]));
+        let right = format!("{}{}", surfaces(&clauses[hi..]), svc.right);
+        let items = clause_cands(svc, &left, &right, &reading, &text, clauses.len() == hi - lo);
+        let mut cl = Clause { reading: reading.clone(), surface: text.clone(), cands: None, sel: 0, top: 0 };
+        cl.sel = items.iter().position(|c| c.text == text).unwrap_or(0);
+        cl.surface = items.get(cl.sel).map(|c| c.text.clone()).unwrap_or(text);
+        cl.cands = Some(items);
+        // 元に戻した時に、fork を選んだままの候補が残らないようにする (候補は next ensure_cands で作り直す)
+        let mut backup_clauses = clauses.clone();
+        for c in backup_clauses.iter_mut() {
+            c.cands = None;
+            c.sel = 0;
+            c.top = 0;
+        }
+        let backup = MergeBackup { clauses: backup_clauses, whole: conv.whole.clone(), forks: conv.forks.clone(), whole_reading: conv.whole_reading.clone() };
+        let mut new_clauses: Vec<Clause> = clauses[..lo].to_vec();
+        new_clauses.push(cl);
+        new_clauses.extend_from_slice(&clauses[hi..]);
+        self.conv = Some(Conv {
+            clauses: new_clauses,
+            focus: lo,
+            list_open: true,
+            predict: false,
+            whole: Vec::new(),
+            whole_reading: String::new(),
+            forks: Vec::new(),
+            merge_backup: Some(backup),
+        });
+        let page = svc.cfg.page_size.max(1);
+        self.follow(page);
+    }
+
+    /// fork でまとめた文節を元に戻す (Shift+←→ を押した時)。
+    fn unmerge(&mut self) -> bool {
+        let Some(conv) = self.conv.as_mut() else { return false };
+        let Some(b) = conv.merge_backup.take() else { return false };
+        conv.clauses = b.clauses;
+        conv.whole = b.whole;
+        conv.forks = b.forks;
+        conv.whole_reading = b.whole_reading;
+        conv.focus = conv.focus.min(conv.clauses.len().saturating_sub(1));
+        conv.list_open = false;
+        true
+    }
+
+    fn make_whole(&mut self, text: String, svc: &mut Services) {
+        let Some(conv) = self.conv.as_ref() else { return };
+        let reading = conv.whole_reading.clone();
+        if reading.is_empty() {
+            return;
+        }
+        let mut cl = Clause { reading: reading.clone(), surface: text.clone(), cands: None, sel: 0, top: 0 };
+        let items = clause_cands(svc, svc.left, svc.right, &reading, &text, true);
+        cl.sel = items.iter().position(|c| c.text == text).unwrap_or(0);
+        cl.surface = items.get(cl.sel).map(|c| c.text.clone()).unwrap_or(text);
+        cl.cands = Some(items);
+        self.conv = Some(Conv { clauses: vec![cl], focus: 0, list_open: true, predict: false, whole: Vec::new(), whole_reading: reading, forks: Vec::new(), merge_backup: None });
+        let page = svc.cfg.page_size.max(1);
+        self.follow(page);
     }
 
     /// 文節の長さを1字変える。後ろの文節は変換し直す。
@@ -998,6 +1194,10 @@ impl Composer {
         let conv = self.conv.as_mut().unwrap();
         conv.clauses = clauses;
         conv.list_open = false;
+        conv.whole.clear();
+        conv.whole_reading.clear();
+        conv.forks.clear();
+        conv.merge_backup = None;
     }
 
     fn back_to_input(&mut self, svc: &mut Services) {
@@ -1046,6 +1246,153 @@ fn surfaces(cl: &[Clause]) -> String {
 }
 
 /// 読みを変換して文節に分ける。
+/// 区切りの違う候補の札 (文節0の候補に混ぜる)
+const SEG_NOTE: &str = "区切り";
+
+/// 経路のコストの差を確率に直す温度 (shunti IMEのbuild_treeと同じ)
+const FORK_TEMP: f64 = 2500.0;
+
+/// 変換の上位経路から、1位と区切り方が違う所 (fork) を取り出す。
+/// 1位の文節の境目をまたぐ経路だけを残し、その経路の文節を1つにまとめた表記を返す。
+fn build_forks(clauses: &[Clause], paths: &[Path16]) -> Vec<Fork> {
+    if clauses.len() < 2 || paths.is_empty() {
+        return Vec::new();
+    }
+    let mut cuts: Vec<usize> = Vec::with_capacity(clauses.len());
+    let mut total = 0usize;
+    for c in clauses {
+        total += c.reading.encode_utf16().count();
+        cuts.push(total);
+    }
+    let mut starts: Vec<usize> = Vec::with_capacity(clauses.len());
+    let mut acc = 0usize;
+    for c in clauses {
+        starts.push(acc);
+        acc += c.reading.encode_utf16().count();
+    }
+    #[derive(Clone)]
+    struct Chunk {
+        rs: usize,
+        re: usize,
+        surface: String,
+    }
+    let mut pc: Vec<(f64, Vec<Chunk>)> = Vec::new();
+    for p in paths {
+        let mut ch: Vec<Chunk> = Vec::new();
+        let mut cur: Option<Chunk> = None;
+        let mut prev_end = 0usize;
+        for (pe, tx) in &p.words {
+            let re = *pe;
+            let c = cur.get_or_insert_with(|| Chunk { rs: prev_end, re, surface: String::new() });
+            c.surface.push_str(&String::from_utf16_lossy(tx));
+            c.re = re;
+            prev_end = re;
+            if cuts.contains(&re) {
+                ch.push(cur.take().unwrap());
+            }
+        }
+        if let Some(c) = cur {
+            // 読み全体を覆っていない経路は使わない
+            if c.re != total {
+                continue;
+            }
+            ch.push(c);
+        } else if ch.last().map(|x| x.re) != Some(total) {
+            continue;
+        }
+        pc.push((p.cost, ch));
+    }
+    let np = pc.len();
+    if np == 0 || pc[0].1.is_empty() {
+        return Vec::new();
+    }
+    let base = pc[0].0;
+    let mut w: Vec<f64> = pc.iter().map(|x| (-(x.0 - base) / FORK_TEMP).exp()).collect();
+    let sum: f64 = w.iter().sum();
+    if sum <= 0.0 || !sum.is_finite() {
+        return Vec::new();
+    }
+    for x in w.iter_mut() {
+        *x /= sum;
+    }
+    let ends = |c: &Vec<Chunk>| -> Vec<usize> { c.iter().map(|x| x.re).collect() };
+    let b0 = ends(&pc[0].1);
+    let total_end = b0[b0.len() - 1];
+    struct RawFork {
+        a: usize,
+        b: usize,
+        p: usize,
+        mass: f64,
+        best: f64,
+    }
+    let mut raw: Vec<RawFork> = Vec::new();
+    for p in 1..np {
+        let bp = ends(&pc[p].1);
+        let mut a: Option<usize> = None;
+        let mut b = 0usize;
+        for &x in &bp {
+            if !b0.contains(&x) {
+                a = Some(a.map_or(x, |v| v.min(x)));
+                b = b.max(x);
+            }
+        }
+        for &x in &b0 {
+            if !bp.contains(&x) && x != total_end {
+                a = Some(a.map_or(x, |v| v.min(x)));
+                b = b.max(x);
+            }
+        }
+        let Some(a) = a else { continue };
+        let mut lo = 0usize;
+        let mut hi = total_end;
+        for &x in &b0 {
+            if x < a && bp.contains(&x) {
+                lo = lo.max(x);
+            }
+            if x > b && bp.contains(&x) {
+                hi = hi.min(x);
+            }
+        }
+        let mut clash = false;
+        for f in raw.iter_mut() {
+            if !(hi <= f.a || lo >= f.b) {
+                if lo == f.a && hi == f.b {
+                    f.mass += w[p];
+                }
+                clash = true;
+                break;
+            }
+        }
+        if !clash {
+            raw.push(RawFork { a: lo, b: hi, p, mass: w[p], best: w[p] });
+        }
+    }
+    let mut out: Vec<Fork> = Vec::new();
+    for f in raw {
+        // 確率の低い迷い所は出さない (shunti IMEの閾値と同じ)
+        if f.mass < 0.08 || f.best < 0.06 {
+            continue;
+        }
+        let Some(lo) = starts.iter().position(|&x| x == f.a) else { continue };
+        let Some(hi) = cuts.iter().position(|&x| x == f.b).map(|i| i + 1) else { continue };
+        if hi <= lo + 1 {
+            continue;
+        }
+        let text: String = pc[f.p]
+            .1
+            .iter()
+            .filter(|x| x.rs >= f.a && x.re <= f.b)
+            .map(|x| x.surface.as_str())
+            .collect();
+        if text.is_empty() || out.iter().any(|x| x.text == text) {
+            continue;
+        }
+        out.push(Fork { lo, hi, text, prob: f.mass as f32 });
+    }
+    out.sort_by(|a, b| b.prob.partial_cmp(&a.prob).unwrap_or(std::cmp::Ordering::Equal));
+    out
+}
+
 fn split_clauses(svc: &mut Services, left: String, reading: &str, keys: Option<(String, Vec<i32>)>, learned: bool) -> Vec<Clause> {
     let one = |s: String| vec![Clause { reading: reading.to_string(), surface: s, cands: None, sel: 0, top: 0 }];
     let Some(e) = svc.engine.as_deref_mut() else {

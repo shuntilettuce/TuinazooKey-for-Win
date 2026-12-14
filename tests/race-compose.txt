@@ -1,0 +1,22 @@
+# 変換中に文字を打つ (M1) / 変換中の Backspace / Esc
+wait 1200
+type tenki
+wait 200
+key SPACE
+wait 150
+expect 天気
+type a
+wait 200
+expect 天気あ
+wait 100
+key ESC
+wait 150
+expect 天気
+clear
+type nihon
+wait 150
+key SPACE
+wait 150
+key BACK
+wait 150
+expect にほん

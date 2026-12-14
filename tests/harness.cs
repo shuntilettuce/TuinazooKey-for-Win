@@ -41,6 +41,7 @@ class Harness
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int ActivateFn();
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int TestKeyFn(uint vk, IntPtr lparam);
     static TestKeyFn testKey;
+    static TestKeyFn testKeyDown;
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate void SettingFn([MarshalAs(UnmanagedType.LPWStr)] string k, [MarshalAs(UnmanagedType.LPWStr)] string v);
     static SettingFn setting;
 
@@ -110,6 +111,7 @@ class Harness
             var f = (ActivateFn)Marshal.GetDelegateForFunctionPointer(GetProcAddress(m, "TzkActivateOnCurrentThread"), typeof(ActivateFn));
             say("activate hr=" + f());
             testKey = (TestKeyFn)Marshal.GetDelegateForFunctionPointer(GetProcAddress(m, "TzkTestKey"), typeof(TestKeyFn));
+            testKeyDown = (TestKeyFn)Marshal.GetDelegateForFunctionPointer(GetProcAddress(m, "TzkTestKeyDownOnly"), typeof(TestKeyFn));
             setting = (SettingFn)Marshal.GetDelegateForFunctionPointer(GetProcAddress(m, "TzkTestSetting"), typeof(SettingFn));
             var clsid = new Guid("529A9E6B-6587-4F23-AB9E-9C7D683E3C50");
             var iid = new Guid("AA80E7F0-2021-11D2-93E0-0060B067B86E");
@@ -145,6 +147,19 @@ class Harness
                         {
                             short v = VkKeyScanW(c);
                             Send((ushort)(v & 0xff), (v & 0x100) != 0, false);
+                        }
+                        break;
+                    case "keydownonly":
+                        {
+                            ushort vk = Vk(arg);
+                            var ks = new byte[256];
+                            GetKeyboardState(ks);
+                            ks[vk] = 0x80;
+                            SetKeyboardState(ks);
+                            uint scan = MapVirtualKeyW(vk, 0);
+                            testKeyDown(vk, new IntPtr((long)(1 | (scan << 16))));
+                            ks[vk] = 0;
+                            SetKeyboardState(ks);
                         }
                         break;
                     case "key":

@@ -37,10 +37,11 @@ struct State {
     right: String,
     /// 最近確定した (表記, 読み)。再変換で読みを引く
     recent: Vec<(String, String)>,
+    /// 再変換で消した元の文。Escで取り消したら戻す
+    reconvert_backup: Option<String>,
     langbar: Option<ITfLangBarItemButton>,
     /// Ctrlを単独で押して離した時刻 (2回続けて押すと巻物)
     ctrl_tap: Option<Instant>,
-    ctrl_clean: bool,
     /// 選択した文の道具の一覧 (候補ウィンドウに出している時)
     tools: Option<crate::tools::ToolList>,
     /// 最後に分かった未確定文字列の位置 (画面の座標)。確定した後の知らせをここに出す
@@ -87,6 +88,7 @@ fn edit(ctx: &ITfContext, tid: u32, write: bool, f: impl FnOnce(u32) -> Result<(
     let hr = unsafe { ctx.RequestEditSession(tid, &s, TF_ES_SYNC | rw)? };
     // キーの処理の外 (候補のクリックなど) では、同期の編集を断るアプリがある。その時は非同期で頼み直す
     if hr == TF_E_SYNCHRONOUS {
+        crate::diag("edit: sync refused (TF_E_SYNCHRONOUS), async retry");
         let hr = unsafe { ctx.RequestEditSession(tid, &s, TF_ES_ASYNCDONTCARE | rw)? };
         return hr.ok();
     }
@@ -412,10 +414,14 @@ impl TextService {
             }
             return Action::Compose(k, m);
         }
-        let typed = if ctrl { char_of(vk, lp) } else { input_char(vk, lp, shift) };
+        // ここから先は文字の入力。Ctrl付きはアプリのショートカット (Ctrl+C/V/X/Z/Aなど) に渡す。
+        // Ctrl+K/I (カタカナ) と Ctrl+S (AI) は上で処理済み。
+        if ctrl {
+            return Action::Pass;
+        }
+        let typed = input_char(vk, lp, shift);
         match typed {
             Some(c) if !c.is_control() => Action::Compose(Key::Char(c), m),
-            _ if ctrl => Action::Compose(Key::Char('\0'), m), // 入力中のCtrl+英字はアプリに渡さない
             _ => Action::Pass,
         }
     }
@@ -462,19 +468,23 @@ impl TextService {
     fn flush(this: &ComObject<TextService>, ctx: &ITfContext) -> Result<()> {
         let tid = this.st.borrow().tid;
         let cfg = shared::config();
-        let (commit, view) = {
+        let (commit, view, frozen) = {
             let mut st = this.st.borrow_mut();
             let c = st.composer.take_commit();
-            (c, st.composer.view(&cfg))
+            let fz = st.composer.was_frozen();
+            (c, st.composer.view(&cfg), fz)
         };
         let before = this.st.borrow().left.clone();
         if let Some(t) = &commit {
             let mut st = this.st.borrow_mut();
             st.left.push_str(t);
-            let reading = st.composer.last_reading();
-            st.recent.push((t.clone(), reading));
-            if st.recent.len() > 30 {
-                st.recent.remove(0);
+            // 本体を失って確定扱いにした文は、読みが分からない。recent には入れない
+            if !frozen {
+                let reading = st.composer.last_reading();
+                st.recent.push((t.clone(), reading));
+                if st.recent.len() > 30 {
+                    st.recent.remove(0);
+                }
             }
         }
         let me = this.clone();
@@ -495,7 +505,9 @@ impl TextService {
         crate::maki::monitor(&view);
         crate::emojipick::query(&view.reading);
         if let Some(t) = &commit_text {
-            Self::proofread(this, t, &before);
+            if !frozen {
+                Self::proofread(this, t, &before);
+            }
         }
         match &view.cands {
             Some(cv) => {
@@ -548,6 +560,7 @@ impl TextService {
         let atoms = self.st.borrow().atoms;
         let prop = ctx.GetProperty(&GUID_PROP_ATTRIBUTE).ok();
         let mut comp = self.st.borrow().composition.clone();
+        crate::diag(&format!("write commit={:?} view={:?}", commit, view.text));
         if let Some(text) = commit {
             match comp.take() {
                 Some(c) => {
@@ -570,13 +583,37 @@ impl TextService {
                 }
             }
             self.st.borrow_mut().composition = None;
+            self.st.borrow_mut().reconvert_backup = None;
         }
         if view.text.is_empty() {
+            // 再変換を Esc で取り消した時は、消した元の文を戻す
+            let restore = if commit.is_none() { self.st.borrow().reconvert_backup.clone() } else { None };
+            let mut restored = false;
             if let Some(c) = comp.take() {
                 if let Ok(r) = c.GetRange() {
-                    let _ = r.SetText(ec, 0, &[]);
+                    match &restore {
+                        Some(text) => {
+                            if r.SetText(ec, 0, &wide(text)).is_ok() {
+                                restored = true;
+                            }
+                        }
+                        None => {
+                            let _ = r.SetText(ec, 0, &[]);
+                        }
+                    }
                 }
                 let _ = c.EndComposition(ec);
+            } else if let Some(text) = &restore {
+                if let Ok(ins) = ctx.cast::<ITfInsertAtSelection>() {
+                    if let Ok(r) = ins.InsertTextAtSelection(ec, INSERT_TEXT_AT_SELECTION_FLAGS(0), &wide(text)) {
+                        let _ = r.Collapse(ec, TF_ANCHOR_END);
+                        set_caret(ctx, ec, &r);
+                        restored = true;
+                    }
+                }
+            }
+            if restored {
+                self.st.borrow_mut().reconvert_backup = None;
             }
             self.st.borrow_mut().composition = None;
             return Ok(None);
@@ -633,6 +670,7 @@ impl TextService {
         let mut st = this.st.borrow_mut();
         st.composer.reset();
         st.composition = None;
+        st.reconvert_backup = None;
         candwin::hide();
     }
 }
@@ -721,7 +759,7 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
         crate::notes::destroy();
         crate::dictui::destroy();
         crate::tableui::destroy();
-        crate::maki::destroy();
+        // 巻物は Mac版と同じく、入力欄から離れても残す (自分で閉じるまで消さない)
         crate::smoke::destroy();
         crate::modeind::destroy();
         log("deactivate: prefs gone");
@@ -830,6 +868,7 @@ impl ITfCompositionSink_Impl for TextService_Impl {
         let mut st = self.st.borrow_mut();
         st.composer.reset();
         st.composition = None;
+        st.reconvert_backup = None;
         candwin::hide();
         Ok(())
     }
@@ -872,12 +911,30 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
     }
 
     fn OnTestKeyDown(&self, _pic: Option<&ITfContext>, wparam: WPARAM, lparam: LPARAM) -> Result<BOOL> {
-        self.track_ctrl(wparam.0 as u32, true);
-        Ok(BOOL::from(self.decide(wparam.0 as u32, lparam) != Action::Pass))
+        let repeat = (lparam.0 as u32) & (1 << 30) != 0;
+        self.track_ctrl_once(wparam.0 as u32, repeat);
+        let vk = wparam.0 as u32;
+        let act = self.decide(vk, lparam);
+        let eat = act != Action::Pass;
+        // OnKeyDown でもう一度 decide すると、かなキー2回のような「1回だけ効く」判断が消える。
+        // 決めた動作をそのまま渡す。
+        PENDING_KEY.with(|p| *p.borrow_mut() = if eat { Some((vk, act)) } else { None });
+        Ok(BOOL::from(eat))
     }
 
     fn OnKeyDown(&self, pic: Option<&ITfContext>, wparam: WPARAM, lparam: LPARAM) -> Result<BOOL> {
-        let act = self.decide(wparam.0 as u32, lparam);
+        let vk = wparam.0 as u32;
+        let repeat = (lparam.0 as u32) & (1 << 30) != 0;
+        // アプリによっては OnTestKeyDown が来ず、OnKeyDown だけが来る (Ctrl など)。
+        self.track_ctrl_once(vk, repeat);
+        let act = match PENDING_KEY.with(|p| p.borrow_mut().take()) {
+            Some((k, a)) if k == vk => a,
+            _ => self.decide(vk, lparam),
+        };
+        // 再変換の取り消しは Esc の時だけ。ほかのキーを打ったら、戻す用の控えは捨てる
+        if vk != 0x1B {
+            self.st.borrow_mut().reconvert_backup = None;
+        }
         log(&format!("keydown vk={:#x} ctx={} open={} act={}", wparam.0, pic.is_some(), self.is_open(), act != Action::Pass));
         let me = self.to_object();
         // 入力先 (ITfContext) が無くても動く物: 入切、ショートカットのウィンドウ、数字キーのパネル
@@ -938,8 +995,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
         Ok(TRUE)
     }
 
-    fn OnTestKeyUp(&self, _pic: Option<&ITfContext>, wparam: WPARAM, _lparam: LPARAM) -> Result<BOOL> {
-        self.track_ctrl(wparam.0 as u32, false);
+    fn OnTestKeyUp(&self, _pic: Option<&ITfContext>, _wparam: WPARAM, _lparam: LPARAM) -> Result<BOOL> {
         Ok(FALSE)
     }
 
@@ -961,44 +1017,80 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
 
 impl TextService {
     /// Ctrlだけを2回続けて押したら巻物を開く・閉じる。
-    fn track_ctrl(&self, vk: u32, pressed: bool) {
+    fn track_ctrl_once(&self, vk: u32, repeat: bool) {
+        // OnTestKeyDown と OnKeyDown の両方に同じ押下が来るアプリがある。直後の重複は数えない。
+        let fresh = CTRL_SEEN.with(|c| {
+            let now = Instant::now();
+            let dup = match *c.borrow() {
+                Some((v, t)) => v == vk && now.duration_since(t).as_millis() < 50,
+                None => false,
+            };
+            *c.borrow_mut() = Some((vk, now));
+            !dup
+        });
+        if fresh {
+            self.track_ctrl(vk, true, repeat);
+        }
+    }
+
+    fn track_ctrl(&self, vk: u32, pressed: bool, repeat: bool) {
+        if !pressed {
+            return;
+        }
         let is_ctrl = matches!(VIRTUAL_KEY(vk as u16), VK_CONTROL | VK_LCONTROL | VK_RCONTROL);
+        crate::diag(&format!("ctrl key vk={vk:#x} is_ctrl={is_ctrl} repeat={repeat}"));
         let mut st = self.st.borrow_mut();
-        if pressed {
-            if is_ctrl {
-                st.ctrl_clean = true;
-            } else {
-                st.ctrl_clean = false;
-                st.ctrl_tap = None;
-            }
+        if !is_ctrl {
+            // 他のキーを押したら、次の Ctrl は1回目から数え直す
+            st.ctrl_tap = None;
             return;
         }
-        if !is_ctrl || !st.ctrl_clean {
+        // 押しっぱなしの繰り返しは数えない
+        if repeat {
             return;
         }
-        st.ctrl_clean = false;
         let now = Instant::now();
-        match st.ctrl_tap {
-            Some(t) if now.duration_since(t).as_millis() < 400 => {
+        if let Some(t) = st.ctrl_tap {
+            if now.duration_since(t).as_millis() < 450 {
                 st.ctrl_tap = None;
                 drop(st);
-                if self.is_open() && crate::settings::bool_of("ctrl_double_maki", true) {
+                if crate::settings::bool_of("ctrl_double_maki", true) {
                     crate::maki::toggle();
                 }
+                return;
             }
-            _ => st.ctrl_tap = Some(now),
         }
+        st.ctrl_tap = Some(now);
     }
 
     /// 選んでいる文 (無ければ直前に確定した文) を変換し直す。
     fn reconvert(this: &ComObject<TextService>, ctx: &ITfContext) {
         let tid = this.st.borrow().tid;
+        // 選んでいなければ、直前に確定した語を対象にする (かなキー2回の再変換)
+        let last_word = this.st.borrow().recent.last().map(|(s, _)| s.clone()).filter(|s| !s.is_empty());
         let got = std::rc::Rc::new(RefCell::new(String::new()));
         let g2 = got.clone();
         let c2 = ctx.clone();
+        let lw = last_word.clone();
         let _ = edit(ctx, tid, false, move |ec| unsafe {
             if let Some(r) = selection(&c2, ec) {
-                *g2.borrow_mut() = range_text(ec, &r, 256);
+                let mut t = range_text(ec, &r, 256);
+                if t.is_empty() {
+                    if let Some(w) = &lw {
+                        if let Ok(a) = r.Clone() {
+                            let _ = a.Collapse(ec, TF_ANCHOR_END);
+                            let n = w.encode_utf16().count() as i32;
+                            let mut moved = 0;
+                            if a.ShiftStart(ec, -n, &mut moved, std::ptr::null()).is_ok() && moved != 0 {
+                                let t2 = range_text(ec, &a, 256);
+                                if &t2 == w {
+                                    t = t2;
+                                }
+                            }
+                        }
+                    }
+                }
+                *g2.borrow_mut() = t;
             }
             Ok(())
         });
@@ -1023,19 +1115,46 @@ impl TextService {
             }
         };
         // 選んだ文を消して、読みを打ったことにする
+        // Esc で取り消した時に戻せるよう、消す前の文を控える
+        this.st.borrow_mut().reconvert_backup = Some(text.clone());
         let c3 = ctx.clone();
+        let t3 = text.clone();
+        let did = std::rc::Rc::new(std::cell::Cell::new(false));
+        let d2 = did.clone();
         let _ = edit(ctx, tid, true, move |ec| unsafe {
             if let Some(r) = selection(&c3, ec) {
-                let _ = r.SetText(ec, 0, &[]);
-                // 選択の反転表示と表示属性を残さない (残すと、次に出る文が白く塗られる)
-                if let Ok(prop) = c3.GetProperty(&GUID_PROP_ATTRIBUTE) {
-                    let _ = prop.Clear(ec, &r);
+                // 選んでいなければ、直前に確定した語の分だけ後ろへ広げる
+                let mut target = r;
+                let cur = range_text(ec, &target, 256);
+                if cur != t3 {
+                    if let Ok(mut b) = target.Clone() {
+                        let _ = b.Collapse(ec, TF_ANCHOR_END);
+                        let n = t3.encode_utf16().count() as i32;
+                        let mut moved = 0;
+                        if b.ShiftStart(ec, -n, &mut moved, std::ptr::null()).is_ok() && moved != 0 {
+                            target = b;
+                        }
+                    }
                 }
-                let _ = r.Collapse(ec, TF_ANCHOR_END);
-                set_caret(&c3, ec, &r);
+                // 消す前に、本当に対象の文かをもう一度見る (間の編集で別の所へ移っていると危ない)
+                if range_text(ec, &target, 256) == t3 {
+                    let _ = target.SetText(ec, 0, &[]);
+                    // 選択の反転表示と表示属性を残さない (残すと、次に出る文が白く塗られる)
+                    if let Ok(prop) = c3.GetProperty(&GUID_PROP_ATTRIBUTE) {
+                        let _ = prop.Clear(ec, &target);
+                    }
+                    let _ = target.Collapse(ec, TF_ANCHOR_END);
+                    set_caret(&c3, ec, &target);
+                    d2.set(true);
+                }
             }
             Ok(())
         });
+        if !did.get() {
+            this.st.borrow_mut().reconvert_backup = None;
+            crate::maki::say("再変換：文が変わりました");
+            return;
+        }
         // 文脈を読み直してから変換する
         let me = this.clone();
         let c4 = ctx.clone();
@@ -1209,6 +1328,18 @@ pub fn test_key(vk: u32, lparam: isize) -> i32 {
     }
 }
 
+/// 試験用: OnTestKeyDown を通さず OnKeyDown だけを渡す (アプリが Test を呼ばないキーの再現)。
+pub fn test_key_down_only(vk: u32, lparam: isize) -> i32 {
+    let Some(me) = CURRENT.with(|c| c.borrow().clone()) else { return -1 };
+    let Some(tm) = me.st.borrow().tm.clone() else { return -1 };
+    let ctx = unsafe { tm.GetFocus().ok().and_then(|d| d.GetTop().ok()) };
+    let Some(ctx) = ctx else { return -1 };
+    let sink: ITfKeyEventSink = me.to_interface();
+    unsafe {
+        sink.OnKeyDown(&ctx, WPARAM(vk as usize), LPARAM(lparam)).map(|b| b.as_bool() as i32).unwrap_or(-1)
+    }
+}
+
 /// 道具のウィンドウ (絵文字ピッカー・手書き) から、いまフォーカスのある文書のカーソルの所に字を入れる。
 /// キー入力を送らずにTSFの編集で入れるので、このIMEが字を入力として拾い直すことがない。入れられなければfalse。
 pub fn insert_at_selection(text: &str) -> bool {
@@ -1326,6 +1457,12 @@ pub fn maki_action(name: &'static str) {
         crate::maki::notify("入力先の欄が見つかりません。文書の欄をクリックしてから押してください");
         return;
     };
+    // 再変換は、この中で自分の編集セッションを要求する。ここでさらに編集セッションを
+    // 開くと入れ子になって失敗するので、直接呼ぶ (RequestEditSession はどのスレッドからでもよい)。
+    if name == "再変換" {
+        TextService::reconvert(&me, &ctx);
+        return;
+    }
     let me2 = me.clone();
     let c2 = ctx.clone();
     let s: ITfEditSession = Edit {
@@ -1379,6 +1516,9 @@ fn composing_action(me: &ComObject<TextService>, name: &'static str) -> bool {
             true
         }
         "再変換" => {
+            if text.trim().is_empty() {
+                return false;
+            }
             let reading = view.reading.clone();
             let found = me.services_run(|c, l, r| {
                 c.reconvert(&reading, l, r);
@@ -1598,6 +1738,10 @@ pub fn transform_selection(f: Box<dyn Fn(&str) -> String>) {
 thread_local! {
     /// かなキーを最後に押した時刻 (2回押しの判定)
     static KANA_AT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// OnTestKeyDown で決めた動作。OnKeyDown で同じキーならこれを使う (decide を2回走らせない)
+    static PENDING_KEY: std::cell::RefCell<Option<(u32, Action)>> = const { std::cell::RefCell::new(None) };
+    /// 直前に Ctrl 判定へ渡したキー (Test と Down の二重を防ぐ)
+    static CTRL_SEEN: std::cell::RefCell<Option<(u32, Instant)>> = const { std::cell::RefCell::new(None) };
 }
 
 /// キャレット (選んでいる所の始め) より前の文。n字まで。

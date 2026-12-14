@@ -1,0 +1,10 @@
+# 本体を落とされた後も、打っていた文を残す
+wait 1200
+type kanji
+wait 3500
+type a
+wait 600
+show
+type i
+wait 400
+show

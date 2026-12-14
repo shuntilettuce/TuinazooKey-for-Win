@@ -245,6 +245,12 @@ pub extern "system" fn TzkTestKey(vk: u32, lparam: isize) -> i32 {
     service::test_key(vk, lparam)
 }
 
+/// 試験用: OnKeyDown だけを渡す (TestKeyDown が来ないキーの再現)。
+#[no_mangle]
+pub extern "system" fn TzkTestKeyDownOnly(vk: u32, lparam: isize) -> i32 {
+    service::test_key_down_only(vk, lparam)
+}
+
 /// このDLLの版。更新のときに、新しいDLLが本当に読めるかを確かめるために使う。
 #[no_mangle]
 pub extern "system" fn TzkVersionString(out: *mut u16, cap: i32) -> i32 {
@@ -321,6 +327,7 @@ pub unsafe extern "system" fn TzkTestSetting(key: *const u16, value: *const u16)
             "dict-add" => dictui::test_add(rest.first().copied().unwrap_or(""), rest.get(1).copied().unwrap_or(""), num(2)),
             "dict-filter" => dictui::test_filter(rest.first().copied().unwrap_or("")),
             "maki" => maki::test_expand(num(0) == 1),
+            "maki-anim" => maki::test_animate(num(0) == 1),
             "maki-toggle" => maki::toggle(),
             "smoke" => smoke::test_puff(num(0) as i32, num(1) as i32),
             "maki-tool" => maki::test_tool(num(0)),
@@ -422,6 +429,7 @@ pub(crate) fn install_panic_log() {
         }));
     });
 }
+
 
 
 

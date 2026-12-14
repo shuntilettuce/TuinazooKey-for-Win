@@ -1,0 +1,17 @@
+# 実アプリと同じく OnKeyDown だけが来る Ctrl 2回
+wait 1200
+keydownonly CTRL
+wait 130
+keydownonly CTRL
+wait 900
+set tool! vis maki
+keydownonly CTRL
+wait 130
+keydownonly CTRL
+wait 900
+set tool! vis maki
+keydownonly CTRL
+wait 130
+keydownonly CTRL
+wait 900
+set tool! vis maki

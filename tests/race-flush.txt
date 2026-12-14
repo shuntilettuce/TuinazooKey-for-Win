@@ -1,0 +1,17 @@
+# 候補クリック相当 (キー処理の外の flush) の後にすぐ打つ
+wait 1200
+type tenki
+wait 250
+set tool! maki 1
+wait 100
+set tool! maki-tool 2
+wait 5
+type a
+wait 250
+expect 天気あ
+wait 100
+key ESC
+wait 100
+type ka
+wait 200
+expect か

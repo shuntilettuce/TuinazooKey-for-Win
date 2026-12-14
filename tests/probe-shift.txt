@@ -1,0 +1,4 @@
+﻿wait 1200
+key shift+A
+wait 300
+show

@@ -20,6 +20,10 @@ pub struct Session {
     remote: Option<Client>,
     /// 本体から届いた最後の様子
     cache: State,
+    /// 本体を失った時に、未確定だった文を確定として出すための控え
+    frozen: Option<String>,
+    /// 直前の take_commit が frozen 由来だった
+    frozen_taken: bool,
     last_try: Option<std::time::Instant>,
     /// 版が違う本体だった (このプロセスではもう頼まない)
     gave_up: bool,
@@ -99,8 +103,13 @@ impl Session {
                 Some(ret)
             }
             None => {
-                // 本体が落ちた・入れ替わった: すぐつなぎ直す (新しい本体を起こす)。だめならこのプロセスで
-                shared::log("session: host lost, reconnecting");
+                // 本体が落ちた・入れ替わった。いま出している未確定の文は捨てずに、
+                // 「確定した文」として文書に残す (次の flush で書き出す)。
+                shared::log("session: host lost, freeze composition");
+                let text = self.cache.view.text.clone();
+                if !text.is_empty() {
+                    self.frozen = Some(text);
+                }
                 self.remote = None;
                 self.cache = State::default();
                 self.last_try = None;
@@ -109,17 +118,11 @@ impl Session {
         }
     }
 
-    /// 頼む。本体を失ったら1度だけつなぎ直して、もう一度頼む。
+    /// 頼む。本体を失ったら、打っていた文を確定扱いにして、このプロセスで続ける。
     fn ask_retry(&mut self, body: Writer) -> Option<bool> {
-        let bytes = body.0.clone();
-        if let Some(r) = self.ask(body) {
-            return Some(r);
-        }
-        self.connect();
-        if self.remote_on() {
-            return self.ask(Writer(bytes));
-        }
-        None
+        // つなぎ直して同じキーを新しい本体へ送り直すと、前の文脈が無いまま1文字目から
+        // やり直しになって、打っていた文が消える。ここでは送り直さない。
+        self.ask(body)
     }
 
     fn run_local<R>(&mut self, left: &str, right: &str, f: impl FnOnce(&mut Composer, &mut Services) -> R) -> R {
@@ -173,6 +176,7 @@ impl Session {
 
     pub fn reset(&mut self) {
         self.local.reset();
+        self.frozen = None;
         if self.remote_on() {
             let mut w = Writer::default();
             w.u8(req::RESET);
@@ -183,7 +187,9 @@ impl Session {
 
     pub fn is_empty(&self) -> bool {
         if self.remote_on() {
-            self.cache.empty
+            // empty の印だけでなく、実際に未確定の文が無いことも見る
+            // (確定直後に印が古いままだと、再変換などが「打っている途中」扱いになる)
+            self.cache.empty && self.cache.view.text.is_empty() && self.cache.view.reading.is_empty()
         } else {
             self.local.is_empty()
         }
@@ -198,11 +204,35 @@ impl Session {
     }
 
     pub fn take_commit(&mut self) -> Option<String> {
+        self.frozen_taken = false;
+        if let Some(f) = self.frozen.take() {
+            // 本体を失う直前に打っていた文。確定として出し、未確定は空にする。
+            // 順序は「本体に残っていた確定」→「失った時の未確定」→「このキーでローカルが作った確定」
+            let c = self.cache.commit.take();
+            let l = self.local.take_commit();
+            self.cache.view = View::default();
+            self.cache.empty = true;
+            self.frozen_taken = true;
+            let mut out = String::new();
+            if let Some(c) = c {
+                out.push_str(&c);
+            }
+            out.push_str(&f);
+            if let Some(l) = l {
+                out.push_str(&l);
+            }
+            return Some(out);
+        }
         if self.remote_on() {
             self.cache.commit.take()
         } else {
             self.local.take_commit()
         }
+    }
+
+    /// 直前に take_commit が返した物が「本体を失った時の未確定文」だったか
+    pub fn was_frozen(&self) -> bool {
+        self.frozen_taken
     }
 
     pub fn last_reading(&self) -> String {

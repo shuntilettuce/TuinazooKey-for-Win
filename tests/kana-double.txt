@@ -1,0 +1,13 @@
+# かなキー2回で再変換 (設定をオンにした時)
+wait 1200
+set kana_double 1
+type kanji
+wait 300
+key ENTER
+wait 300
+show
+key 0x15
+wait 150
+key 0x15
+wait 600
+show
