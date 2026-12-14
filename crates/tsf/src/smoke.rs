@@ -7,54 +7,19 @@ use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use crate::ui::{self, rgba};
+use crate::ui;
 
 const CLASS: PCWSTR = w!("TuinazookeySmoke");
 const TIMER: usize = 1;
 const W: f32 = 360.0;
 const H: f32 = 260.0;
-const CLOUD: f32 = 306.0;
 const DUR: f32 = 0.60;
+/// Mac版の20fpsのコマ。0.05秒ごとに次の絵へ。
+const FRAME_S: f32 = 0.05;
 
-/// Mac版の60fps録画から読んだ、広がりと薄れ方 (経過秒, 値)。20fpsのこまに合わせる。
-const SCALE_KEYS: [(f32, f32); 6] = [(0.00, 0.366), (0.10, 0.549), (0.20, 0.739), (0.25, 0.887), (0.35, 1.000), (0.45, 1.000)];
-const ALPHA_KEYS: [(f32, f32); 6] = [(0.00, 1.0), (0.40, 1.0), (0.45, 0.7), (0.50, 0.4), (0.55, 0.15), (0.60, 0.0)];
-
-fn key(keys: &[(f32, f32)], t: f32) -> f32 {
-    let mut v = keys[0].1;
-    for &(k, x) in keys {
-        if t >= k {
-            v = x;
-        }
-    }
-    v
+fn sprite_index(t: f32) -> u8 {
+    ((t / FRAME_S) as usize).min(11) as u8
 }
-
-/// 雲を形づくる円 (中心からのずれと半径。CLOUD を 1 とした割合)。
-const PUFFS: [(f32, f32, f32); 17] = [
-    // 胴 (先に描く)
-    (-0.270, 0.050, 0.105),
-    (-0.090, 0.080, 0.125),
-    (0.100, 0.080, 0.120),
-    (0.270, 0.040, 0.100),
-    // 真ん中の埋め (上のふくらみとの隙間を塞ぐ)
-    (-0.150, 0.010, 0.105),
-    (0.000, 0.020, 0.130),
-    (0.150, 0.010, 0.105),
-    // 下のふくらみ
-    (-0.220, 0.130, 0.065),
-    (-0.070, 0.150, 0.070),
-    (0.090, 0.150, 0.070),
-    (0.230, 0.120, 0.060),
-    // 上の大きなふくらみ
-    (-0.250, -0.090, 0.105),
-    (-0.080, -0.150, 0.115),
-    (0.080, -0.140, 0.110),
-    (0.240, -0.080, 0.095),
-    // 左右の耳
-    (-0.400, -0.020, 0.060),
-    (0.400, -0.020, 0.070),
-];
 
 struct Smoke {
     hwnd: HWND,
@@ -112,36 +77,14 @@ fn draw(s: &Smoke) {
         return;
     }
     let t = s.start.elapsed().as_secs_f32();
-    let scale = key(&SCALE_KEYS, t);
-    let alpha = key(&ALPHA_KEYS, t);
+    let idx = sprite_index(t);
     let d = ui::dpi_of(s.hwnd);
     let (x, y) = (s.at.0 - ((W * d) / 2.0) as i32, s.at.1 - ((H * d) / 2.0) as i32);
     ui::float_with(s.hwnd, &s.gfx, &s.fonts, x, y, W, H, false, |pen| {
-        use windows::Win32::Graphics::Direct2D::Common::*;
-        use windows::Win32::Graphics::Direct2D::*;
-        let (cx, cy) = (W / 2.0, H / 2.0 + 4.0);
-        // 影は雲ぜんたいで1枚。広がっている間は白い面が一枚に見える
-        let bounds = D2D_RECT_F { left: 0.0, top: 0.0, right: W, bottom: H };
-        let shade = D2D1_LAYER_PARAMETERS { contentBounds: bounds, opacity: 0.26 * alpha, ..Default::default() };
-        if let Ok(layer) = unsafe { pen.rt.CreateLayer(None) } {
-            unsafe {
-                let _ = pen.rt.PushLayer(&shade, &layer);
-            }
-            for (dx, dy, r) in PUFFS {
-                pen.circle(cx + dx * CLOUD * scale + 1.5, cy + dy * CLOUD * scale + 3.5, r * CLOUD * scale + 0.5, rgba(0x8c8c8c, 1.0));
-            }
-            unsafe {
-                pen.rt.PopLayer();
-            }
-        } else {
-            for (dx, dy, r) in PUFFS {
-                pen.circle(cx + dx * CLOUD * scale + 1.5, cy + dy * CLOUD * scale + 3.5, r * CLOUD * scale + 0.5, rgba(0x8c8c8c, 0.10 * alpha));
-            }
-        }
-        // 白は円ごとに重ねる。薄れる時に重なりが濃く出る
-        for (dx, dy, r) in PUFFS {
-            pen.circle(cx + dx * CLOUD * scale, cy + dy * CLOUD * scale, r * CLOUD * scale, rgba(0xf7f7f7, 0.95 * alpha));
-        }
+        // Macのコマをそのまま置く。スプライト内の巻物中心は (113, 70)、煙は巻物の5px下が中心
+        let sx = W / 2.0 - 113.0;
+        let sy = H / 2.0 + 9.0 - 70.0;
+        pen.image(crate::ui::Img::Smoke(idx), 0, ui::rect(sx, sy, sx + 320.0, sy + 210.0), 1.0);
     });
 }
 
@@ -191,15 +134,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn smoke_keys_follow_mac() {
-        assert_eq!(key(&SCALE_KEYS, 0.0), 0.366);
-        assert_eq!(key(&SCALE_KEYS, 0.20), 0.739);
-        assert_eq!(key(&SCALE_KEYS, 0.350), 1.0);
-        assert_eq!(key(&ALPHA_KEYS, 0.400), 1.0);
-        assert_eq!(key(&ALPHA_KEYS, 0.450), 0.7);
-        assert_eq!(key(&ALPHA_KEYS, 0.60), 0.0);
+    fn sprite_index_follows_mac() {
+        assert_eq!(sprite_index(0.0), 0);
+        assert_eq!(sprite_index(0.10), 2);
+        assert_eq!(sprite_index(0.30), 6);
+        assert_eq!(sprite_index(0.55), 11);
+        assert_eq!(sprite_index(9.0), 11);
     }
 }
+
+
 
 
 

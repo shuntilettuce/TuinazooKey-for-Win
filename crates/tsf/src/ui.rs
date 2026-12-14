@@ -250,13 +250,31 @@ pub enum Img {
     ModeEn,
     /// 打っているついなちゃん (言い換え案のパネル)
     Tuina,
+    /// 巻物が消える時の煙 (Mac版の20fpsのコマを背景差分で抜いたもの)
+    Smoke(u8),
 }
+
+const SMOKE_PNG: [&[u8]; 12] = [
+    include_bytes!("../res/smoke/s00.png"),
+    include_bytes!("../res/smoke/s01.png"),
+    include_bytes!("../res/smoke/s02.png"),
+    include_bytes!("../res/smoke/s03.png"),
+    include_bytes!("../res/smoke/s04.png"),
+    include_bytes!("../res/smoke/s05.png"),
+    include_bytes!("../res/smoke/s06.png"),
+    include_bytes!("../res/smoke/s07.png"),
+    include_bytes!("../res/smoke/s08.png"),
+    include_bytes!("../res/smoke/s09.png"),
+    include_bytes!("../res/smoke/s10.png"),
+    include_bytes!("../res/smoke/s11.png"),
+];
 
 fn img_bytes(i: Img) -> &'static [u8] {
     match i {
         Img::ModeJa => include_bytes!("../res/mac/tsu_fill_32.png"),
         Img::ModeEn => include_bytes!("../res/mac/t_fill_32.png"),
         Img::Tuina => include_bytes!("../res/mac/tuina_typing.png"),
+        Img::Smoke(n) => SMOKE_PNG[(n as usize).min(SMOKE_PNG.len() - 1)],
     }
 }
 
