@@ -1,4 +1,4 @@
-//! 巻物が消える時の煙 (Mac版2.681の SmokePuffView)。
+﻿//! 巻物が消える時の煙 (Mac版2.681の SmokePuffView)。
 //!
 //! 白い雲を、消えた巻物の真ん中に重ねる。0.35秒かけて広がり、0.55秒で消える。
 
@@ -14,11 +14,11 @@ const TIMER: usize = 1;
 const W: f32 = 360.0;
 const H: f32 = 260.0;
 const CLOUD: f32 = 306.0;
-const DUR: f32 = 0.567;
+const DUR: f32 = 0.60;
 
-/// Mac版の60fps録画から読んだ、広がりと薄れ方 (経過秒, 値)。
-const SCALE_KEYS: [(f32, f32); 6] = [(0.000, 0.366), (0.083, 0.549), (0.183, 0.739), (0.250, 0.887), (0.350, 1.000), (0.433, 1.000)];
-const ALPHA_KEYS: [(f32, f32); 5] = [(0.000, 1.0), (0.400, 1.0), (0.450, 0.8), (0.517, 0.4), (0.567, 0.0)];
+/// Mac版の60fps録画から読んだ、広がりと薄れ方 (経過秒, 値)。20fpsのこまに合わせる。
+const SCALE_KEYS: [(f32, f32); 6] = [(0.00, 0.366), (0.10, 0.549), (0.20, 0.739), (0.25, 0.887), (0.35, 1.000), (0.45, 1.000)];
+const ALPHA_KEYS: [(f32, f32); 5] = [(0.00, 1.0), (0.40, 1.0), (0.45, 0.8), (0.55, 0.4), (0.60, 0.0)];
 
 fn key(keys: &[(f32, f32)], t: f32) -> f32 {
     let mut v = keys[0].1;
@@ -193,10 +193,12 @@ mod tests {
     #[test]
     fn smoke_keys_follow_mac() {
         assert_eq!(key(&SCALE_KEYS, 0.0), 0.366);
-        assert_eq!(key(&SCALE_KEYS, 0.183), 0.739);
+        assert_eq!(key(&SCALE_KEYS, 0.20), 0.739);
         assert_eq!(key(&SCALE_KEYS, 0.350), 1.0);
         assert_eq!(key(&ALPHA_KEYS, 0.400), 1.0);
         assert_eq!(key(&ALPHA_KEYS, 0.450), 0.8);
-        assert_eq!(key(&ALPHA_KEYS, 0.567), 0.0);
+        assert_eq!(key(&ALPHA_KEYS, 0.60), 0.0);
     }
 }
+
+
