@@ -305,24 +305,30 @@ pub fn reset_position() {
     }
 }
 
+/// いまの窓の大きさと置き場所。開く・巻く途中ならその途中の値。
+fn geometry(st: &Maki) -> (f32, f32, (i32, i32), bool) {
+    let (mut w, mut h) = size(st.rolled);
+    let mut at = st.at;
+    let mut animating = false;
+    if let Some(a) = &st.anim {
+        let t = a.start.elapsed().as_secs_f32();
+        let e = ease_out(t / ANIM_S);
+        w = a.from.0 + (a.to.0 - a.from.0) * e;
+        h = a.from.1 + (a.to.1 - a.from.1) * e;
+        // 開く時は幅が伸びてから左へ寄る。巻く時は同時に戻す
+        let shift = if a.opening { ease_out((t - 0.30) / 0.20) } else { e };
+        at.0 = a.from_at.0 + ((a.to_at.0 - a.from_at.0) as f32 * shift) as i32;
+        at.1 = a.from_at.1 + ((a.to_at.1 - a.from_at.1) as f32 * shift) as i32;
+        animating = true;
+    }
+    (w, h, at, animating)
+}
+
 fn redraw() {
     MAKI.with(|m| {
         let mut g = m.borrow_mut();
         let Some(st) = g.as_mut() else { return };
-        let (mut w, mut h) = size(st.rolled);
-        let mut at = st.at;
-        let mut animating = false;
-        if let Some(a) = &st.anim {
-            let t = a.start.elapsed().as_secs_f32();
-            let e = ease_out(t / ANIM_S);
-            w = a.from.0 + (a.to.0 - a.from.0) * e;
-            h = a.from.1 + (a.to.1 - a.from.1) * e;
-            // 開く時は幅が伸びてから左へ寄る。巻く時は同時に戻す
-            let shift = if a.opening { ease_out((t - 0.30) / 0.20) } else { e };
-            at.0 = a.from_at.0 + ((a.to_at.0 - a.from_at.0) as f32 * shift) as i32;
-            at.1 = a.from_at.1 + ((a.to_at.1 - a.from_at.1) as f32 * shift) as i32;
-            animating = true;
-        }
+        let (w, h, at, animating) = geometry(st);
         let mut hits = Hits::default();
         let s = &*st;
         ui::float_with(s.hwnd, &s.gfx, &s.ui_fonts, at.0, at.1, w + CORD_W, h, false, |pen| paint(s, pen, w, h, &mut hits));
@@ -1086,8 +1092,8 @@ pub fn frame() -> Option<windows::Win32::Foundation::RECT> {
         return None;
     }
     with(|s| {
-        let (w, h) = size(s.rolled);
+        let (w, h, at, _) = geometry(s);
         let d = ui::dpi_of(s.hwnd);
-        windows::Win32::Foundation::RECT { left: s.at.0, top: s.at.1, right: s.at.0 + ((w + CORD_W) * d) as i32, bottom: s.at.1 + (h * d) as i32 }
+        windows::Win32::Foundation::RECT { left: at.0, top: at.1, right: at.0 + ((w + CORD_W) * d) as i32, bottom: at.1 + (h * d) as i32 }
     })
 }
