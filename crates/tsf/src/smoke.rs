@@ -13,7 +13,7 @@ const CLASS: PCWSTR = w!("TuinazookeySmoke");
 const TIMER: usize = 1;
 const W: f32 = 360.0;
 const H: f32 = 260.0;
-const CLOUD: f32 = 300.0;
+const CLOUD: f32 = 306.0;
 const DUR: f32 = 0.567;
 
 /// Mac版の60fps録画から読んだ、広がりと薄れ方 (経過秒, 値)。
