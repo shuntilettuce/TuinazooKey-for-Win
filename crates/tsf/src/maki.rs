@@ -19,9 +19,9 @@ const CLASS: PCWSTR = w!("TzkMakiWindow");
 const TIMER_LATCH: usize = 4;
 const TIMER_TICK: usize = 5;
 const TIMER_ANIM: usize = 6;
-/// 開く・巻くの時間 (Mac版の録画から: 幅は 0.4 秒、0.3 秒から左へ寄る)
-const ANIM_S: f32 = 0.40;
-const ANIM_ALL_S: f32 = 0.55;
+/// 開く・巻くの時間 (Mac版の録画から: 幅は 0.33 秒、0.26 秒から左へ寄る)
+const ANIM_S: f32 = 0.33;
+const ANIM_ALL_S: f32 = 0.48;
 
 // ---- 寸法 (Mac版の画面、1pt = 1pxで測った値)
 /// 開いた形: 左の軸の左端から右の軸の右端まで、軸の上から下まで
@@ -316,7 +316,7 @@ fn geometry(st: &Maki) -> (f32, f32, (i32, i32), bool) {
         w = a.from.0 + (a.to.0 - a.from.0) * e;
         h = a.from.1 + (a.to.1 - a.from.1) * e;
         // 開く時は幅が伸びてから左へ寄る。巻く時は同時に戻す
-        let shift = if a.opening { ease_out((t - 0.30) / 0.20) } else { e };
+        let shift = if a.opening { ease_out((t - 0.26) / 0.18) } else { e };
         at.0 = a.from_at.0 + ((a.to_at.0 - a.from_at.0) as f32 * shift) as i32;
         at.1 = a.from_at.1 + ((a.to_at.1 - a.from_at.1) as f32 * shift) as i32;
         animating = true;
