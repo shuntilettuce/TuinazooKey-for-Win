@@ -18,6 +18,10 @@ const CLASS: PCWSTR = w!("TzkMakiWindow");
 
 const TIMER_LATCH: usize = 4;
 const TIMER_TICK: usize = 5;
+const TIMER_ANIM: usize = 6;
+/// 開く・巻くの時間 (Mac版の録画から: 幅は 0.4 秒、0.3 秒から左へ寄る)
+const ANIM_S: f32 = 0.40;
+const ANIM_ALL_S: f32 = 0.55;
 
 // ---- 寸法 (Mac版の画面、1pt = 1pxで測った値)
 /// 開いた形: 左の軸の左端から右の軸の右端まで、軸の上から下まで
@@ -127,6 +131,22 @@ struct Typing {
     strokes: usize,
 }
 
+/// 開く・巻く途中の形。窓の幅と高さを変えながら、最後に左へ寄せる。
+struct Anim {
+    start: std::time::Instant,
+    from: (f32, f32),
+    to: (f32, f32),
+    from_at: (i32, i32),
+    to_at: (i32, i32),
+    /// 開く途中なら true (終わりに開いた形、false なら巻いた形)
+    opening: bool,
+}
+
+fn ease_out(t: f32) -> f32 {
+    let u = 1.0 - t.clamp(0.0, 1.0);
+    1.0 - u * u
+}
+
 struct Maki {
     hwnd: HWND,
     gfx: crate::candwin::Gfx,
@@ -154,6 +174,8 @@ struct Maki {
     grab: Option<(POINT, (i32, i32))>,
     /// 掴んで動かしたか (離した時にボタンを押したことにしない)
     moved: bool,
+    /// 開く・巻くの途中
+    anim: Option<Anim>,
 }
 
 thread_local! {
@@ -222,6 +244,7 @@ fn ensure() -> bool {
             hits: Hits::default(),
             grab: None,
             moved: false,
+            anim: None,
         })
     });
     true
@@ -286,11 +309,24 @@ fn redraw() {
     MAKI.with(|m| {
         let mut g = m.borrow_mut();
         let Some(st) = g.as_mut() else { return };
-        let (w, h) = size(st.rolled);
+        let (mut w, mut h) = size(st.rolled);
+        let mut at = st.at;
+        let mut animating = false;
+        if let Some(a) = &st.anim {
+            let t = a.start.elapsed().as_secs_f32();
+            let e = ease_out(t / ANIM_S);
+            w = a.from.0 + (a.to.0 - a.from.0) * e;
+            h = a.from.1 + (a.to.1 - a.from.1) * e;
+            // 開く時は幅が伸びてから左へ寄る。巻く時は同時に戻す
+            let shift = if a.opening { ease_out((t - 0.30) / 0.20) } else { e };
+            at.0 = a.from_at.0 + ((a.to_at.0 - a.from_at.0) as f32 * shift) as i32;
+            at.1 = a.from_at.1 + ((a.to_at.1 - a.from_at.1) as f32 * shift) as i32;
+            animating = true;
+        }
         let mut hits = Hits::default();
         let s = &*st;
-        ui::float_with(s.hwnd, &s.gfx, &s.ui_fonts, s.at.0, s.at.1, w + CORD_W, h, false, |pen| paint(s, pen, w, h, &mut hits));
-        st.hits = hits;
+        ui::float_with(s.hwnd, &s.gfx, &s.ui_fonts, at.0, at.1, w + CORD_W, h, false, |pen| paint(s, pen, w, h, &mut hits));
+        st.hits = if animating { Hits::default() } else { hits };
     });
 }
 
@@ -585,6 +621,7 @@ fn show(rolled: bool) {
     with(|s| {
         s.rolled = rolled;
         s.closed = false;
+        s.anim = None;
         if !shown {
             s.at = place(s.hwnd, rolled);
             s.scroll = -60.0;
@@ -600,10 +637,42 @@ fn show(rolled: bool) {
     }
     crate::diag(&format!("maki show rolled={rolled} was_shown={shown}"));
 }
-/// Ctrlを2回: 巻いた形を出す (少しで消える)。出ていれば消す。
+
+/// 開く・巻くの間を、窓の幅と高さを変えてつなぐ。
+fn animate_to(target_rolled: bool) {
+    play_cue(if target_rolled { crate::sound::Cue::Rollup } else { crate::sound::Cue::Unroll });
+    let Some(hwnd) = with(|s| s.hwnd) else { return };
+    with(|s| {
+        let from = size(s.rolled);
+        let to = size(target_rolled);
+        s.anim = Some(Anim {
+            start: std::time::Instant::now(),
+            from,
+            to,
+            from_at: s.at,
+            to_at: place(hwnd, target_rolled),
+            opening: !target_rolled,
+        });
+        // 途中は開いた形を描き、窓の幅で切り取る (Mac版と同じ見え方)
+        s.rolled = false;
+        s.scroll = -60.0;
+        s.hits = Hits::default();
+        s.hover = None;
+    });
+    kill(TIMER_TICK);
+    kill(TIMER_LATCH);
+    timer(TIMER_ANIM, 16);
+    redraw();
+}
+
+/// Ctrlを2回: 出ていなければ巻いた形で出し、巻いた形なら開き、開いていれば消す。
 pub fn toggle() {
     if is_visible() {
-        hide();
+        if with(|s| s.rolled).unwrap_or(false) {
+            animate_to(false);
+        } else {
+            hide();
+        }
         return;
     }
     if !ensure() {
@@ -646,7 +715,7 @@ fn hide_quiet() {
     MAKI.with(|m| {
         if let Some(st) = m.borrow().as_ref() {
             unsafe {
-                for t in [TIMER_LATCH, TIMER_TICK] {
+                for t in [TIMER_LATCH, TIMER_TICK, TIMER_ANIM] {
                     let _ = KillTimer(st.hwnd, t);
                 }
                 ui::hide_float(st.hwnd);
@@ -658,6 +727,7 @@ fn hide_quiet() {
         s.said = None;
         s.hover = None;
         s.grace = false;
+        s.anim = None;
     });
 }
 
@@ -816,19 +886,8 @@ pub fn monitor_clear() {
 fn press(h: Hit) {
     match h {
         Hit::Knob => {
-            let rolled = !with(|s| s.rolled).unwrap_or(false);
-            ROLLED.with(|r| r.set(rolled));
-            play_cue(if rolled { crate::sound::Cue::Rollup } else { crate::sound::Cue::Unroll });
-            with(|s| {
-                s.rolled = rolled;
-                s.scroll = -60.0;
-            });
-            if rolled {
-                timer(TIMER_TICK, 30);
-            } else {
-                kill(TIMER_TICK);
-            }
-            redraw();
+            let target_rolled = !with(|s| s.rolled).unwrap_or(false);
+            animate_to(target_rolled);
         }
         Hit::Tomato => {
             play_cue(crate::sound::Cue::Click);
@@ -987,6 +1046,29 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                     } else {
                         let _ = KillTimer(hwnd, TIMER_TICK);
                     }
+                }
+                TIMER_ANIM => {
+                    let done = with(|s| {
+                        let Some(a) = &s.anim else { return true };
+                        if a.start.elapsed().as_secs_f32() < ANIM_ALL_S {
+                            return false;
+                        }
+                        let rolled = !a.opening;
+                        let to_at = a.to_at;
+                        s.anim = None;
+                        s.rolled = rolled;
+                        s.at = to_at;
+                        ROLLED.with(|r| r.set(rolled));
+                        true
+                    })
+                    .unwrap_or(true);
+                    if done {
+                        let _ = KillTimer(hwnd, TIMER_ANIM);
+                        if with(|s| s.rolled).unwrap_or(false) {
+                            timer(TIMER_TICK, 30);
+                        }
+                    }
+                    redraw();
                 }
                 _ => {
                     let _ = KillTimer(hwnd, wp.0);
