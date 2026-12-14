@@ -722,6 +722,7 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
         crate::dictui::destroy();
         crate::tableui::destroy();
         crate::maki::destroy();
+        crate::smoke::destroy();
         crate::modeind::destroy();
         log("deactivate: prefs gone");
         crate::maki::monitor_clear();

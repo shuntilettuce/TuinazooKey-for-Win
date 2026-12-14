@@ -709,7 +709,11 @@ fn hide_auto() {
 
 fn hide_with(closed: bool) {
     let was = is_visible();
+    let spot = frame().map(|r| ((r.left + r.right) / 2, (r.top + r.bottom) / 2));
     hide_quiet();
+    if let Some((x, y)) = spot {
+        crate::smoke::puff(x, y);
+    }
     with(|s| s.closed = closed);
     if was {
         play_cue(crate::sound::Cue::Poof);

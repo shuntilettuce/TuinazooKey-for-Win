@@ -28,6 +28,7 @@ mod commands;
 mod dictui;
 mod tableui;
 mod maki;
+mod smoke;
 mod notes;
 mod pomodoro;
 mod postal;
@@ -321,6 +322,7 @@ pub unsafe extern "system" fn TzkTestSetting(key: *const u16, value: *const u16)
             "dict-filter" => dictui::test_filter(rest.first().copied().unwrap_or("")),
             "maki" => maki::test_expand(num(0) == 1),
             "maki-toggle" => maki::toggle(),
+            "smoke" => smoke::test_puff(num(0) as i32, num(1) as i32),
             "maki-tool" => maki::test_tool(num(0)),
             "click" => {
                 // 「ウィンドウの名前x y」: そのウィンドウに実際のマウスの押しを送る
@@ -420,6 +422,7 @@ pub(crate) fn install_panic_log() {
         }));
     });
 }
+
 
 
 
