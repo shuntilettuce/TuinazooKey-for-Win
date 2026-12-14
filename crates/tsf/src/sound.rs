@@ -236,7 +236,7 @@ pub fn play(c: Cue) {
         crate::diag(&format!("sound {c:?}"));
         return;
     }
-    let vol = crate::settings::int_of("sound_volume", 0).clamp(0, 100) as u32;
+    let vol = crate::settings::int_of("sound_volume", 100).clamp(0, 100) as u32;
     if vol == 0 {
         return;
     }

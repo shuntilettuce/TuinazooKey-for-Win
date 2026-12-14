@@ -14,8 +14,21 @@ const TIMER: usize = 1;
 const W: f32 = 360.0;
 const H: f32 = 260.0;
 const CLOUD: f32 = 300.0;
-const DUR: f32 = 0.55;
-const GROW: f32 = 0.35;
+const DUR: f32 = 0.567;
+
+/// Mac版の60fps録画から読んだ、広がりと薄れ方 (経過秒, 値)。
+const SCALE_KEYS: [(f32, f32); 6] = [(0.000, 0.366), (0.083, 0.549), (0.183, 0.739), (0.250, 0.887), (0.350, 1.000), (0.433, 1.000)];
+const ALPHA_KEYS: [(f32, f32); 5] = [(0.000, 1.0), (0.400, 1.0), (0.450, 0.8), (0.517, 0.4), (0.567, 0.0)];
+
+fn key(keys: &[(f32, f32)], t: f32) -> f32 {
+    let mut v = keys[0].1;
+    for &(k, x) in keys {
+        if t >= k {
+            v = x;
+        }
+    }
+    v
+}
 
 /// 雲を形づくる円 (中心からのずれと半径。CLOUD を 1 とした割合)。
 const PUFFS: [(f32, f32, f32); 17] = [
@@ -75,11 +88,6 @@ fn ensure() -> bool {
     true
 }
 
-fn ease_out(t: f32) -> f32 {
-    let u = 1.0 - t.clamp(0.0, 1.0);
-    1.0 - u * u
-}
-
 /// 煙を出す。中心は画面の物琁E��素。
 pub fn puff(cx: i32, cy: i32) {
     if !ensure() {
@@ -104,17 +112,35 @@ fn draw(s: &Smoke) {
         return;
     }
     let t = s.start.elapsed().as_secs_f32();
-    let grow = ease_out(t / GROW);
-    let scale = 0.37 + 0.63 * grow;
-    let alpha = if t < 0.32 { 1.0 } else { (1.0 - (t - 0.32) / 0.20).clamp(0.0, 1.0) };
+    let scale = key(&SCALE_KEYS, t);
+    let alpha = key(&ALPHA_KEYS, t);
     let d = ui::dpi_of(s.hwnd);
     let (x, y) = (s.at.0 - ((W * d) / 2.0) as i32, s.at.1 - ((H * d) / 2.0) as i32);
     ui::float_with(s.hwnd, &s.gfx, &s.fonts, x, y, W, H, false, |pen| {
+        use windows::Win32::Graphics::Direct2D::Common::*;
+        use windows::Win32::Graphics::Direct2D::*;
         let (cx, cy) = (W / 2.0, H / 2.0 + 4.0);
-        // 円ごとに影を敷いてから白を重ねる。重なった所ほど濃くなり、薄れる時も円が見える
+        // 影は雲ぜんたいで1枚。広がっている間は白い面が一枚に見える
+        let bounds = D2D_RECT_F { left: 0.0, top: 0.0, right: W, bottom: H };
+        let shade = D2D1_LAYER_PARAMETERS { contentBounds: bounds, opacity: 0.26 * alpha, ..Default::default() };
+        if let Ok(layer) = unsafe { pen.rt.CreateLayer(None) } {
+            unsafe {
+                let _ = pen.rt.PushLayer(&shade, &layer);
+            }
+            for (dx, dy, r) in PUFFS {
+                pen.circle(cx + dx * CLOUD * scale + 1.5, cy + dy * CLOUD * scale + 3.5, r * CLOUD * scale + 0.5, rgba(0x8c8c8c, 1.0));
+            }
+            unsafe {
+                pen.rt.PopLayer();
+            }
+        } else {
+            for (dx, dy, r) in PUFFS {
+                pen.circle(cx + dx * CLOUD * scale + 1.5, cy + dy * CLOUD * scale + 3.5, r * CLOUD * scale + 0.5, rgba(0x8c8c8c, 0.10 * alpha));
+            }
+        }
+        // 白は円ごとに重ねる。薄れる時に重なりが濃く出る
         for (dx, dy, r) in PUFFS {
-            pen.circle(cx + dx * CLOUD * scale + 1.5, cy + dy * CLOUD * scale + 3.5, r * CLOUD * scale + 0.5, rgba(0x8c8c8c, 0.22 * alpha));
-            pen.circle(cx + dx * CLOUD * scale, cy + dy * CLOUD * scale, r * CLOUD * scale, rgba(0xf7f7f7, 0.92 * alpha));
+            pen.circle(cx + dx * CLOUD * scale, cy + dy * CLOUD * scale, r * CLOUD * scale, rgba(0xf7f7f7, 0.95 * alpha));
         }
     });
 }
@@ -157,5 +183,20 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, _lp: LPARAM) -
             LRESULT(0)
         }
         _ => DefWindowProcW(hwnd, msg, wp, _lp),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn smoke_keys_follow_mac() {
+        assert_eq!(key(&SCALE_KEYS, 0.0), 0.366);
+        assert_eq!(key(&SCALE_KEYS, 0.183), 0.739);
+        assert_eq!(key(&SCALE_KEYS, 0.350), 1.0);
+        assert_eq!(key(&ALPHA_KEYS, 0.400), 1.0);
+        assert_eq!(key(&ALPHA_KEYS, 0.450), 0.8);
+        assert_eq!(key(&ALPHA_KEYS, 0.567), 0.0);
     }
 }

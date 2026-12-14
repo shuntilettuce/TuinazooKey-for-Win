@@ -271,7 +271,7 @@ const TABS: &[Tab] = &[
                 rows: &[
                     t("巻物モニターを表示する（実験的）", "maki_monitor", true),
                     t("巻物モニター：効果音を鳴らす（広げる音・消える音・ボタンの音・パネルを閉じる音）", "maki_sound", true),
-                    r("音の大きさ (0は無音、100が元の大きさ)", Ctl::Stepper { key: "sound_volume", def: 0, min: 0, max: 100, step: 5, unit: "", scale: 1 }),
+                    r("音の大きさ (0は無音、100が元の大きさ)", Ctl::Stepper { key: "sound_volume", def: 100, min: 0, max: 100, step: 5, unit: "", scale: 1 }),
                     t("巻物モニター：パスワード入力中は隠す", "maki_secure", false),
                     t("巻物を画面の中央に表示する（カーソルの位置によらない）", "maki_center", false),
                     t("巻物モニター：巻物を消さない（自分で消すまで表示し続ける）", "maki_keep", false),

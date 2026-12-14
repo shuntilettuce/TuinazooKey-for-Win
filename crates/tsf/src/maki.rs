@@ -19,9 +19,41 @@ const CLASS: PCWSTR = w!("TzkMakiWindow");
 const TIMER_LATCH: usize = 4;
 const TIMER_TICK: usize = 5;
 const TIMER_ANIM: usize = 6;
-/// 開く・巻くの時間 (Mac版の録画から: 幅は 0.33 秒、0.26 秒から左へ寄る)
-const ANIM_S: f32 = 0.33;
-const ANIM_ALL_S: f32 = 0.48;
+/// 開く・巻くの時間 (Mac版の録画から)
+const ANIM_ALL_S: f32 = 0.55;
+
+/// Mac版の60fps録画から读んだ、開く途中の割合。
+/// (経過秒, 右端の伸び, 左端の寄り, 高さの伸び)。Mac版は20fpsで更新するので、その値をそのまま持つ。
+struct Key {
+    t: f32,
+    right: f32,
+    left: f32,
+    h: f32,
+}
+const OPEN_KEYS: [Key; 12] = [
+    Key { t: 0.000, right: 0.000, left: 0.000, h: 0.000 },
+    Key { t: 0.033, right: 0.137, left: 0.000, h: 0.000 },
+    Key { t: 0.083, right: 0.252, left: 0.000, h: 0.273 },
+    Key { t: 0.133, right: 0.467, left: 0.000, h: 0.455 },
+    Key { t: 0.183, right: 0.567, left: 0.000, h: 0.545 },
+    Key { t: 0.233, right: 0.731, left: 0.000, h: 0.682 },
+    Key { t: 0.283, right: 0.868, left: 0.000, h: 0.818 },
+    Key { t: 0.333, right: 0.972, left: 0.000, h: 0.909 },
+    Key { t: 0.383, right: 1.000, left: 0.117, h: 0.955 },
+    Key { t: 0.433, right: 1.000, left: 0.717, h: 1.000 },
+    Key { t: 0.483, right: 1.000, left: 0.900, h: 1.000 },
+    Key { t: 0.533, right: 1.000, left: 1.000, h: 1.000 },
+];
+
+fn open_progress(t: f32) -> (f32, f32, f32) {
+    let mut k = &OPEN_KEYS[0];
+    for key in &OPEN_KEYS {
+        if t >= key.t {
+            k = key;
+        }
+    }
+    (k.right, k.left, k.h)
+}
 
 // ---- 寸法 (Mac版の画面、1pt = 1pxで測った値)
 /// 開いた形: 左の軸の左端から右の軸の右端まで、軸の上から下まで
@@ -140,11 +172,6 @@ struct Anim {
     to_at: (i32, i32),
     /// 開く途中なら true (終わりに開いた形、false なら巻いた形)
     opening: bool,
-}
-
-fn ease_out(t: f32) -> f32 {
-    let u = 1.0 - t.clamp(0.0, 1.0);
-    1.0 - u * u
 }
 
 struct Maki {
@@ -312,13 +339,12 @@ fn geometry(st: &Maki) -> (f32, f32, (i32, i32), bool) {
     let mut animating = false;
     if let Some(a) = &st.anim {
         let t = a.start.elapsed().as_secs_f32();
-        let e = ease_out(t / ANIM_S);
-        w = a.from.0 + (a.to.0 - a.from.0) * e;
-        h = a.from.1 + (a.to.1 - a.from.1) * e;
-        // 開く時は幅が伸びてから左へ寄る。巻く時は同時に戻す
-        let shift = if a.opening { ease_out((t - 0.26) / 0.18) } else { e };
-        at.0 = a.from_at.0 + ((a.to_at.0 - a.from_at.0) as f32 * shift) as i32;
-        at.1 = a.from_at.1 + ((a.to_at.1 - a.from_at.1) as f32 * shift) as i32;
+        // 開く時は録画のこま割りのまま。巻く時は同じ表を逆にたどる
+        let (right, left, hh) = if a.opening { open_progress(t) } else { open_progress(ANIM_ALL_S - t) };
+        w = a.from.0 + (a.to.0 - a.from.0) * right;
+        h = a.from.1 + (a.to.1 - a.from.1) * hh;
+        at.0 = a.from_at.0 + ((a.to_at.0 - a.from_at.0) as f32 * left) as i32;
+        at.1 = a.from_at.1 + ((a.to_at.1 - a.from_at.1) as f32 * left) as i32;
         animating = true;
     }
     (w, h, at, animating)
@@ -1100,4 +1126,25 @@ pub fn frame() -> Option<windows::Win32::Foundation::RECT> {
         let d = ui::dpi_of(s.hwnd);
         windows::Win32::Foundation::RECT { left: at.0, top: at.1, right: at.0 + ((w + CORD_W) * d) as i32, bottom: at.1 + (h * d) as i32 }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn open_progress_follows_mac() {
+        let cases = [
+            (0.0, 0.0, 0.0, 0.0),
+            (0.033, 0.137, 0.0, 0.0),
+            (0.133, 0.467, 0.0, 0.455),
+            (0.383, 1.0, 0.117, 0.955),
+            (0.533, 1.0, 1.0, 1.0),
+        ];
+        for (t, r, l, h) in cases {
+            let (a, b, c) = open_progress(t);
+            assert!((a - r).abs() < 1e-4 && (b - l).abs() < 1e-4 && (c - h).abs() < 1e-4, "t={t}: {a} {b} {c}");
+        }
+        assert_eq!(open_progress(9.0), (1.0, 1.0, 1.0));
+    }
 }
