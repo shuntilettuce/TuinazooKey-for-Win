@@ -198,13 +198,25 @@ impl Client {
 
 /// 本体 (DLLと同じ所のtuinazookey-host.exe) を起こす。起こせたらtrue。
 pub fn spawn_host() -> bool {
+    spawn_host_with("")
+}
+
+/// 設定だけを出す本体 (`--prefs`) を起こす。設定は、どのアプリが古いDLLを読み込んでいても、いま入っている版で開く
+pub fn spawn_prefs() -> bool {
+    unsafe {
+        let _ = windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(windows::Win32::UI::WindowsAndMessaging::ASFW_ANY);
+    }
+    spawn_host_with(" --prefs")
+}
+
+fn spawn_host_with(args: &str) -> bool {
     let exe = crate::shared::dll_dir().join("tuinazookey-host.exe");
     // 32bitのDLLはx86の中にいるので、一つ上も見る
     let exe = if exe.exists() { exe } else { crate::shared::dll_dir().parent().map(|p| p.join("tuinazookey-host.exe")).unwrap_or(exe) };
     if !exe.exists() {
         return false;
     }
-    let mut cmd: Vec<u16> = format!("\"{}\"", exe.display()).encode_utf16().chain(Some(0)).collect();
+    let mut cmd: Vec<u16> = format!("\"{}\"{args}", exe.display()).encode_utf16().chain(Some(0)).collect();
     let si = STARTUPINFOW { cb: std::mem::size_of::<STARTUPINFOW>() as u32, ..Default::default() };
     let mut pi = PROCESS_INFORMATION::default();
     unsafe {

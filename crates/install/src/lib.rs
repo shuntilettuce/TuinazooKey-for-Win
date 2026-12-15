@@ -17,6 +17,8 @@ use windows::Win32::System::Registry::*;
 
 pub mod apply;
 pub mod hash;
+pub mod json;
+pub mod release;
 pub mod manifest;
 pub mod net;
 pub mod ui;

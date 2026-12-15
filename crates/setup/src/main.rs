@@ -18,6 +18,14 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let has = |a: &str| args.iter().any(|x| x == a);
     let quiet = has("--quiet");
+    if let Some(i) = args.iter().position(|x| x == "--register-tip") {
+        let dir = args.get(i + 1).map(PathBuf::from).unwrap_or_default();
+        let r = register_tip(&dir);
+        if let Err(e) = &r {
+            log(&format!("register-tip: {e}"));
+        }
+        std::process::exit(if r.is_ok() { 0 } else { 1 });
+    }
     let r = if has("--uninstall") || has("--elevated-uninstall") {
         uninstall(quiet)
     } else {
@@ -76,6 +84,10 @@ fn install(quiet: bool) -> Result<(), String> {
         }
     }
     let dst = tzk_install::version_dir(VERSION);
+    // 前の作りの版 (Program Files) は先に消す。消すと登録も外れるが、この後で入れ直す
+    if legacy_install().is_some() {
+        remove_legacy();
+    }
     let prev = tzk_install::apply::running_bundle();
     log(&format!("install {VERSION} → {} (prev: {prev:?})", dst.display()));
     // 前の版の本体を止める (次の打鍵で新しい本体が起きる)
@@ -86,6 +98,14 @@ fn install(quiet: bool) -> Result<(), String> {
     log(&format!("copied {:.1} MB", bytes as f64 / 1048576.0));
 
     tzk_install::migrate_user_dir(&tzk_install::user_dir());
+    // 入力方式の登録が機械に無ければ (初めて入れる時・前の版を消した後)、管理者の権限で1回だけ登録する
+    if !tip_registered() {
+        match run_elevated(&std::env::current_exe().map_err(|e| e.to_string())?, &format!("--register-tip \"{}\"", dst.display())) {
+            Some(0) => log("register-tip: 登録した"),
+            Some(c) => return Err(format!("入力方式の登録に失敗しました (終了コード {c})")),
+            None => return Err("入力方式の登録には管理者の許可が要ります。".into()),
+        }
+    }
     tzk_install::register_layout()?;
     tzk_install::set_install(&dst.join("tuinazookey.dll"), &dst.join("x86").join("tuinazookey.dll"))?;
     tzk_install::write_uninstall(VERSION, &dst.join("tuinazookey-setup.exe"));
@@ -99,18 +119,25 @@ fn install(quiet: bool) -> Result<(), String> {
             u = tzk_install::user_dir().display()
         );
         if legacy_install().is_some() {
-            m.push_str("\n\n以前の版 (Program Files) が残っています。いまの版はそちらを使いません。要らなくなったら、Windowsの設定の「アプリ」から古い方を削除してください。");
+            m.push_str("\n\n以前の版 (Program Files) を消せませんでした。いまの版はそちらを使いません。");
         }
         message(&m, false);
     }
     Ok(())
 }
 
-/// 0.1.0 が入れた Program Files の置き場所 (残っていれば)。
+/// 前の作りの版 (Program Files)。アプリの一覧の登録が残っている時だけ。
+/// 削除した後も、使用中で消せなかったファイルが残る事があるので、ファイルの有る無しでは見ない
 fn legacy_install() -> Option<PathBuf> {
+    use windows::Win32::System::Registry::{RegCloseKey, RegOpenKeyExW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ};
+    let mut k = HKEY::default();
+    let ok = unsafe { RegOpenKeyExW(HKEY_LOCAL_MACHINE, w!("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\TuinazookeyWin"), 0, KEY_READ, &mut k) }.is_ok();
+    if ok {
+        unsafe { let _ = RegCloseKey(k); }
+    }
     let base = std::env::var_os("ProgramW6432").or_else(|| std::env::var_os("ProgramFiles"))?;
     let p = PathBuf::from(base).join("Tuinazookey");
-    p.join("tuinazookey.dll").exists().then_some(p)
+    (ok && p.join("tuinazookey-setup.exe").exists()).then_some(p)
 }
 
 // ------------------------------------------------------------------ 消す
@@ -134,3 +161,74 @@ fn uninstall(quiet: bool) -> Result<(), String> {
     Ok(())
 }
 
+
+/// 前の作りの版 (Program Files に管理者の権限で入れたもの) を、その版の削除で静かに消す。
+/// 管理者の確認が1回出る。断られた・失敗した時は残したまま進める (いまの版はそちらを使わない)。
+fn remove_legacy() {
+    let Some(dir) = legacy_install() else { return };
+    let exe = dir.join("tuinazookey-setup.exe");
+    if !exe.exists() {
+        log("legacy: 削除の実行ファイルが無い");
+        return;
+    }
+    match run_elevated(&exe, "--uninstall --quiet") {
+        Some(_) => log("legacy: 削除 終わった"),
+        None => log("legacy: 管理者の確認が断られた"),
+    }
+}
+
+/// 管理者の権限で exe を動かし、終わるまで待つ。断られた時は None、終われば終了コード。
+fn run_elevated(exe: &Path, params: &str) -> Option<u32> {
+    use windows::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
+    use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
+    use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
+    use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
+    let file = HSTRING::from(exe.as_os_str());
+    let par = HSTRING::from(params);
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS,
+        lpVerb: w!("runas"),
+        lpFile: windows::core::PCWSTR(file.as_ptr()),
+        lpParameters: windows::core::PCWSTR(par.as_ptr()),
+        nShow: SW_HIDE.0,
+        ..Default::default()
+    };
+    unsafe {
+        if ShellExecuteExW(&mut info).is_err() || info.hProcess.is_invalid() {
+            return None;
+        }
+        let done = WaitForSingleObject(info.hProcess, 120_000) == WAIT_OBJECT_0;
+        let mut code = 1u32;
+        let _ = GetExitCodeProcess(info.hProcess, &mut code);
+        let _ = CloseHandle(info.hProcess);
+        done.then_some(code)
+    }
+}
+
+/// 入力方式 (TSFのTIP) の登録が機械にあるか。TSFはTIPの登録をHKLMからしか読まないので、
+/// 最初の1回だけは管理者の権限で登録する (版を上げる時はCLSIDをHKCUで向け直すだけで済む)。
+fn tip_registered() -> bool {
+    use windows::Win32::System::Registry::{RegCloseKey, RegOpenKeyExW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ};
+    let key = HSTRING::from(format!(r"Software\Microsoft\CTF\TIP\{}\LanguageProfile\0x00000411\{}", tzk_install::CLSID_STR, tzk_install::PROFILE_STR));
+    let mut k = HKEY::default();
+    let ok = unsafe { RegOpenKeyExW(HKEY_LOCAL_MACHINE, &key, 0, KEY_READ, &mut k) }.is_ok();
+    if ok {
+        unsafe {
+            let _ = RegCloseKey(k);
+        }
+    }
+    ok
+}
+
+/// `--register-tip <版のフォルダ>` (管理者の権限で動く): 64bitと32bitのDLLを regsvr32 で登録する。
+fn register_tip(dir: &Path) -> Result<(), String> {
+    let sys = PathBuf::from(std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()));
+    for (reg, dll) in [(sys.join(r"System32\regsvr32.exe"), dir.join("tuinazookey.dll")), (sys.join(r"SysWOW64\regsvr32.exe"), dir.join(r"x86\tuinazookey.dll"))] {
+        let st = std::process::Command::new(&reg).arg("/s").arg(&dll).status().map_err(|e| e.to_string())?;
+        if !st.success() {
+            return Err(format!("{} の登録に失敗しました ({st})", dll.display()));
+        }
+    }
+    Ok(())
+}

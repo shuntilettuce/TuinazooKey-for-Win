@@ -1,15 +1,13 @@
 //! 更新の確認とインストール。
 //!
-//! 1日1回、GitHubのReleasesに置いた最新の表 (latest.tsv) を見る。新しい版があれば、
-//! 入力の切れ目にダイアログを出す。インストールは `%LOCALAPPDATA%\TuinazooKey\app\<版>\`
-//! に組み立ててCLSIDを向け直すだけで、管理者の権限は要らない。
-//!
-//! ダイアログはアプリのスレッド (TSFが動いているスレッド) で出す。前面のアプリの
-//! 前に出せるのはそこだけだから。通信は別のスレッドで行う。
+//! shunti IMEと同じ作り。設定の窓 (本体の `--prefs`) を開いた時に1日1回と、「更新を確認」で、
+//! GitHubのReleaseの一覧から最新の版を探す。新しい版があれば変更点を見せて聞き、配布のzipを落として
+//! SHA-256を確かめ、中のインストーラーを動かす。設定の窓はいま入っている版で開くので、
+//! 古いDLLを読み込んだアプリの中で更新の窓を出すことはない。通信は別のスレッドで行う。
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use tzk_install::manifest::Manifest;
+use tzk_install::release::Release;
 use crate::updatedlg;
 use windows::core::{w, HSTRING};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
@@ -23,7 +21,7 @@ const WM_UPDATE_WAKE: u32 = WM_APP + 41;
 
 struct St {
     checking: bool,
-    pending: Option<Manifest>,
+    pending: Option<Release>,
     status: String,
 }
 
@@ -51,10 +49,8 @@ fn due() -> bool {
     }
 }
 
-fn fetch() -> Result<Manifest, String> {
-    let url = tzk_install::apply::manifest_url();
-    let body = tzk_install::net::get_text(&url)?;
-    Manifest::parse(&body)
+fn fetch() -> Result<Release, String> {
+    tzk_install::release::fetch_latest()
 }
 
 /// 設定の画面に出す、いまの様子。
@@ -74,7 +70,7 @@ thread_local! {
     static WATCH: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
 }
 
-/// TSFが動き始めた時に呼ぶ。見張りの窓を作り、1日1回の確認を始める。
+/// 設定の窓を開いた時に呼ぶ。見張りの窓を作り、1日1回の確認を始める。
 pub fn start() {
     if !enabled() {
         return;
@@ -189,14 +185,14 @@ fn mark_checked() {
 
 /// 設定の「更新を確認」から呼ぶ (アプリのスレッド)。
 pub fn check_manual() {
-    let result: Arc<Mutex<Option<Result<Manifest, String>>>> = Arc::new(Mutex::new(None));
+    let result: Arc<Mutex<Option<Result<Release, String>>>> = Arc::new(Mutex::new(None));
     let r = {
         let result = result.clone();
         updatedlg::progress(
             "最新版を確認しています",
             "インターネットに接続して、最新版があるか確かめています。",
             move |p| {
-                p.text("更新の表を取得しています...");
+                p.text("リリースの一覧を取得しています...");
                 let got = fetch();
                 if let Ok(m) = &got {
                     p.text(&format!("最新版は v{} です", m.version));
@@ -235,12 +231,13 @@ pub fn check_manual() {
 
 // ------------------------------------------------------------------ 入れる
 
-fn ask_and_install(m: &Manifest) {
+fn ask_and_install(m: &Release) {
     if SHOWING.swap(true, Ordering::SeqCst) {
         return;
     }
-    let notes = if m.notes.is_empty() { "（内容の説明はありません）".to_string() } else { m.notes.iter().take(4).cloned().collect::<Vec<_>>().join("\n") };
-    let body = format!("{notes}\n\nインストールしますか？\n辞書とモデルはそのまま使うので、通信量は変わる部分だけです。");
+    let notes = if m.changes.is_empty() { "（変更点の説明はありません）".to_string() } else { m.changes.iter().map(|c| format!("・{c}")).collect::<Vec<_>>().join("\n") };
+    let mb = if m.size > 0 { format!("（約{} MB）", (m.size + 524_288) / 1_048_576) } else { String::new() };
+    let body = format!("{notes}\n\nいまの版は v{VERSION} です。ダウンロードしてインストールしますか？{mb}");
     let yes = updatedlg::ask(&format!("最新版 (v{}) がリリースされています", m.version), &body);
     if yes {
         install(m);
@@ -249,31 +246,19 @@ fn ask_and_install(m: &Manifest) {
     wake();
 }
 
-fn install(m: &Manifest) {
-    let current = tzk_install::apply::running_bundle().unwrap_or_else(crate::shared::dll_dir);
+fn install(m: &Release) {
     let m2 = m.clone();
-    let done = tzk_install::apply::running_bundle().is_some();
     let r = updatedlg::progress(
-        &format!("インストールしています... (v{})", m.version),
-        "ダウンロードが終わるまで、このままお待ちください。「中止」で元の版のまま戻せます。",
-        move |p| {
-            if !done {
-                return Err("いまの版の置き場所が分かりませんでした".into());
-            }
-            tzk_install::apply::apply(&m2, &current, p)
-        },
+        &format!("ダウンロードしています... (v{})", m.version),
+        "終わるとインストーラーが開きます。「中止」でいまの版のまま戻せます。",
+        move |p| tzk_install::release::download_and_install(&m2, p),
     );
     match r {
-        Ok(()) => {
-            updatedlg::say(
-                "インストール完了",
-                &format!("v{} をインストールしました。\n\n次に起動したアプリから新しい版になります。いま開いているアプリは、そのまま使い続けられます。", m.version),
-            );
-        }
+        // インストーラーが本体 (この設定の窓も) を止めて入れ直すので、設定の窓は閉じる
+        Ok(()) => crate::prefs::destroy(),
         Err(e) if e == "中止しました" => {}
         Err(e) => {
             updatedlg::say("インストールできませんでした", &format!("{e}\n\nお使いの版はそのまま使えます。"));
         }
     }
 }
-

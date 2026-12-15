@@ -12,7 +12,7 @@ macOS用の日本語入力TuinazooKeyをWindowsの入力方式(TSF)に移植し�
 アンインストールはWindowsの「設定 → アプリ」で「TuinazooKey for Windows」を外すか、`tuinazookey-setup.exe --uninstall`を実行します。
 設定と学習 (`%LOCALAPPDATA%\TuinazooKey\user`)は、アンインストールの時に消すかどうか聞きます。
 
-更新はアプリの中で1日1回確かめます。見つかると「最新版がリリースされています」と聞いてくるので、「はい」を選ぶとその場で入ります。0.1.0から移る時は、Releaseの`tuinazookey-update.exe`を実行してください。
+更新は設定の窓を開いた時に1日1回確かめます。「更新を確認」のボタンでも確かめられます。見つかると変更点を見せて聞いてくるので、「はい」を選ぶとダウンロードしてインストーラーが開きます。0.1.0から移る時は、Releaseの`tuinazookey-update.exe`を実行してください。
 
 動作環境はWindows10/11の64bit版です。32bitのアプリでも使えます。
 

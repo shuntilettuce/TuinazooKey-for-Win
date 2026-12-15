@@ -135,3 +135,65 @@ fn with_svc<R>(comp: &mut Composer, left: &str, right: &str, f: impl FnOnce(&mut
         f(comp, &mut svc)
     })
 }
+
+static PREFS_PROCESS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// 設定だけを出している本体か。
+pub fn is_prefs_process() -> bool {
+    PREFS_PROCESS.load(Ordering::Relaxed)
+}
+
+/// `--prefs`: 設定のウィンドウだけを出し、閉じたら終わる。もう開いていれば、それを前に出して終わる。
+pub fn run_prefs() -> ! {
+    use windows::core::w;
+    unsafe {
+        if let Ok(h) = FindWindowW(w!("TuinazookeyPrefs"), None) {
+            if !h.is_invalid() {
+                let _ = ShowWindow(h, SW_RESTORE);
+                let _ = SetForegroundWindow(h);
+                std::process::exit(0);
+            }
+        }
+    }
+    PREFS_PROCESS.store(true, Ordering::Relaxed);
+    shared::log(&format!("host: prefs pid={}", std::process::id()));
+    unsafe {
+        // アプリの中で開く時はアプリが済ませている COM の準備 (画像・文字の描画に要る)
+        let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
+        let _ = windows::Win32::UI::HiDpi::SetProcessDpiAwarenessContext(windows::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
+    crate::prefs::toggle();
+    shared::log(&format!("host: prefs open={}", crate::prefs::is_open()));
+    // 1日1回の更新の確認 (shunti IMEと同じく、設定の窓を開いた時に)
+    crate::update::start();
+    unsafe {
+        // 設定から開いた窓 (ユーザ辞書・入力テーブルなど) がすべて閉じるまで回す
+        let _ = SetTimer(None, 0, 500, None);
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+            if !crate::prefs::is_open() && !any_window_shown() {
+                break;
+            }
+        }
+    }
+    std::process::exit(0);
+}
+
+fn any_window_shown() -> bool {
+    use windows::Win32::Foundation::{BOOL, HWND, LPARAM};
+    use windows::Win32::System::Threading::GetCurrentThreadId;
+    unsafe extern "system" fn f(h: HWND, l: LPARAM) -> BOOL {
+        if IsWindowVisible(h).as_bool() {
+            *(l.0 as *mut bool) = true;
+            return BOOL(0);
+        }
+        BOOL(1)
+    }
+    let mut seen = false;
+    unsafe {
+        let _ = EnumThreadWindows(GetCurrentThreadId(), Some(f), LPARAM(&mut seen as *mut bool as isize));
+    }
+    seen
+}

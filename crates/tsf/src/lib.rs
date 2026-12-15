@@ -44,6 +44,9 @@ mod update;
 
 /// 常駐の本体 (tuinazookey-host.exe) の入口。
 pub fn host_main() -> ! {
+    if std::env::args().any(|a| a == "--prefs") {
+        host::run_prefs()
+    }
     host::run()
 }
 
@@ -72,8 +75,13 @@ pub extern "system" fn DllMain(inst: HMODULE, reason: u32, _reserved: *mut c_voi
     TRUE
 }
 
+/// このDLL。本体 (exe) の中で動いている時は exe 自身 (アイコンなどのリソースを同じに引ける)。
 pub fn dll_module() -> HMODULE {
-    HMODULE(DLL.load(Ordering::Relaxed) as *mut c_void)
+    let h = DLL.load(Ordering::Relaxed);
+    if h != 0 {
+        return HMODULE(h as *mut c_void);
+    }
+    unsafe { windows::Win32::System::LibraryLoader::GetModuleHandleW(None).unwrap_or_default() }
 }
 
 pub fn dll_path() -> String {

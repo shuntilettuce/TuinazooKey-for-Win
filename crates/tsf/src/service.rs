@@ -860,8 +860,6 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
         }
         // 既定で日本語入力を入れる
         self.set_open(true);
-        // 1日1回の更新の確認を始める (通信は別のスレッド)
-        crate::update::start();
         Ok(())
     }
 }

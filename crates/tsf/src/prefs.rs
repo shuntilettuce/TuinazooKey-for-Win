@@ -1368,3 +1368,8 @@ fn set_ai_test(s: &str) {
 
 
 
+
+/// 設定のウィンドウが開いているか (設定だけの本体が、閉じたら終わるため)。
+pub fn is_open() -> bool {
+    P.with(|p| p.borrow().is_some())
+}

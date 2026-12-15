@@ -146,9 +146,12 @@ pub fn backup_load() -> bool {
 
 
 
-/// 設定のウィンドウを開く・閉じる。
+/// 設定のウィンドウを開く・閉じる。設定は本体 (`tuinazookey-host.exe --prefs`) の独立したウィンドウで開く。
+/// アプリの中で開くと、そのアプリが読み込んだ古い版の画面になるため。試験の時と、起こせない時はこの場で開く
 pub fn toggle() {
-    crate::prefs::toggle();
+    if crate::ui::test_mode() || crate::host::is_prefs_process() || !crate::ipc::spawn_prefs() {
+        crate::prefs::toggle();
+    }
 }
 
 /// 本体の側: 頼まれるたびに設定ファイルを見る (ほかのアプリで変えた直後の打鍵にも効かせる)。

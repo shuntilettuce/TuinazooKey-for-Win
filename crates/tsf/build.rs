@@ -28,4 +28,6 @@ fn main() {
         .expect("rc.exe");
     assert!(st.success(), "rc.exe failed");
     println!("cargo:rustc-link-arg-cdylib={}", out.display());
+    // 設定だけを出す本体 (--prefs) の窓にも同じアイコンを出す
+    println!("cargo:rustc-link-arg-bin=tuinazookey-host={}", out.display());
 }
