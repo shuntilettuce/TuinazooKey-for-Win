@@ -70,6 +70,8 @@ extern "C" {
     fn kkc_last_suggest(e: *mut kkc_engine, out: *mut u16, cap: c_int, kinds: *mut i32, kcap: c_int) -> c_int;
     fn kkc_set_latin(e: *mut kkc_engine, on: c_int);
     fn kkc_set_latin_mid2(e: *mut kkc_engine, on: c_int);
+    fn kkc_latin_word(e: *mut kkc_engine, key: *const u16, nk: c_int, out: *mut u16, cap: c_int) -> c_int;
+    fn kkc_set_alt_readings(e: *mut kkc_engine, buf: *const u16, lens: *const i32, count: c_int, nk: c_int);
     fn kkc_convert(
         e: *mut kkc_engine,
         ctx: *const u16,
@@ -255,17 +257,21 @@ impl Engine {
                     }
                 }
             }
-            // 英字打ち分け (英字内訳) は使わない。ローマ字のまま打った英単語は、この側
-            // (crates/core) で候補にする。エンジン側の窓口は閉じておく (READMEのmid2の説明)。
+            // 英字の打ち分けは既定で切る。設定で入れた時は、変換のたびに core が set_latin で入れる。
             kkc_set_latin(e, 0);
             kkc_set_latin_mid2(e, 0);
-            // 誤字訂正はエンジンのラティスに入れない。二重に掛かって表示が崩れるため
-            // (README「打ち間違いの直し」のkkc_set_typo(e, 0, 0))。
+            // 誤字訂正は既定で切る。候補の一覧を作る時だけ入れる (core の clause_cands_raw)。
+            // 変換の区切りに入れると、文節の読みと打った読みがずれて表示が崩れる。
             kkc_set_typo(e, 0, 0.0);
             kkc_set_threads(e, 2);
             eng.right_ctx = kkc_has_right_ctx(e) != 0;
         }
         Ok(eng)
+    }
+
+    /// エンジンの打ち間違いの直し (ラティスに直した語を足す)。bias は直した語のコストの上乗せ。
+    pub fn set_typo(&mut self, on: bool, bias: f32) {
+        unsafe { kkc_set_typo(self.e, on as c_int, bias) }
     }
 
     pub fn set_threads(&mut self, n: i32) {
@@ -296,6 +302,35 @@ impl Engine {
     pub fn set_variants(&mut self, tsv: &str) -> i32 {
         let w = utf16(tsv);
         unsafe { kkc_set_variants(self.e, w.as_ptr(), w.len() as c_int) }
+    }
+
+    /// 英字の打ち分け (ローマ字で打った英単語のエッジ)。mid2 = 英字の語の後ろに残ったキーを読み直してつなぐ (IDha → ID + は)。
+    pub fn set_latin(&mut self, on: bool, mid2: bool) {
+        unsafe {
+            kkc_set_latin(self.e, on as c_int);
+            kkc_set_latin_mid2(self.e, (on && mid2) as c_int);
+        }
+    }
+
+    /// 綴り (英字・数字) に当たる辞書の英字の語の表記。無い時と英字の打ち分けが切ってある時は空。
+    pub fn latin_word(&mut self, key: &str) -> String {
+        let k = utf16(key);
+        let mut out = vec![0u16; 128];
+        let n = unsafe { kkc_latin_word(self.e, k.as_ptr(), k.len() as c_int, out.as_mut_ptr(), 128) };
+        String::from_utf16_lossy(&out[..n.max(0) as usize])
+    }
+
+    /// 読みの打ち直し (物理キーの打ち間違いを直した読み)。nk = 打ったとおりの読みの字数。直後の1回のconvertにだけ効き、
+    /// その変換では打ち間違いのエッジをローマ字の打ち直しの代わりにこれで作る (空でもローマ字の打ち直しを止める)。
+    pub fn set_alt_readings(&mut self, alts: &[String], nk: usize) {
+        let mut buf = Vec::new();
+        let mut lens = Vec::new();
+        for a in alts {
+            let w = utf16(a);
+            lens.push(w.len() as i32);
+            buf.extend(w);
+        }
+        unsafe { kkc_set_alt_readings(self.e, buf.as_ptr(), lens.as_ptr(), lens.len() as c_int, nk as c_int) }
     }
 
     /// 打ったキーの並びと、読みのi字目がキーの何打目までで決まったか。直後の1回のconvertにだけ効く。
@@ -522,7 +557,7 @@ mod tests {
     #[test]
     fn every_model_converts() {
         let a = assets();
-        for m in ["shuntelligence-open-S9.bin", "shuntelligence-open-PureXS2.bin"] {
+        for m in ["shuntelligence-open-S9.bin", "shuntelligence-open-XS6.bin"] {
             let idx = std::env::temp_dir().join("tzk_test_lex.idx");
             let mut e = Engine::open(&a.join("kkc_lex_clean.bin"), &a.join(m), Some(&idx)).unwrap_or_else(|x| panic!("{m}: {x:?}"));
             let t = std::time::Instant::now();

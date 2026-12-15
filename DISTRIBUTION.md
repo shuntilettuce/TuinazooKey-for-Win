@@ -13,7 +13,7 @@ Tuinazookey for Windowsは、macOSの日本語入力azooKey-Desktopの非公式�
 - `assets`: 変換モデル、辞書、表記ゆれ、ライセンス
 - `data`と文書: 同梱データ、`MANUAL.md`、`NOTICE-KanjiVG.txt`、`LICENSE-shuntelligence-engine.txt`
 
-`assets`には`shuntelligence-open-S9.bin`、`shuntelligence-open-PureXS2.bin`、`kkc_lex_clean.bin`、`kkc_variants_clean.tsv`、`LICENSE.txt`が入ります。
+`assets`には`shuntelligence-open-S9.bin`、`shuntelligence-open-XS6.bin`、`kkc_lex_clean.bin`、`kkc_variants_clean.tsv`、`LICENSE.txt`が入ります。
 
 ## インストール
 

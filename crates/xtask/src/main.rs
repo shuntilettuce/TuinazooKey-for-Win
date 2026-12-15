@@ -820,7 +820,7 @@ fn package() -> R {
     copy(&r.join("target/release/tuinazookey-setup.exe"), &out.join("tuinazookey-setup.exe"))?;
     copy(&r.join("target/release/tuinazookey-update.exe"), &out.join("tuinazookey-update.exe"))?;
     copy(&r.join("target/release/tuinazookey-host.exe"), &out.join("tuinazookey-host.exe"))?;
-    for f in ["kkc_lex_clean.bin", "kkc_variants_clean.tsv", "shuntelligence-open-S9.bin", "shuntelligence-open-PureXS2.bin", "LICENSE.txt"] {
+    for f in ["kkc_lex_clean.bin", "kkc_variants_clean.tsv", "shuntelligence-open-S9.bin", "shuntelligence-open-XS6.bin", "LICENSE.txt"] {
         copy(&top.join("assets").join(f), &out.join("assets").join(f))?;
     }
     for ent in std::fs::read_dir(top.join("data")).map_err(e)?.flatten() {

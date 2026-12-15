@@ -35,6 +35,8 @@ struct State {
     atoms: [u32; 3],
     left: String,
     right: String,
+    /// これまでに確定した文 (文脈を読めない入力欄で、文脈の代わりにする。入力欄が変わったら忘れる)
+    history: String,
     /// 最近確定した (表記, 読み)。再変換で読みを引く
     recent: Vec<(String, String)>,
     /// 再変換で消した元の文。Escで取り消したら戻す
@@ -148,23 +150,43 @@ unsafe fn range_text(ec: u32, r: &ITfRange, cap: usize) -> String {
     }
 }
 
-/// カーソルの前後の文 (変換の文脈)。
-unsafe fn around(ctx: &ITfContext, ec: u32) -> (String, String) {
+/// 変換に渡す左の文脈の字数。shunti IMEで測り、40字より長くしても点数が変わらなかった
+const LEFT_MAX: usize = 40;
+/// 右の文脈 (カーソルの後ろ) の字数
+const RIGHT_MAX: usize = 80;
+
+/// 末尾の n 字。
+fn tail(s: &str, n: usize) -> String {
+    let c = s.chars().count();
+    s.chars().skip(c.saturating_sub(n)).collect()
+}
+
+/// 確定した文を記録に足す (文脈の代わり。末尾の LEFT_MAX 字だけ残す)。
+fn push_history(h: &mut String, t: &str) {
+    h.push_str(t);
+    *h = tail(h, LEFT_MAX);
+}
+
+/// カーソルの前後の文 (変換の文脈) と、左の文を読めたか (読めて空なら文頭)。
+unsafe fn around(ctx: &ITfContext, ec: u32) -> (String, String, bool) {
     let mut left = String::new();
+    let mut readable = false;
     let mut right = String::new();
     if let Some(r) = selection(ctx, ec) {
         if let Ok(a) = r.Clone() {
             let _ = a.Collapse(ec, TF_ANCHOR_START);
             let mut moved = 0;
-            if a.ShiftStart(ec, -60, &mut moved, std::ptr::null()).is_ok() && moved != 0 {
+            let ok = a.ShiftStart(ec, -(LEFT_MAX as i32), &mut moved, std::ptr::null()).is_ok();
+            readable = ok;
+            if ok && moved != 0 {
                 left = range_text(ec, &a, 64);
             }
         }
         if let Ok(b) = r.Clone() {
             let _ = b.Collapse(ec, TF_ANCHOR_END);
             let mut moved = 0;
-            if b.ShiftEnd(ec, 60, &mut moved, std::ptr::null()).is_ok() && moved != 0 {
-                right = range_text(ec, &b, 64);
+            if b.ShiftEnd(ec, RIGHT_MAX as i32, &mut moved, std::ptr::null()).is_ok() && moved != 0 {
+                right = range_text(ec, &b, RIGHT_MAX + 8);
             }
         }
     }
@@ -175,7 +197,7 @@ unsafe fn around(ctx: &ITfContext, ec: u32) -> (String, String) {
     if let Some(i) = right.find(['\n', '\r']) {
         right.truncate(i);
     }
-    (left, right)
+    (left, right, readable)
 }
 
 // ------------------------------------------------------------------ キー
@@ -277,7 +299,7 @@ impl TextService {
         let vkk = VIRTUAL_KEY(vk as u16);
         if alt {
             // 入力メニューに書いたCtrl+Alt+Shift+5 (続きを書く)
-            if ctrl && shift && vk == b'5' as u32 {
+            if ctrl && shift && vk == b'5' as u32 && self.is_open() {
                 return if repeat { Action::Eat } else { Action::Cmd("続きを書く") };
             }
             // Mac版の「Optionキーで直接全角英数を入力」に当たる: Alt+キーで全角英数を確定
@@ -324,10 +346,10 @@ impl TextService {
             VK_CONVERT if empty => return if open { Action::Reconvert } else { Action::Open(Some(true)) },
             _ => {}
         }
-        // Mac版のショートカット (Ctrl+Shift+キー)。入力の入切 (open) や、
-        // 打っている途中 (確定前) でも効かせる。打っている間にウィンドウを開けないと使えないため。
+        // Mac版のショートカット (Ctrl+Shift+キー)。日本語入力の時だけ効かせる (打っている途中でも)。
+        // 英数の時はアプリに渡す。WindowsではCtrl+Shift+T・W・S・C・Vなどをアプリが使うため。
         // ただし変換中などのE (英語)・A (類語) は、候補の追加に使うのでここでは取らない。
-        if ctrl && shift {
+        if ctrl && shift && open {
             let add_to_clause = !empty && matches!(vkk, VK_E | VK_A);
             if !add_to_clause {
                 if let Some(name) = crate::commands::shortcut(vk as u16) {
@@ -434,7 +456,7 @@ impl TextService {
     fn services_run<R>(&self, f: impl FnOnce(&mut crate::session::Session, &str, &str) -> R) -> R {
         let (left, right) = {
             let st = self.st.borrow();
-            (st.left.clone(), st.right.clone())
+            (tail(&st.left, LEFT_MAX), st.right.clone())
         };
         let mut composer = std::mem::take(&mut self.st.borrow_mut().composer);
         let r = f(&mut composer, &left, &right);
@@ -450,9 +472,11 @@ impl TextService {
             let me = this.clone();
             let c2 = ctx.clone();
             let _ = edit(ctx, tid, false, move |ec| {
-                let (l, r) = unsafe { around(&c2, ec) };
+                let (l, r, readable) = unsafe { around(&c2, ec) };
                 let mut st = me.st.borrow_mut();
-                st.left = l;
+                // 文脈を読めない入力欄では、これまでに確定した文を使う (shunti IMEと同じ)。
+                // 読めて空の時 (文頭・消した後) は使わない
+                st.left = if !readable && l.is_empty() { st.history.clone() } else { l };
                 st.right = r;
                 Ok(())
             });
@@ -478,6 +502,7 @@ impl TextService {
         if let Some(t) = &commit {
             let mut st = this.st.borrow_mut();
             st.left.push_str(t);
+            push_history(&mut st.history, t);
             // 本体を失って確定扱いにした文は、読みが分からない。recent には入れない
             if !frozen {
                 let reading = st.composer.last_reading();
@@ -852,6 +877,7 @@ impl ITfThreadMgrEventSink_Impl for TextService_Impl {
         // フォーカスが移ったら、打ちかけの文は確定する
         let me = self.to_object();
         TextService::end_composition(&me, true);
+        me.st.borrow_mut().history.clear();
         Ok(())
     }
     fn OnPushContext(&self, _p: Option<&ITfContext>) -> Result<()> {
@@ -1159,7 +1185,7 @@ impl TextService {
         let me = this.clone();
         let c4 = ctx.clone();
         let _ = edit(ctx, tid, false, move |ec| {
-            let (l, r) = unsafe { around(&c4, ec) };
+            let (l, r, _) = unsafe { around(&c4, ec) };
             let mut st = me.st.borrow_mut();
             st.left = l;
             st.right = r;
@@ -1391,7 +1417,11 @@ pub fn commit_replacing(text: &str) -> bool {
             };
             let sink: ITfCompositionSink = me2.to_interface();
             me2.write(ec, &c2, &sink, Some(&t), &view)?;
-            me2.st.borrow_mut().left.push_str(&t);
+            {
+                let mut st = me2.st.borrow_mut();
+                st.left.push_str(&t);
+                push_history(&mut st.history, &t);
+            }
             crate::candwin::hide();
             crate::maki::monitor(&view);
             crate::emojipick::query("");
@@ -1766,4 +1796,18 @@ fn fail_box(msg: &str) {
     unsafe {
         let _ = windows::Win32::UI::WindowsAndMessaging::MessageBoxW(None, &text, windows::core::w!("変換に失敗しました"), windows::Win32::UI::WindowsAndMessaging::MB_OK | windows::Win32::UI::WindowsAndMessaging::MB_ICONWARNING | windows::Win32::UI::WindowsAndMessaging::MB_TOPMOST);
     }
+}
+
+/// 試験用: いまつないでいる本体だけを落とす (インストールした版の本体には触らない)。
+pub fn test_kill_host() {
+    CURRENT.with(|c| {
+        if let Some(me) = c.borrow().clone() {
+            me.st.borrow().composer.kill_host_for_test();
+        }
+    });
+}
+
+/// 試験用: このプロセスでエンジンを開いているか。
+pub fn test_local_engine() -> bool {
+    crate::shared::engine_loaded()
 }

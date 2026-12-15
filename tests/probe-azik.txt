@@ -1,5 +1,0 @@
-﻿wait 1200
-set preset! azik
-type kr
-wait 300
-show

@@ -221,5 +221,32 @@ pub fn spawn_host() -> bool {
 
 /// 本体のパイプが出来るまで、少しだけ待つ。
 pub fn wait_pipe(name: &str, ms: u32) -> bool {
-    unsafe { WaitNamedPipeW(&HSTRING::from(name), ms).as_bool() }
+    // WaitNamedPipeW は、パイプがまだ1つも無い (本体が起動中) と待たずにすぐ失敗する。
+    // 起こした直後はパイプが出来るまで少しずつ見て待つ
+    let end = std::time::Instant::now() + std::time::Duration::from_millis(ms as u64);
+    loop {
+        let left = end.saturating_duration_since(std::time::Instant::now()).as_millis() as u32;
+        if unsafe { WaitNamedPipeW(&HSTRING::from(name), left.max(1)).as_bool() } {
+            return true;
+        }
+        if left == 0 {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(30));
+    }
+}
+
+impl Client {
+    /// 試験用: パイプの向こうの本体を落とす。
+    pub fn kill_server(&self) {
+        unsafe {
+            let mut pid = 0u32;
+            if GetNamedPipeServerProcessId(self.h, &mut pid).is_ok() && pid != 0 {
+                if let Ok(p) = OpenProcess(PROCESS_TERMINATE, false, pid) {
+                    let _ = TerminateProcess(p, 1);
+                    let _ = CloseHandle(p);
+                }
+            }
+        }
+    }
 }

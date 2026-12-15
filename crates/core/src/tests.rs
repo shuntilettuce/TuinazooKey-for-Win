@@ -51,6 +51,7 @@ impl Rig {
             user: &self.user,
             left: &left,
             right: "",
+            typed: None,
         };
         let r = self.c.key(k, m, &mut s);
         if let Some(t) = self.c.take_commit() {
@@ -320,7 +321,7 @@ fn space_when_empty() {
 
 #[test]
 fn typo_candidates_from_user_dict() {
-    // 「もしかして」はこちらのコードで作る (エンジンの誤字訂正は切ってある)。
+    // ユーザ辞書からの「もしかして」 (エンジンの直しとは別)。
     // ユーザ辞書の語から、読みが1字違いの物を候補にする。
     let word = UserWord { reading: "ねこ".into(), surface: "猫".into(), kind: "名詞".into() };
     let mut r = Rig::new();
@@ -436,4 +437,145 @@ fn fork_merges_clause_boundary_and_shift_restores() {
     let v = r.view();
     assert_eq!(v.spans.len(), 3);
     assert_eq!(v.text, "今日はいい家");
+}
+
+impl Rig {
+    fn extra(&mut self, english: bool) -> bool {
+        let mut e = engine().lock().unwrap();
+        let left = self.out.clone();
+        let mut s = Services { engine: Some(&mut e), data: data(), hist: &mut self.hist, table: &self.table, cfg: &self.cfg, user: &self.user, left: &left, right: "", typed: None };
+        self.c.extra(english, &mut s)
+    }
+}
+
+/// シソーラスの候補でもう一度Ctrl+Shift+Aを押すと、その語の類語に潜り、Escで戻る (Mac版と同じ)
+#[test]
+fn thesaurus_dive_and_back() {
+    let mut r = Rig::new();
+    r.typ("ainiku");
+    assert!(r.extra(false));
+    let first = r.view().text.clone();
+    let before = r.view().cands.unwrap().items;
+    assert!(before.iter().any(|c| c.note == crate::compose::THESAURUS_NOTE), "{before:?}");
+    assert!(r.extra(false));
+    let dived = r.view().cands.unwrap().items;
+    assert_ne!(dived, before, "候補が類語の類語に替わる");
+    assert_eq!(dived.first().map(|c| c.text.clone()), Some(first.clone()), "潜った語が先頭");
+    r.key(Key::Escape);
+    assert_eq!(r.view().cands.unwrap().items, before, "Escで潜る前の候補に戻る");
+    assert_eq!(r.view().text, first);
+}
+
+/// エンジンの打ち間違いの直しは、候補の一覧に「もしかして」として出る。
+/// 打ったままの形が先頭に残り、ライブ変換の表示は打った読みのまま
+#[test]
+fn engine_typo_fix_is_a_suggestion() {
+    let mut r = Rig::new();
+    r.typ("saukou");
+    let live = r.view().text.clone();
+    assert!(!live.contains("最高"), "ライブ変換で勝手に直さない: {live}");
+    r.key(Key::Space);
+    r.key(Key::Space);
+    let items = r.view().cands.unwrap().items;
+    assert_ne!(items[0].text, "最高", "直した語を先頭にしない");
+    assert!(items.iter().any(|c| c.text == "最高" && c.note == "もしかして"), "{items:?}");
+    // 打ち間違いの無い読みは崩さない
+    let mut r = Rig::new();
+    r.typ("saikou");
+    r.key(Key::Space);
+    assert_eq!(r.view().text, "最高");
+}
+
+#[test]
+fn engine_typo_off_by_setting() {
+    let mut r = Rig::new();
+    r.cfg.typo = false;
+    r.typ("saukou");
+    r.key(Key::Space);
+    r.key(Key::Space);
+    let items = r.view().cands.unwrap().items;
+    assert!(!items.iter().any(|c| c.note == "もしかして"), "{items:?}");
+}
+
+/// 「置換」: ライブ変換と変換の結果が直した形になる。Escで打った読みに戻れる
+#[test]
+fn engine_typo_replace_mode() {
+    let mut r = Rig::new();
+    r.cfg.typo_fix = 2;
+    r.typ("saukou");
+    assert_eq!(r.view().text, "最高", "ライブ変換が直した形");
+    r.key(Key::Space);
+    assert_eq!(r.view().text, "最高");
+    r.key(Key::Escape);
+    assert_eq!(r.view().reading, "さうこう", "打った読みは残る");
+    // 打ち間違いの無い文は変わらない
+    let mut r = Rig::new();
+    r.cfg.typo_fix = 2;
+    r.typ("kyouhaiitenkidesu");
+    r.key(Key::Space);
+    assert_eq!(r.view().text, "今日はいい天気です");
+}
+
+#[test]
+fn engine_typo_off_mode() {
+    let mut r = Rig::new();
+    r.cfg.typo_fix = 0;
+    r.typ("saukou");
+    r.key(Key::Space);
+    r.key(Key::Space);
+    let items = r.view().cands.unwrap().items;
+    assert!(!items.iter().any(|c| c.text == "最高"), "{items:?}");
+}
+
+
+fn cand_texts(r: &mut Rig, s: &str) -> Vec<(String, String)> {
+    r.typ(s);
+    r.key(Key::Space);
+    r.key(Key::Space);
+    r.view().cands.map(|c| c.items.iter().map(|x| (x.text.clone(), x.note.clone())).collect()).unwrap_or_default()
+}
+
+#[test]
+fn engine_latin_off_by_default() {
+    let mut r = Rig::new();
+    assert!(!r.cfg.latin);
+    let items = cand_texts(&mut r, "iphone");
+    assert!(!items.iter().any(|(t, _)| t == "iPhone"), "{items:?}");
+}
+
+#[test]
+fn engine_latin_on() {
+    let mut r = Rig::new();
+    r.cfg.latin = true;
+    let items = cand_texts(&mut r, "iphone");
+    let at = items.iter().position(|(t, _)| t == "iPhone");
+    assert!(matches!(at, Some(0 | 1)), "{items:?}");
+    // かなだけの読みには英字を出さない
+    let mut r = Rig::new();
+    r.cfg.latin = true;
+    r.typ("neko");
+    r.key(Key::Space);
+    assert_eq!(r.view().text, "猫");
+}
+
+#[test]
+fn engine_typo_follows_azik_table() {
+    // AZIK の表で打った読みを、打ったキーの打ち直しで直す (エンジンのローマ字の直しは標準の綴りを前提にしている)
+    let azik = crate::romaji::bundled_tables().into_iter().find(|(x, _)| x == "azik").unwrap().1;
+    let mut r = Rig::new();
+    r.table = Table::from_pairs(&azik);
+    let items = cand_texts(&mut r, "konnnichiha");
+    assert!(items.iter().any(|(t, n)| t == "こんにちは" && n == "もしかして"), "{items:?}");
+}
+
+#[test]
+#[ignore]
+fn probe_fork() {
+    let mut r = Rig::new();
+    r.typ("kyouhaiiie");
+    r.key(Key::Space);
+    eprintln!("A {}", r.view().text);
+    r.key(Key::Right);
+    r.key(Key::Space);
+    eprintln!("B {} {:?}", r.view().text, r.view().cands.map(|c| c.items.iter().take(8).map(|x| x.text.clone()).collect::<Vec<_>>()));
 }

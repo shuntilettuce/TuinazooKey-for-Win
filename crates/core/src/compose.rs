@@ -9,6 +9,7 @@ use crate::pos;
 use crate::romaji::{Romaji, Table, Unit};
 use crate::store::{History, UserWord};
 use crate::text::{self, u16len};
+use crate::typo_alts;
 use tzk_kkc::{Engine, Path16, Suggest};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,6 +62,8 @@ pub struct Config {
     pub predict: bool,
     /// 打ち間違いを直した候補 (もしかして)
     pub typo: bool,
+    /// 変換エンジンの打ち間違いの直し。0: 使わない、1: 候補に出す、2: 変換結果を置き換える
+    pub typo_fix: u8,
     /// 句読点を打った所で、そこまでを変換して確定する
     pub punct_commit: bool,
     /// 句読点での確定に「、」も使う
@@ -81,6 +84,10 @@ pub struct Config {
     pub show_synonyms: bool,
     /// 「！」「？」の後のスペース2回で確定と全角スペース
     pub space2: bool,
+    /// 英字の打ち分け: ローマ字のまま打った英単語 (iPhone・GitHub) を変換に混ぜる
+    pub latin: bool,
+    /// キーをDvorakとして読み替えている (打ち間違いの隣のキーを物理キーで見る)
+    pub dvorak: bool,
 }
 
 impl Default for Config {
@@ -103,6 +110,7 @@ impl Default for Config {
             show_dates: true,
             predict: true,
             typo: true,
+            typo_fix: 1,
             punct_commit: false,
             punct_commit_comma: false,
             punct_commit_marks: false,
@@ -113,6 +121,8 @@ impl Default for Config {
             show_english: false,
             show_synonyms: false,
             space2: false,
+            latin: false,
+            dvorak: false,
         }
     }
 }
@@ -130,6 +140,16 @@ pub struct Services<'a> {
     pub left: &'a str,
     /// 未確定文字列より右の文
     pub right: &'a str,
+    /// 打ったキーと、その時の読み全体 (Composerが変換の前に入れる。打ち分け・打ち間違いの直し用)
+    pub typed: Option<Typed>,
+}
+
+/// 打ったキーの並び (keys)、読みのi字目が何打目までで決まったか (ends)、読み全体 (all)。
+#[derive(Clone, Default)]
+pub struct Typed {
+    pub keys: String,
+    pub ends: Vec<i32>,
+    pub all: String,
 }
 
 /// 異体字・旧字体の候補に付ける印 (Mac版と同じ文言)。
@@ -240,6 +260,8 @@ struct Conv {
     forks: Vec<Fork>,
     /// fork でまとめる前の状態 (Shift+←→ で元に戻す)
     merge_backup: Option<MergeBackup>,
+    /// シソーラスで潜る前の候補 (文節の番号・候補・選んでいた位置)。Escで1段ずつ戻る
+    dive: Vec<(usize, Vec<Cand>, usize)>,
 }
 
 #[derive(Clone, Debug)]
@@ -442,7 +464,7 @@ impl Composer {
         }
         if let Some(e) = svc.engine.as_deref_mut() {
             // 打ち間違いの直しは「もしかして」の印を付けて出す (提案の口から受けて候補に戻す)。
-            // エンジンのラティス側の誤字訂正は使わない (二重に掛かるため。kkc::Engine::openを参照)。
+            // エンジンの誤字訂正は、候補の一覧を作る時だけ入れる (clause_cands_raw)。
             e.set_suggest(true);
         }
         if self.conv.is_some() {
@@ -534,18 +556,30 @@ impl Composer {
                 }
             }
         }
-        let keys = self.keys_for_live();
+        svc.typed = self.keys_for_live().map(|(keys, ends)| Typed { keys, ends, all: kana.clone() });
+        // 打ち間違いの直しを「置換」にした時は、ライブ変換の結果も直した形にする
+        let fix = svc.cfg.typo_fix == 2;
+        prime_svc(svc, &kana, fix);
         let Some(e) = svc.engine.as_deref_mut() else { return };
-        if let Some((k, ends)) = keys {
-            e.set_keys(&k, &ends);
-        }
         if !svc.right.is_empty() {
             e.set_right_ctx(svc.right);
         }
-        if let Some(top) = e.convert(svc.left, &kana, 1).into_iter().next() {
+        if fix {
+            e.set_typo(true, 0.0);
+        }
+        let top = e.convert(svc.left, &kana, 1).into_iter().next();
+        if fix {
+            e.set_typo(false, 0.0);
+        }
+        if let Some(top) = top {
             self.live = Some(top);
             self.live_kana = kana;
         }
+    }
+
+    /// 打ったキーと読み全体 (変換の前にServicesに入れる)。
+    fn typed(&self) -> Option<Typed> {
+        self.keys().map(|(keys, ends)| Typed { keys, ends, all: self.reading() })
     }
 
     fn keys_for_live(&self) -> Option<(String, Vec<i32>)> {
@@ -655,6 +689,7 @@ impl Composer {
             return;
         }
         let keys = keys.or_else(|| self.keys());
+        svc.typed = self.typed();
         // 式・郵便番号は読み全体を1つの文節にする (候補の先頭に答え・住所が出る)
         let digits: String = text::half_width(&reading).chars().filter(|c| *c != '-').collect();
         let whole = (svc.cfg.show_calc && calc::evaluate(&reading).is_some())
@@ -697,8 +732,54 @@ impl Composer {
             whole_reading: reading.clone(),
             forks,
             merge_backup: None,
+            dive: Vec::new(),
         });
         self.live = None;
+    }
+
+    /// シソーラスで潜る (Mac版と同じく、シソーラスの候補を選んでいる時にもう一度Ctrl+Shift+A)。
+    /// 選んでいる語の類語に候補を入れ替える。類語が無ければ足元に知らせる。Escで戻る。
+    fn dive_synonym(&mut self, svc: &mut Services) -> bool {
+        let page = svc.cfg.page_size.max(1);
+        let conv = self.conv.as_mut().unwrap();
+        let focus = conv.focus;
+        let cl = &mut conv.clauses[focus];
+        let Some(cands) = cl.cands.as_mut() else { return false };
+        let word = cands[cl.sel].text.clone();
+        let mut next: Vec<Cand> = vec![Cand::with(word.clone(), THESAURUS_NOTE)];
+        for w in svc.data.synonyms(&word).into_iter().take(10) {
+            if !next.iter().any(|c| c.text == w) {
+                next.push(Cand::with(w, THESAURUS_NOTE));
+            }
+        }
+        if next.len() < 2 {
+            self.foot = "潜れる語がありません".into();
+            return true;
+        }
+        let old = std::mem::replace(cands, next);
+        conv.dive.push((focus, old, cl.sel));
+        cl.sel = 1;
+        cl.surface = cl.cands.as_ref().unwrap()[1].text.clone();
+        conv.list_open = true;
+        self.follow(page);
+        true
+    }
+
+    /// 潜る前の候補に1段戻る。戻れたらtrue。
+    fn back_from_dive(&mut self) -> bool {
+        let Some(conv) = self.conv.as_mut() else { return false };
+        let Some((focus, cands, sel)) = conv.dive.pop() else { return false };
+        if focus >= conv.clauses.len() {
+            conv.dive.clear();
+            return false;
+        }
+        conv.focus = focus;
+        let cl = &mut conv.clauses[focus];
+        cl.surface = cands[sel].text.clone();
+        cl.cands = Some(cands);
+        cl.sel = sel;
+        conv.list_open = true;
+        true
     }
 
     /// Mac版のCtrl+Shift+E (英語) とCtrl+Shift+A (シソーラス): 変換中の文節の候補の末尾に足して、その先頭を選ぶ。
@@ -714,6 +795,13 @@ impl Composer {
             return false;
         }
         self.ensure_cands(svc);
+        if !english {
+            let conv = self.conv.as_ref().unwrap();
+            let cl = &conv.clauses[conv.focus];
+            if cl.cands.as_ref().and_then(|c| c.get(cl.sel)).map(|c| c.note == THESAURUS_NOTE).unwrap_or(false) {
+                return self.dive_synonym(svc);
+            }
+        }
         let page = svc.cfg.page_size.max(1);
         let conv = self.conv.as_mut().unwrap();
         let cl = &mut conv.clauses[conv.focus];
@@ -787,7 +875,7 @@ impl Composer {
         }
         push_unique(&mut items, Cand::plain(reading.clone()));
         let clause = Clause { reading, surface: items[0].text.clone(), cands: Some(items), sel: 0, top: 0 };
-        self.conv = Some(Conv { clauses: vec![clause], focus: 0, list_open: true, predict: true, whole: Vec::new(), whole_reading: String::new(), forks: Vec::new(), merge_backup: None });
+        self.conv = Some(Conv { clauses: vec![clause], focus: 0, list_open: true, predict: true, whole: Vec::new(), whole_reading: String::new(), forks: Vec::new(), merge_backup: None, dive: Vec::new() });
         self.live = None;
     }
 
@@ -801,7 +889,7 @@ impl Composer {
         let forms = fkey_forms(&reading, if self.tail.is_empty() { &keys } else { "" });
         let idx = fkey_index(n, &mut self.fcycle, &forms);
         let clause = Clause { reading, surface: forms[idx].text.clone(), cands: Some(forms), sel: idx, top: 0 };
-        self.conv = Some(Conv { clauses: vec![clause], focus: 0, list_open: false, predict: false, whole: Vec::new(), whole_reading: String::new(), forks: Vec::new(), merge_backup: None });
+        self.conv = Some(Conv { clauses: vec![clause], focus: 0, list_open: false, predict: false, whole: Vec::new(), whole_reading: String::new(), forks: Vec::new(), merge_backup: None, dive: Vec::new() });
         self.live = None;
     }
 
@@ -977,6 +1065,9 @@ impl Composer {
             }
             Key::Enter => self.finish(svc),
             Key::Escape | Key::Backspace => {
+                if key == Key::Escape && self.back_from_dive() {
+                    return true;
+                }
                 let conv = self.conv.as_mut().unwrap();
                 if conv.list_open && key == Key::Escape && !conv.predict {
                     conv.list_open = false;
@@ -1026,6 +1117,7 @@ impl Composer {
     }
 
     fn ensure_cands(&mut self, svc: &mut Services) {
+        svc.typed = self.typed();
         let conv = self.conv.as_mut().unwrap();
         if conv.clauses[conv.focus].cands.is_some() {
             return;
@@ -1093,6 +1185,7 @@ impl Composer {
 
     /// fork を選んだ: [lo, hi) の文節を1つにまとめる。
     fn merge_range(&mut self, lo: usize, hi: usize, text: String, svc: &mut Services) {
+        svc.typed = self.typed();
         let Some(conv) = self.conv.as_ref() else { return };
         if lo >= hi || hi > conv.clauses.len() || hi - lo < 2 {
             return;
@@ -1126,6 +1219,7 @@ impl Composer {
             whole_reading: String::new(),
             forks: Vec::new(),
             merge_backup: Some(backup),
+            dive: Vec::new(),
         });
         let page = svc.cfg.page_size.max(1);
         self.follow(page);
@@ -1145,6 +1239,7 @@ impl Composer {
     }
 
     fn make_whole(&mut self, text: String, svc: &mut Services) {
+        svc.typed = self.typed();
         let Some(conv) = self.conv.as_ref() else { return };
         let reading = conv.whole_reading.clone();
         if reading.is_empty() {
@@ -1155,7 +1250,7 @@ impl Composer {
         cl.sel = items.iter().position(|c| c.text == text).unwrap_or(0);
         cl.surface = items.get(cl.sel).map(|c| c.text.clone()).unwrap_or(text);
         cl.cands = Some(items);
-        self.conv = Some(Conv { clauses: vec![cl], focus: 0, list_open: true, predict: false, whole: Vec::new(), whole_reading: reading, forks: Vec::new(), merge_backup: None });
+        self.conv = Some(Conv { clauses: vec![cl], focus: 0, list_open: true, predict: false, whole: Vec::new(), whole_reading: reading, forks: Vec::new(), merge_backup: None, dive: Vec::new() });
         let page = svc.cfg.page_size.max(1);
         self.follow(page);
     }
@@ -1393,20 +1488,164 @@ fn build_forks(clauses: &[Clause], paths: &[Path16]) -> Vec<Fork> {
     out
 }
 
+/// 変換の前に、打ったキーから作る材料をエンジンに渡す (どちらも直後の1回の変換にだけ効く)。
+/// - 英字の打ち分け: 設定で入れた時だけ。キーの並びを渡すのは、読みに英字が残った時・l や x を打った時・
+///   打ったキーに大文字の混ざる英字の語の綴りがある時だけ。かなだけの読みに渡すと neko → neko のように
+///   打ったままの英字を選んでしまう (shunti IMEで測った結果)。切ってある時は前と同じに、いつも渡す
+///   (読みに英字が残った所の打ち間違いの直しに使う)。
+/// - 打ち間違いの直し (typo): 打ったキーを1か所打ち直した読みを渡す。今の表で読みに直すので、AZIK・ACTでも合う。
+fn prime(e: &mut Engine, cfg: &Config, table: &Table, typed: Option<&Typed>, reading: &str, typo: bool) {
+    e.set_latin(cfg.latin, true);
+    let Some(t) = typed else { return };
+    let n = reading.chars().count();
+    if t.all == reading && t.ends.len() == n && (!cfg.latin || latin_wanted(e, table, t, reading)) {
+        e.set_keys(&t.keys, &t.ends);
+    }
+    if typo && t.all.ends_with(reading) {
+        let off = t.all.chars().count() - n;
+        if let Some(alts) = typo_alts::alt_readings(table, &t.keys, cfg.dvorak, &t.all, off) {
+            e.set_alt_readings(&alts, n);
+        }
+    }
+}
+
+fn prime_svc(svc: &mut Services, reading: &str, typo: bool) {
+    let (cfg, table, typed) = (svc.cfg, svc.table, svc.typed.clone());
+    if let Some(e) = svc.engine.as_deref_mut() {
+        prime(e, cfg, table, typed.as_ref(), reading, typo);
+    }
+}
+
+fn latin_wanted(e: &mut Engine, table: &Table, t: &Typed, reading: &str) -> bool {
+    if reading.chars().any(|c| c.is_ascii_alphabetic()) {
+        return true;
+    }
+    // 拡張ローマ字 (AZIK) は l・x をふつうに使うので、それだけでは英字のつもりとみなさない
+    if !table.extended() && t.keys.chars().any(|c| matches!(c, 'l' | 'x' | 'L' | 'X')) {
+        return true;
+    }
+    has_latin_word(e, &t.keys)
+}
+
+/// 2字目以降に大文字があり小文字も混ざる英字の語 (OpenAI・YouTube・iPhone)。
+fn camel(w: &str) -> bool {
+    let mut up = false;
+    let mut low = false;
+    for (i, c) in w.chars().enumerate() {
+        if c.is_ascii_uppercase() {
+            up |= i > 0;
+        } else if c.is_ascii_lowercase() {
+            low = true;
+        }
+    }
+    up && low
+}
+
+const LATIN_SYMBOLS: &str = "/*@:;,\\_|!\"#$%&'.-+~";
+
+/// 英字の語を引く綴り: 英数字は小文字に、空白は抜き、記号はそのまま。頭が英数字でなければ空。
+fn latin_key(keys: &str) -> String {
+    let s: Vec<char> = keys.chars().filter(|c| *c != ' ').collect();
+    if !s.first().map(|c| c.is_ascii_alphanumeric()).unwrap_or(false) {
+        return String::new();
+    }
+    let mut k = String::new();
+    for c in s {
+        if c.is_ascii_alphanumeric() {
+            k.push(c.to_ascii_lowercase());
+        } else if LATIN_SYMBOLS.contains(c) {
+            k.push(c);
+        } else if c == '・' || c == '･' {
+            k.push('/');
+        } else {
+            return String::new();
+        }
+    }
+    k
+}
+
+/// 打ったキーの中に、大文字の混ざる辞書の英字の語の綴り (4字以上) があるか (openai の → OpenAI の)。
+fn has_latin_word(e: &mut Engine, keys: &str) -> bool {
+    let low: Vec<char> = keys.chars().map(|c| c.to_ascii_lowercase()).collect();
+    for i in 0..low.len() {
+        for n in 4..=24 {
+            if i + n > low.len() {
+                break;
+            }
+            let k = &low[i..i + n];
+            if !k.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()) {
+                break;
+            }
+            if camel(&e.latin_word(&k.iter().collect::<String>())) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// 打ったキーが辞書の英字の語に当たる時の表記 (候補の2番目に出す)。
+/// 大文字の混ざる語 (OpenAI)・記号を含む語 (Node.js) は打ったキーのままで、打つ時に大文字を混ぜた語 (GitHub) は
+/// 打った大文字小文字を写して出す。全部小文字の語・頭だけ大文字の語は日本語の読みとぶつかるので出さない。
+fn latin_hit(e: &mut Engine, typed: Option<&Typed>, reading: &str) -> Option<String> {
+    let t = typed?;
+    if t.all != reading {
+        return None;
+    }
+    let k = latin_key(&t.keys);
+    if k.chars().count() < 2 {
+        return None;
+    }
+    let w = e.latin_word(&k);
+    if w.is_empty() {
+        return None;
+    }
+    let mixed = t.keys.chars().any(|c| c.is_ascii_uppercase()) && t.keys.chars().any(|c| c.is_ascii_lowercase());
+    if mixed {
+        // 辞書の書き方 (中点・空白はそのまま) に、打ったキーの大文字小文字だけを写す (T/M/Revolution → T・M・Revolution)
+        let keys: Vec<char> = t.keys.chars().filter(|c| *c != ' ').collect();
+        let mut ki = 0;
+        let mut out = String::new();
+        for c in w.chars() {
+            if c == ' ' {
+                out.push(c);
+                continue;
+            }
+            let kc = keys.get(ki).copied().unwrap_or(c);
+            ki += 1;
+            out.push(if c.is_ascii_alphabetic() && kc.is_ascii_alphabetic() { kc } else { c });
+        }
+        return Some(out);
+    }
+    if camel(&w) || w.chars().any(|c| LATIN_SYMBOLS.contains(c) || c == '・' || c == '･') {
+        return Some(w);
+    }
+    None
+}
+
 fn split_clauses(svc: &mut Services, left: String, reading: &str, keys: Option<(String, Vec<i32>)>, learned: bool) -> Vec<Clause> {
     let one = |s: String| vec![Clause { reading: reading.to_string(), surface: s, cands: None, sel: 0, top: 0 }];
+    if let Some((k, ends)) = keys {
+        svc.typed = Some(Typed { keys: k, ends, all: reading.to_string() });
+    }
+    // 「置換」の時は、変換の結果も直した形にする。文節の読みは打った読みから切り出すので、
+    // 直しても打った読みとずれない (ずれる時は下で文節を1つにする)
+    let fix = svc.cfg.typo_fix == 2;
+    prime_svc(svc, reading, fix);
     let Some(e) = svc.engine.as_deref_mut() else {
         return one(reading.to_string());
     };
-    if let Some((k, ends)) = &keys {
-        if ends.len() == reading.chars().count() {
-            e.set_keys(k, ends);
-        }
-    }
     if !svc.right.is_empty() {
         e.set_right_ctx(svc.right);
     }
-    let Some(top) = e.convert(&left, reading, 1).into_iter().next() else {
+    if fix {
+        e.set_typo(true, 0.0);
+    }
+    let top = e.convert(&left, reading, 1).into_iter().next();
+    if fix {
+        e.set_typo(false, 0.0);
+    }
+    let Some(top) = top else {
         return one(reading.to_string());
     };
     let segs = e.last_segments();
@@ -1544,8 +1783,28 @@ fn clause_cands_raw(svc: &mut Services, left: &str, right: &str, reading: &str, 
         if !right.is_empty() {
             e.set_right_ctx(right);
         }
+        // エンジンの打ち間違いの直しは、この候補の一覧を作る時だけ入れる。
+        // ライブ変換・最初の変換・文節の区切りには入れない。直した読みで区切ると、
+        // 文節の読みと打った読みがずれて表示が崩れるため。直した語は「もしかして」として
+        // いまの表記 (v の先頭) より後ろに出し、勝手に1位にはしない。
+        // エンジンは直した語を印なしで普通の結果に混ぜて返す。そこで直しを切った結果と
+        // 入れた結果を比べ、入れた時にだけ出た語を直しとみなす。
+        prime(e, cfg, svc.table, svc.typed.as_ref(), reading, false);
         let res = e.convert(left, reading, 40);
+        let latin_hit = if cfg.latin && whole { latin_hit(e, svc.typed.as_ref(), reading) } else { None };
         let sugg = e.last_suggest();
+        let fixes: Vec<String> = if cfg.typo && cfg.typo_fix >= 1 {
+            e.set_typo(true, 0.0);
+            prime(e, cfg, svc.table, svc.typed.as_ref(), reading, true);
+            if !right.is_empty() {
+                e.set_right_ctx(right);
+            }
+            let with = e.convert(left, reading, 12);
+            e.set_typo(false, 0.0);
+            with.into_iter().filter(|s| !res.contains(s)).take(3).collect()
+        } else {
+            Vec::new()
+        };
         let top_fixed = sugg.iter().any(|(k, _)| *k == Suggest::TypoTop);
         for (i, s) in res.into_iter().enumerate() {
             // 1位にした打ち間違いの直しには印を付ける (打ったままの形は2位に残る)
@@ -1573,9 +1832,22 @@ fn clause_cands_raw(svc: &mut Services, left: &str, right: &str, reading: &str, 
                 _ => {}
             }
         }
+        // 英字の打ち分け: 打ったキーが辞書の英字の語に当たる時は2番目に (shunti IMEと同じ)
+        if let Some(h) = latin_hit {
+            v.retain(|c| c.text != h);
+            v.insert(v.len().min(1), Cand::plain(h));
+        }
+        // 直した語は3番目あたりに入れる (先頭は打ったままの形のまま)
+        let mut at = v.len().min(3);
+        for s in fixes {
+            if !v.iter().any(|c| c.text == s) {
+                v.insert(at, Cand::with(s, "もしかして"));
+                at += 1;
+            }
+        }
     }
     // 打ち間違いの直し (Mac版の「もしかして」): ユーザ辞書と学習した語から、
-    // 読みが1字違いの物を候補にする。エンジンの誤字訂正は切ってある。
+    // 読みが1字違いの物を候補にする (エンジンの直しは上で候補の一覧にだけ入れる)。
     if cfg.typo {
         let mut typo: Vec<String> = Vec::new();
         for w in svc.user {
@@ -1744,6 +2016,32 @@ fn letter_note(s: &str) -> &'static str {
         (Some(c), None) if ('Α'..='Ω').contains(&c) => "全角ギリシャ文字（大文字）",
         (Some(c), None) if ('α'..='ω').contains(&c) => "全角ギリシャ文字（小文字）",
         _ => "文字",
+    }
+}
+
+#[cfg(test)]
+mod latin_helper_tests {
+    use super::*;
+
+    #[test]
+    fn camel_cases() {
+        assert!(camel("OpenAI"));
+        assert!(camel("iPhone"));
+        assert!(camel("YouTube"));
+        assert!(!camel("same"));
+        assert!(!camel("Radon"));
+        assert!(!camel("ZETTON"));
+        assert!(!camel(""));
+    }
+
+    #[test]
+    fn latin_key_cases() {
+        assert_eq!(latin_key("GitHub"), "github");
+        assert_eq!(latin_key("Node.js"), "node.js");
+        assert_eq!(latin_key("T M"), "tm");
+        assert_eq!(latin_key("a・b"), "a/b");
+        assert_eq!(latin_key(".js"), "");
+        assert_eq!(latin_key("かな"), "");
     }
 }
 

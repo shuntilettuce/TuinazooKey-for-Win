@@ -11,31 +11,12 @@ shuntelligenceのモデルを動かすかな漢字変換エンジンです。shu
 | `engine_simd.h`・`engine_avx2.cpp` | x86のAVX2 + FMA版の行列計算。CPUが対応している時だけ使う |
 | `voice_ph.inc` | 音声入力の音素の列を変換する部分。`engine.cpp`が読み込む |
 | `glide.h`・`glide.cpp`・`glide_nn.h`・`glide_nn.cpp` | QWERTYをなぞるグライド入力のデコーダ。使わなくてもビルドには要る |
-| `example.cpp` | 読みを変換して上位5件を出す例 |
-| `readings.txt` | 例で変換する読み |
-| `expected/` | 4つのモデルで`readings.txt`を変換した時の出力。クリーン辞書と表記ゆれの表を使った場合 |
-| `build_msvc.bat` | MSVCで例をビルドする |
-| `AGENTS.md` | このコードを扱うAIエージェント向けの説明 |
 
 ## ビルド
 
-MSVCでは、Visual Studio 2022のDeveloper Command Promptで次を実行します。
-
-```
-build_msvc.bat
-```
-
-GCC・Clangでは次のとおりです。`engine_avx2.cpp`は要りません。`engine.cpp`が`engine_simd.h`を直接読み、関数ごとにAVX2を有効にします。
-
-```
-g++ -O2 -std=c++17 -pthread example.cpp engine.cpp glide.cpp glide_nn.cpp -o example
-```
+このリポジトリでは、`crates/kkc/build.rs`がcargoのビルドの中でコンパイルします。手で何かをする必要はありません。
 
 ## 使い方
-
-```
-example kkc_lex_clean.bin shuntelligence-open-S9.bin kkc_variants_clean.tsv < readings.txt
-```
 
 最小の呼び出しは次の4つです。文字列はすべてUTF-16です。
 

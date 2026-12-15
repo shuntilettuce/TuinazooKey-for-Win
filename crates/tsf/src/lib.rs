@@ -306,6 +306,8 @@ pub unsafe extern "system" fn TzkTestSetting(key: *const u16, value: *const u16)
             "textproc" => textproc::test_press(num(0), num(1)),
             "tablesave" => tableui::test_add_save(rest.first().copied().unwrap_or("qq"), rest.get(1).copied().unwrap_or("く")),
             "aitest" => ai::test_connection(|r| crate::diag(&format!("AITEST {r:?}"))),
+            "killhost" => service::test_kill_host(),
+            "localengine" => crate::diag(&format!("LOCALENGINE {}", service::test_local_engine())),
             "aipick" => {
                 aipanel::open(aipanel::Mode::Paraphrase, "テスト");
                 aipanel::test_pick(&["言い換えた文", "別の文"], num(0));

@@ -150,6 +150,11 @@ impl Table {
         self.map.get(s)
     }
 
+    /// 拡張ローマ字 (AZIKなど) の表か。l・x・q を小さい字以外に使う
+    pub fn extended(&self) -> bool {
+        ["kz", "q", "kl"].iter().any(|k| self.map.get(*k).map(|o| !o.is_ascii()).unwrap_or(false))
+    }
+
     /// sより長いキーがあるか (sで始まる)。
     fn longer(&self, s: &str) -> bool {
         self.prefixes.contains(s)

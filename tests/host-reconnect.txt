@@ -1,0 +1,15 @@
+# 本体が落ちても、打っていた文は確定して残り、次の字から新しい本体で打てる。
+# このプロセスにエンジンを読み込んだままにしない (LOCALENGINE false をログで見る)
+wait 1500
+type kanji
+wait 600
+set tool! killhost
+wait 300
+type a
+wait 1500
+key F6
+key ENTER
+wait 300
+expect 感じあ
+set tool! localengine
+wait 200

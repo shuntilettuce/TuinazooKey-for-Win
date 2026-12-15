@@ -24,6 +24,10 @@ pub fn running_bundle() -> Option<PathBuf> {
 
 /// 新しい版を組み立てて、CLSIDを向け直す。途中で止まったら何も切り替えない。
 pub fn apply(m: &Manifest, current: &Path, p: &Progress) -> Result<(), String> {
+    // 試験 (TZK_UPDATE_URL) のほかは、更新用のファイルも https からだけ取る
+    if std::env::var_os("TZK_UPDATE_URL").is_none() && !m.base.starts_with("https://") {
+        return Err("更新用のファイルの場所が https ではありません".into());
+    }
     let target = crate::version_dir(&m.version);
     if same_path(&target, current) {
         crate::set_install(&target.join("tuinazookey.dll"), &target.join("x86").join("tuinazookey.dll"))?;

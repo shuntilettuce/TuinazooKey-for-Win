@@ -60,6 +60,7 @@ impl Session {
             }
         }
         let Some(c) = c else {
+            shared::log("session: host did not answer, local engine");
             self.fall_back();
             return;
         };
@@ -68,6 +69,11 @@ impl Session {
         match c.call(&w.0, CALL_MS).and_then(|b| Reader::new(&b).u32()) {
             Some(v) if v == wire::PROTO => {
                 shared::log("session: host connected");
+                // 本体を失っていた間にこのプロセスで開いたエンジンは、もう使わないので閉じる
+                if self.warmed {
+                    self.warmed = false;
+                    shared::unload_engine();
+                }
                 self.remote = Some(c);
                 self.cache = State { empty: true, ..Default::default() };
             }
@@ -118,11 +124,19 @@ impl Session {
         }
     }
 
-    /// 頼む。本体を失ったら、打っていた文を確定扱いにして、このプロセスで続ける。
+    /// 頼む。本体を失ったら、打っていた文は確定扱いにして (frozen)、本体を起こし直してから
+    /// このキーを新しい本体に頼む。起こせない時だけ None を返し、このプロセスで続ける。
     fn ask_retry(&mut self, body: Writer) -> Option<bool> {
-        // つなぎ直して同じキーを新しい本体へ送り直すと、前の文脈が無いまま1文字目から
-        // やり直しになって、打っていた文が消える。ここでは送り直さない。
-        self.ask(body)
+        let bytes = body.0.clone();
+        if let Some(r) = self.ask(body) {
+            return Some(r);
+        }
+        // 打っていた文は frozen に移したので、新しい本体ではこのキーから打ち始めになる
+        self.connect();
+        if self.remote_on() {
+            return self.ask(Writer(bytes));
+        }
+        None
     }
 
     fn run_local<R>(&mut self, left: &str, right: &str, f: impl FnOnce(&mut Composer, &mut Services) -> R) -> R {
@@ -134,12 +148,13 @@ impl Session {
         let local = &mut self.local;
         let user = shared::user_words_cached();
         shared::with_engine(|engine| {
-            let mut svc = Services { engine, data, hist: &mut hist, table: &table, cfg: &cfg, user: &user, left, right };
+            let mut svc = Services { engine, data, hist: &mut hist, table: &table, cfg: &cfg, user: &user, left, right, typed: None };
             f(local, &mut svc)
         })
     }
 
     pub fn key(&mut self, key: Key, m: Mods, left: &str, right: &str) -> bool {
+        let left = &shared::with_profile(left);
         self.connect();
         if self.remote_on() {
             let mut w = Writer::default();
@@ -152,6 +167,7 @@ impl Session {
     }
 
     pub fn extra(&mut self, english: bool, left: &str, right: &str) -> bool {
+        let left = &shared::with_profile(left);
         if self.remote_on() {
             let mut w = Writer::default();
             w.u8(req::EXTRA).bool(english).str(left).str(right);
@@ -163,6 +179,7 @@ impl Session {
     }
 
     pub fn reconvert(&mut self, reading: &str, left: &str, right: &str) {
+        let left = &shared::with_profile(left);
         self.connect();
         if self.remote_on() {
             let mut w = Writer::default();
@@ -206,18 +223,21 @@ impl Session {
     pub fn take_commit(&mut self) -> Option<String> {
         self.frozen_taken = false;
         if let Some(f) = self.frozen.take() {
-            // 本体を失う直前に打っていた文。確定として出し、未確定は空にする。
-            // 順序は「本体に残っていた確定」→「失った時の未確定」→「このキーでローカルが作った確定」
+            // 本体を失う直前に打っていた文。確定として先に出す。
+            // そのあとに、このキーで (つなぎ直した本体か、このプロセスが) 作った確定を続ける。
+            // 本体を失った時に cache は空にしてあるので、cache に入っているのは新しい本体の様子。
+            // その未確定 (このキーで打ち始めた字) は消さずに残す。
             let c = self.cache.commit.take();
             let l = self.local.take_commit();
-            self.cache.view = View::default();
-            self.cache.empty = true;
+            if !self.remote_on() {
+                self.cache.view = View::default();
+                self.cache.empty = true;
+            }
             self.frozen_taken = true;
-            let mut out = String::new();
+            let mut out = f;
             if let Some(c) = c {
                 out.push_str(&c);
             }
-            out.push_str(&f);
             if let Some(l) = l {
                 out.push_str(&l);
             }
@@ -248,6 +268,15 @@ impl Session {
             self.cache.view.clone()
         } else {
             self.local.view(cfg)
+        }
+    }
+}
+
+impl Session {
+    /// 試験用: つないでいる本体のプロセスを落とす。
+    pub fn kill_host_for_test(&self) {
+        if let Some(c) = &self.remote {
+            c.kill_server();
         }
     }
 }

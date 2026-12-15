@@ -73,11 +73,12 @@ static ENGINE: Mutex<Slot> = Mutex::new(Slot::Idle);
 /// 選べるモデル: (設定の値, 表示, ファイル)。どれもshuntelligence Open v2。
 pub const MODELS: [(&str, &str, &str); 2] = [
     ("standard", "標準 (S9)", "shuntelligence-open-S9.bin"),
-    ("purexs", "軽い (PureXS2)", "shuntelligence-open-PureXS2.bin"),
+    // 軽いモデルは打ち間違いの直しを学んだXS6 (PureXS2は直しが無い)。前の設定の値 purexs もXS6にする
+    ("light", "軽い (XS6)", "shuntelligence-open-XS6.bin"),
 ];
 
 pub fn model_name() -> String {
-    let cur = crate::settings::get("model");
+    let cur = crate::settings::get("model").map(|v| if v == "purexs" { "light".to_string() } else { v });
     MODELS.iter().find(|m| Some(m.0) == cur.as_deref()).unwrap_or(&MODELS[0]).2.into()
 }
 
@@ -173,6 +174,22 @@ pub fn reload_words() {
     }
 }
 
+/// このプロセスのエンジンを閉じる (本体につなぎ直した後。メモリを本体の1つに戻す)。
+/// 開いている最中なら何もしない。
+/// このプロセスでエンジンを開いているか (試験用)。
+pub fn engine_loaded() -> bool {
+    ENGINE.lock().map(|g| matches!(*g, Slot::Ready(_) | Slot::Loading)).unwrap_or(false)
+}
+
+pub fn unload_engine() {
+    if let Ok(mut g) = ENGINE.lock() {
+        if matches!(*g, Slot::Ready(_) | Slot::Failed) {
+            *g = Slot::Idle;
+            log("engine unloaded (host is back)");
+        }
+    }
+}
+
 /// モデルを変えた後に呼ぶ。
 pub fn reload_engine() {
     if let Ok(mut g) = ENGINE.lock() {
@@ -263,6 +280,9 @@ pub fn config() -> Config {
     c.show_postal = bool_of("show_postal", false);
     c.show_dates = bool_of("show_dates", true);
     c.typo = bool_of("typo", true);
+    c.typo_fix = crate::settings::int_of("typo_fix", 1).clamp(0, 2) as u8;
+    c.latin = bool_of("latin", false);
+    c.dvorak = bool_of("dvorak", false);
     c.punct_commit = bool_of("punct_commit", false);
     c.punct_commit_comma = bool_of("punct_commit_comma", true);
     c.punct_commit_marks = bool_of("punct_commit_marks", true);
@@ -562,4 +582,17 @@ fn sync_files() {
         log("host: dictionary changed");
         reload_words();
     }
+}
+
+/// 変換プロフィール (設定の「変換プロフィール」) を左の文脈の前に足す。
+/// 変換エンジンに文脈として渡すだけ。エンジンは左の文脈の後ろの方を使うので、
+/// 本文が長い時はプロフィールは効かなくなる。
+pub fn with_profile(left: &str) -> String {
+    let p = crate::settings::get("profile").unwrap_or_default();
+    let p = p.trim();
+    if p.is_empty() {
+        return left.to_string();
+    }
+    let end = if p.ends_with(['。', '.', '！', '？']) { "" } else { "。" };
+    format!("{p}{end}{left}")
 }

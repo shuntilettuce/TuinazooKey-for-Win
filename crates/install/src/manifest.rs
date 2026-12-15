@@ -74,6 +74,20 @@ impl Manifest {
         if m.base.is_empty() {
             return Err("更新の表に base がない".into());
         }
+        // 版名・ファイル名・zip の名前はそのままフォルダの名前とパスになる。置き場所の外を指せないようにする
+        if !safe_version(&m.version) {
+            return Err(format!("更新の表の版名が正しくない: {}", m.version));
+        }
+        if let Some(z) = &m.zip {
+            if !safe_name(z) {
+                return Err(format!("更新の表の zip の名前が正しくない: {z}"));
+            }
+        }
+        for e in &m.files {
+            if !safe_rel_path(&e.path) {
+                return Err(format!("更新の表のファイルの場所が正しくない: {}", e.path));
+            }
+        }
         Ok(m)
     }
 
@@ -112,6 +126,21 @@ impl Manifest {
     }
 }
 
+/// 版名: 英数字と . - _ だけ。. で始まらない。
+pub fn safe_version(v: &str) -> bool {
+    !v.is_empty() && v.len() <= 40 && !v.starts_with('.') && v.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+}
+
+/// フォルダを含まない 1 つのファイル名。
+fn safe_name(n: &str) -> bool {
+    !n.is_empty() && n != "." && n != ".." && !n.contains(['/', '\\', ':'])
+}
+
+/// 版のフォルダからの相対パス。絶対パス・ドライブ・.. を含まない。区切りは / か \。
+fn safe_rel_path(p: &str) -> bool {
+    !p.is_empty() && !p.starts_with(['/', '\\']) && p.split(['/', '\\']).all(safe_name)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -126,5 +155,20 @@ mod tests {
         let again = Manifest::parse(&m.write()).unwrap();
         assert_eq!(again.version, m.version);
         assert_eq!(again.zip, m.zip);
+    }
+
+    #[test]
+    fn rejects_paths_outside() {
+        let ok = "version\t0.2.0\nbase\thttps://x/y\nfile\tx86/tuinazookey.dll\t1\tab\n";
+        assert!(Manifest::parse(ok).is_ok());
+        for bad in ["version\t..\\..\\x\n", "version\t.\n", "version\tC:x\n"] {
+            let body = format!("{bad}base\thttps://x\nfile\ta\t1\tab\n");
+            assert!(Manifest::parse(&body).is_err(), "{bad}");
+        }
+        for bad in ["../a", "a/../../b", "/a", "C:/a", "\\\\srv\\a"] {
+            let body = format!("version\t0.2.0\nbase\thttps://x\nfile\t{bad}\t1\tab\n");
+            assert!(Manifest::parse(&body).is_err(), "{bad}");
+        }
+        assert!(Manifest::parse("version\t0.2.0\nbase\thttps://x\nzip\t../z.zip\nfile\ta\t1\tab\n").is_err());
     }
 }

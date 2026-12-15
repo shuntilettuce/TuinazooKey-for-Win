@@ -18,8 +18,8 @@ set prefs! 4,0,0
 type kyouha
 expect 今日は
 key ESC
-# 変換モデルを PureXS2 にして変換する (変換設定の 2 行目で 1 番目)
-set prefs! 4,2,1
+# 変換モデルを XS6 にして変換する (変換設定の 4 行目で 1 番目)
+set prefs! 4,4,1
 wait 2000
 type kyouhaiitenkidesu
 key SPACE
@@ -27,5 +27,5 @@ expect 今日はいい天気です
 key ESC
 clear
 # 標準に戻す
-set prefs! 4,2,0
+set prefs! 4,4,0
 wait 2000

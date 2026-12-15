@@ -1,6 +1,0 @@
-﻿wait 1200
-type ka
-wait 300
-key ctrl+I
-wait 300
-show

@@ -29,7 +29,7 @@ DLLの隣の`assets`を使います (インストール後は`%LOCALAPPDATA%\Tui
 | ファイル | 中身 |
 |-|-|
 | `shuntelligence-open-S9.bin` | 標準のモデル |
-| `shuntelligence-open-PureXS2.bin` | 軽いモデル (設定の「変換モデル」で選ぶ) |
+| `shuntelligence-open-XS6.bin` | 軽いモデル (設定の「変換モデル」で選ぶ) |
 | `kkc_lex_clean.bin` | 辞書 |
 | `kkc_variants_clean.tsv` | 表記ゆれ |
 | `LICENSE.txt` | 辞書などのライセンス |

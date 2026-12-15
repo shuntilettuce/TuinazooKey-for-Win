@@ -67,6 +67,11 @@ fn get(url: &str, mut f: impl FnMut(&[u8]) -> bool) -> Result<(), String> {
     let mut url = url.to_string();
     for _ in 0..6 {
         let u = crack(&url)?;
+        // 更新の表と更新用のファイルは https だけで取る。http で書き換えられた表を信じると、
+        // 表に書いたハッシュごと差し替えられてしまう
+        if !u.secure {
+            return Err("https 以外の場所からは取得しません".into());
+        }
         unsafe {
             let ses = WinHttpOpen(w!("TuinazooKey"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0);
             if ses.is_null() {
@@ -85,7 +90,8 @@ fn get(url: &str, mut f: impl FnMut(&[u8]) -> bool) -> Result<(), String> {
                 let _ = WinHttpCloseHandle(ses);
                 return Err("要求を組み立てられません".into());
             }
-            let policy = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS.to_le_bytes();
+            // リダイレクトは自分で追い、移転先が https か確かめる (WinHTTP に任せると http へも移る)
+            let policy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER.to_le_bytes();
             let _ = WinHttpSetOption(Some(req), WINHTTP_OPTION_REDIRECT_POLICY, Some(&policy));
             let headers: Vec<u16> = "Accept: */*\r\nUser-Agent: TuinazooKey\r\n".encode_utf16().collect();
             let mut ok = WinHttpSendRequest(req, Some(&headers), None, 0, 0, 0).is_ok();

@@ -15,6 +15,7 @@ pub mod proofread;
 pub mod romaji;
 pub mod store;
 pub mod text;
+pub mod typo_alts;
 
 pub use compose::{Cand, CandView, Composer, Config, Key, Mods, Services, Span, SpanKind, View};
 pub use tzk_kkc::Engine;
