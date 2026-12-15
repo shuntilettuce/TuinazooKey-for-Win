@@ -151,6 +151,84 @@ pub fn alt_readings(t: &Table, keys: &str, dv: bool, all: &str, off: usize) -> O
     Some(out)
 }
 
+/// 打ち直しの1つ。keys は直したキーの並び、reading はその読み。
+/// typed_marks は打ったキーのうち消した・置き換えたキーの範囲、fixed_marks は直したキーのうち足した・置き換えたキーの範囲 (どちらもキーの位置)
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct KeyFix {
+    pub keys: String,
+    pub reading: String,
+    pub typed_marks: Vec<(usize, usize)>,
+    pub fixed_marks: Vec<(usize, usize)>,
+}
+
+/// 読みの [a, b) (字の位置) の中だけを変える1か所の打ち直しを並べる (巻物で「どのキーをどう直したか」を見せる)。
+pub fn key_fixes(t: &Table, keys: &str, dv: bool, a: usize, b: usize) -> Vec<KeyFix> {
+    let keys: Vec<char> = keys.chars().collect();
+    if keys.is_empty() || keys.len() > MAX_KEYS || !keys.iter().all(|&c| plain_key(c)) {
+        return Vec::new();
+    }
+    let d0 = decode(t, &keys);
+    let n = d0.len();
+    let k = keys.len();
+    // (直したキー, 打ったキーの印, 直したキーの印)
+    let mut vars: Vec<(Vec<char>, (usize, usize), (usize, usize))> = Vec::new();
+    for i in 0..k {
+        if k > 1 {
+            let mut v = keys.clone();
+            v.remove(i);
+            vars.push((v, (i, i + 1), (0, 0)));
+        }
+        for nb in neighbor_chars(keys[i], dv) {
+            if nb != keys[i] {
+                let mut v = keys.clone();
+                v[i] = nb;
+                vars.push((v, (i, i + 1), (i, i + 1)));
+            }
+        }
+        if i + 1 < k && keys[i] != keys[i + 1] {
+            let mut v = keys.clone();
+            v.swap(i, i + 1);
+            vars.push((v, (i, i + 2), (i, i + 2)));
+        }
+    }
+    for i in 0..=k {
+        let mut ins: Vec<char> = DROPPED.chars().collect();
+        if i > 0 {
+            ins.push(keys[i - 1]);
+        }
+        for c in ins {
+            let mut v = keys.clone();
+            v.insert(i, c);
+            vars.push((v, (0, 0), (i, i + 1)));
+        }
+    }
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for (v, tm, fm) in vars {
+        let d = decode(t, &v);
+        let m = d.len();
+        let mut p = 0;
+        while p < n && p < m && d[p] == d0[p] {
+            p += 1;
+        }
+        let mut q = 0;
+        while q < n - p && q < m - p && d[m - 1 - q] == d0[n - 1 - q] {
+            q += 1;
+        }
+        // 変わった所が [a, b) の近く (前後1字まで) に収まるものだけ
+        if (p == n && m == n) || p + 1 < a || n - q > b + 1 || !kana_only(&d[p..m - q]) {
+            continue;
+        }
+        let reading: String = d.iter().collect();
+        if !seen.insert(reading.clone()) {
+            continue;
+        }
+        let mark = |r: (usize, usize)| if r.1 > r.0 { vec![r] } else { Vec::new() };
+        out.push(KeyFix { keys: v.iter().collect(), reading, typed_marks: mark(tm), fixed_marks: mark(fm) });
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

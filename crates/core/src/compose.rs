@@ -235,6 +235,11 @@ pub struct Fix {
     pub marks: Vec<(usize, usize)>,
     pub was: String,
     pub now: String,
+    /// 打ったキーと、打ち間違えたキーの範囲 (キーの位置)。直したキーの並びが分からなければ fixed_keys は空
+    pub keys: String,
+    pub key_marks: Vec<(usize, usize)>,
+    pub fixed_keys: String,
+    pub fixed_key_marks: Vec<(usize, usize)>,
 }
 
 #[derive(Clone, Debug)]
@@ -597,7 +602,39 @@ impl Composer {
                 let k16: Vec<u16> = kana.encode_utf16().collect();
                 let ci = |u: usize| String::from_utf16_lossy(&k16[..u.min(k16.len())]).chars().count();
                 let marks = spans.iter().map(|&(a, b)| (ci(a), ci(b))).filter(|(a, b)| b > a).collect();
-                self.live_fix = Some(Fix { typed: kana.clone(), marks, was, now: t.clone() });
+                let mut fx = Fix { typed: kana.clone(), marks, was, now: t.clone(), ..Default::default() };
+                // どのキーをどう直したか: 直した区間だけを変える打ち直しのうち、変換すると同じ形になるもの
+                if let (Some(ty), Some(&(a, b))) = (svc.typed.as_ref(), fx.marks.first()) {
+                    let all = crate::typo_alts::key_fixes(svc.table, &ty.keys, svc.cfg.dvorak, a, b);
+                    // 読みが直した語そのもの (かなの語) なら変換せずに決める。無ければ、前の方の打ち直しだけ変換して照らす
+                    let hira = crate::text::to_hiragana(t);
+                    let exact: Vec<_> = all.iter().filter(|k| k.reading == hira).cloned().collect();
+                    let pick = if !exact.is_empty() { exact } else { all.into_iter().take(24).collect() };
+                    for kf in pick {
+                        if kf.reading == hira || e.convert(svc.left, &kf.reading, 1).into_iter().next().as_deref() == Some(t.as_str()) {
+                            fx.keys = ty.keys.clone();
+                            fx.key_marks = kf.typed_marks;
+                            fx.fixed_keys = kf.keys;
+                            fx.fixed_key_marks = kf.fixed_marks;
+                            // 読みで違う字だけを印にする (エンジンは直した語全体を返す)。字が抜けた時は、抜けた所の次の字に
+                            let (x, y): (Vec<char>, Vec<char>) = (kana.chars().collect(), kf.reading.chars().collect());
+                            let mut p = 0;
+                            while p < x.len() && p < y.len() && x[p] == y[p] {
+                                p += 1;
+                            }
+                            let mut q = 0;
+                            while q < x.len() - p && q < y.len() - p && x[x.len() - 1 - q] == y[y.len() - 1 - q] {
+                                q += 1;
+                            }
+                            let end = (x.len() - q).max(p + 1).min(x.len());
+                            if end > p {
+                                fx.marks = vec![(p, end)];
+                            }
+                            break;
+                        }
+                    }
+                }
+                self.live_fix = Some(fx);
             }
         }
         if let Some(top) = top {

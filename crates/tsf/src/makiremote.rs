@@ -344,11 +344,16 @@ fn run_cmd(f: &[String]) -> String {
         "notify" => crate::maki::notify(a(0)),
         "say" => crate::maki::say(a(0)),
         "monitor" => {
+            let marks = |s: &str| -> Vec<(usize, usize)> { s.split(',').filter_map(|p| p.split_once('-')).filter_map(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?))).collect() };
             let fix = (!a(4).is_empty()).then(|| tzk_core::compose::Fix {
                 typed: a(4).into(),
                 was: a(5).into(),
                 now: a(1).into(),
-                marks: a(6).split(',').filter_map(|p| p.split_once('-')).filter_map(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?))).collect(),
+                marks: marks(a(6)),
+                keys: a(7).into(),
+                key_marks: marks(a(8)),
+                fixed_keys: a(9).into(),
+                fixed_key_marks: marks(a(10)),
             });
             let v = tzk_core::View { reading: a(0).into(), text: a(1).into(), romaji: a(2).into(), strokes: a(3).parse().unwrap_or(0), fix, ..Default::default() };
             crate::maki::monitor(&v);

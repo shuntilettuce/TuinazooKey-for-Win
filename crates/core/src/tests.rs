@@ -609,3 +609,18 @@ fn engine_latin_added_word() {
     assert!(matches!(at, Some(0 | 1)), "{items:?}");
 }
 
+
+#[test]
+fn live_fix_shows_keys() {
+    // 「置換」で konitiha を直した時、巻物に出す中身 (直した字と、どのキーをどう直したか)
+    let mut r = Rig::new();
+    r.cfg.live = true;
+    r.cfg.typo = true;
+    r.cfg.typo_fix = 2;
+    r.typ("konitiha");
+    let f = r.view().fix.expect("直した中身が無い");
+    assert_eq!(f.now, "こんにちは");
+    assert_eq!(f.marks, vec![(1, 2)]);
+    assert_eq!((f.keys.as_str(), f.fixed_keys.as_str()), ("konitiha", "konnitiha"));
+    assert_eq!(f.fixed_key_marks, vec![(2, 3)]);
+}

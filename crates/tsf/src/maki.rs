@@ -493,13 +493,13 @@ fn text_mid(pen: &Pen, s: &str, f: &IDWriteTextFormat, x: f32, cy: f32, max_w: f
     w
 }
 
-/// 直した所の知らせ。
+/// 直した所の知らせ (巻いた形で流す文)。打ったままの読み → 直した変換
 fn fix_line(ty: &Typing) -> Option<String> {
-    ty.fix.as_ref().map(|f| format!("直しました：{} → {}", f.was, f.now))
+    ty.fix.as_ref().map(|f| format!("{} → {}", f.typed, f.now))
 }
 
-/// 打ったままの読みを描く。marksの範囲の字だけ赤にする。
-fn text_fix(pen: &Pen, s: &str, marks: &[(usize, usize)], f: &IDWriteTextFormat, x: f32, cy: f32, max_w: f32, c: u32) {
+/// 打ったままの読みを描く。打ち間違えた字 (marks) だけ薄い赤の地に赤い字で目立たせる。描き終えた右端を返す
+fn text_fix(pen: &Pen, s: &str, marks: &[(usize, usize)], f: &IDWriteTextFormat, x: f32, cy: f32, max_w: f32, c: u32) -> f32 {
     let chars: Vec<char> = s.chars().collect();
     let mut i = 0;
     let mut left = x;
@@ -510,11 +510,15 @@ fn text_fix(pen: &Pen, s: &str, marks: &[(usize, usize)], f: &IDWriteTextFormat,
             j += 1;
         }
         let seg: String = chars[i..j].iter().collect();
-        let Some((l, w, h)) = pen.layout(&seg, f, max_w - (left - x)) else { return };
+        let Some((l, w, h)) = pen.layout(&seg, f, max_w - (left - x)) else { return left };
+        if red {
+            pen.fill(rect(left - 2.0, cy - h / 2.0 - 1.0, left + w + 2.0, cy + h / 2.0 + 1.0), 3.0, rgba(FIX_RED, 0.16));
+        }
         pen.draw(&l, left, cy - h / 2.0, rgba(if red { FIX_RED } else { c }, 1.0));
-        left += w;
+        left += w + if red { 2.0 } else { 0.0 };
         i = j;
     }
+    left
 }
 
 /// ポモドーロの残り時間と、終えた集中の数 (● 終えた・○ まだ)。右端をrightに合わせて書き、左端を返す。
@@ -628,7 +632,14 @@ fn paint(st: &Maki, pen: &Pen, w: f32, h: f32, hits: &mut Hits<Hit>) {
     } else {
         if crate::settings::bool_of("maki_reading", true) {
             if let Some(fix) = &ty.fix {
-                text_fix(pen, &fix.typed, &fix.marks, &f.reading, tx, 36.5, max, INK_SOFT);
+                // 打ち間違えた字を目立たせ、矢印で直した語につなぐ
+                let end = text_fix(pen, &fix.typed, &fix.marks, &f.reading, tx, 36.5, max, INK_SOFT);
+                let rest = max - (end - tx);
+                if rest > 40.0 {
+                    let (aw, _) = pen.measure(" → ", &f.reading, rest);
+                    text_mid(pen, " → ", &f.reading, end + 4.0, 36.5, rest, FIX_RED);
+                    text_mid(pen, &fix.now, &f.reading, end + 4.0 + aw, 36.5, rest - aw - 4.0, INK);
+                }
             } else {
                 text_mid(pen, &ty.reading, &f.reading, tx, 36.5, max, INK_SOFT);
             }
@@ -636,13 +647,23 @@ fn paint(st: &Maki, pen: &Pen, w: f32, h: f32, hits: &mut Hits<Hit>) {
         if crate::settings::bool_of("maki_kanji", true) {
             text_mid(pen, &ty.text, &f.main, tx - 1.0, 63.0, max, INK);
         }
-        if let Some(s) = fix_line(ty) {
-            let (_, h) = pen.measure(&s, &f.tiny, max);
-            pen.text_clip(&s, &f.tiny, tx, 78.0 - h / 2.0, max, rgba(INK_SOFT, 1.0));
-        }
     }
     if crate::settings::bool_of("maki_alpha", true) {
-        text_mid(pen, &ty.romaji, &f.small, tx, 91.0, max, INK_SOFT);
+        match ty.fix.as_ref().filter(|x| !x.fixed_keys.is_empty()) {
+            // 打ったキーの打ち間違えた所を目立たせ、矢印で直したキーの並びにつなぐ (足したキーも目立たせる)
+            Some(fx) => {
+                let end = text_fix(pen, &fx.keys, &fx.key_marks, &f.small, tx, 91.0, max, INK_SOFT);
+                let rest = max - (end - tx);
+                if rest > 40.0 {
+                    let (aw, _) = pen.measure(" → ", &f.small, rest);
+                    text_mid(pen, " → ", &f.small, end + 4.0, 91.0, rest, FIX_RED);
+                    let _ = text_fix(pen, &fx.fixed_keys, &fx.fixed_key_marks, &f.small, end + 4.0 + aw, 91.0, rest - aw - 4.0, INK);
+                }
+            }
+            None => {
+                text_mid(pen, &ty.romaji, &f.small, tx, 91.0, max, INK_SOFT);
+            }
+        }
     }
     // 🍅 と打鍵の数
     // ポモドーロが動いていれば「24:58 ○○○○」を右寄せにして、🍅 をその左に置く (Mac版と同じ)
@@ -955,11 +976,11 @@ pub fn say(text: &str) {
 pub fn monitor(view: &tzk_core::View) {
     if crate::makiremote::on() {
         let n = view.strokes.to_string();
-        let (ft, fw, fm) = match &view.fix {
-            Some(f) => (f.typed.clone(), f.was.clone(), f.marks.iter().map(|(a, b)| format!("{a}-{b}")).collect::<Vec<_>>().join(",")),
-            None => (String::new(), String::new(), String::new()),
-        };
-        crate::makiremote::call("monitor", &[&view.reading, &view.text, &view.romaji, &n, &ft, &fw, &fm]);
+        let mk = |m: &[(usize, usize)]| m.iter().map(|(a, b)| format!("{a}-{b}")).collect::<Vec<_>>().join(",");
+        let e = tzk_core::compose::Fix::default();
+        let f = view.fix.as_ref().unwrap_or(&e);
+        let (fm, km, fkm) = (mk(&f.marks), mk(&f.key_marks), mk(&f.fixed_key_marks));
+        crate::makiremote::call("monitor", &[&view.reading, &view.text, &view.romaji, &n, &f.typed, &f.was, &fm, &f.keys, &km, &f.fixed_keys, &fkm]);
         return;
     }
     if !crate::settings::bool_of("maki_monitor", true) {
@@ -1088,15 +1109,19 @@ pub fn test_fix() {
     }
     with(|s| {
         s.typing = Typing {
-            reading: "こんいちは".into(),
+            reading: "こにちは".into(),
             text: "こんにちは".into(),
             romaji: "konitiha".into(),
             strokes: 8,
             fix: Some(tzk_core::compose::Fix {
-                typed: "こんいちは".into(),
-                marks: vec![(2, 3)],
-                was: "こん位置は".into(),
+                typed: "こにちは".into(),
+                marks: vec![(1, 2)],
+                was: "小日は".into(),
                 now: "こんにちは".into(),
+                keys: "konitiha".into(),
+                key_marks: Vec::new(),
+                fixed_keys: "konnitiha".into(),
+                fixed_key_marks: vec![(2, 3)],
             }),
         };
     });

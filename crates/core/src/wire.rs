@@ -95,6 +95,13 @@ impl Writer {
                 for &(a, b) in &f.marks {
                     self.u32(a as u32).u32(b as u32);
                 }
+                self.str(&f.keys).str(&f.fixed_keys);
+                for m in [&f.key_marks, &f.fixed_key_marks] {
+                    self.u32(m.len() as u32);
+                    for &(a, b) in m.iter() {
+                        self.u32(a as u32).u32(b as u32);
+                    }
+                }
                 self
             }
         }
@@ -203,7 +210,19 @@ impl<'a> Reader<'a> {
                 for _ in 0..n {
                     marks.push((self.u32()? as usize, self.u32()? as usize));
                 }
-                Some(crate::compose::Fix { typed, marks, was, now })
+                let (keys, fixed_keys) = (self.str()?, self.str()?);
+                let mut mm = Vec::new();
+                for _ in 0..2 {
+                    let n = self.u32()? as usize;
+                    let mut v = Vec::with_capacity(n.min(64));
+                    for _ in 0..n {
+                        v.push((self.u32()? as usize, self.u32()? as usize));
+                    }
+                    mm.push(v);
+                }
+                let fixed_key_marks = mm.pop().unwrap_or_default();
+                let key_marks = mm.pop().unwrap_or_default();
+                Some(crate::compose::Fix { typed, marks, was, now, keys, key_marks, fixed_keys, fixed_key_marks })
             }
         };
         Some(View { text, spans, caret, cands, anchor, reading, romaji, strokes, fix })
@@ -255,7 +274,7 @@ mod tests {
             reading: "きょうは".into(),
             romaji: "kyouha".into(),
             strokes: 6,
-            fix: Some(crate::compose::Fix { typed: "きょうわ".into(), marks: vec![(3, 4)], was: "今日わ".into(), now: "今日は".into() }),
+            fix: Some(crate::compose::Fix { typed: "きょうわ".into(), marks: vec![(3, 4)], was: "今日わ".into(), now: "今日は".into(), keys: "kyouwa".into(), key_marks: vec![(4, 5)], fixed_keys: "kyouha".into(), fixed_key_marks: vec![(4, 5)] }),
         };
         let s = State { ret: true, commit: Some("確定".into()), last_reading: "かくてい".into(), empty: false, converting: true, view: v };
         let mut w = Writer::default();
