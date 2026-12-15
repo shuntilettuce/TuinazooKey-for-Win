@@ -569,13 +569,11 @@ fn engine_typo_follows_azik_table() {
 }
 
 #[test]
-#[ignore]
-fn probe_fork() {
+fn engine_typo_follows_tuinazik_table() {
+    // TUINAZIK (x = いん・q = おん) でも、打ったキーの打ち直しで直す
+    let tz = crate::romaji::bundled_tables().into_iter().find(|(x, _)| x == "tuinazik").unwrap().1;
     let mut r = Rig::new();
-    r.typ("kyouhaiiie");
-    r.key(Key::Space);
-    eprintln!("A {}", r.view().text);
-    r.key(Key::Right);
-    r.key(Key::Space);
-    eprintln!("B {} {:?}", r.view().text, r.view().cands.map(|c| c.items.iter().take(8).map(|x| x.text.clone()).collect::<Vec<_>>()));
+    r.table = Table::from_pairs(&tz);
+    let items = cand_texts(&mut r, "arigatpu");
+    assert!(items.iter().any(|(t, n)| t == "ありがとう" && n == "もしかして"), "{items:?}");
 }
