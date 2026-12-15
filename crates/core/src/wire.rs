@@ -6,7 +6,7 @@
 use crate::compose::{Cand, CandView, Key, Mods, Span, SpanKind, View};
 
 /// やりとりの版。DLLと本体で違えば、DLLは自分の中で変換する (古い本体が残っていても壊れない)。
-pub const PROTO: u32 = 1;
+pub const PROTO: u32 = 2;
 
 #[derive(Default)]
 pub struct Writer(pub Vec<u8>);
@@ -87,7 +87,17 @@ impl Writer {
                 self.u8(0);
             }
         }
-        self.u32(v.anchor as u32).str(&v.reading).str(&v.romaji).u32(v.strokes as u32)
+        self.u32(v.anchor as u32).str(&v.reading).str(&v.romaji).u32(v.strokes as u32);
+        match &v.fix {
+            None => self.u8(0),
+            Some(f) => {
+                self.u8(1).str(&f.typed).str(&f.was).str(&f.now).u32(f.marks.len() as u32);
+                for &(a, b) in &f.marks {
+                    self.u32(a as u32).u32(b as u32);
+                }
+                self
+            }
+        }
     }
 }
 
@@ -183,7 +193,20 @@ impl<'a> Reader<'a> {
                 Some(CandView { items, sel: self.u32()? as usize, top: self.u32()? as usize, page_size: self.u32()? as usize, title: self.str()?, foot: self.str()? })
             }
         };
-        Some(View { text, spans, caret, cands, anchor: self.u32()? as usize, reading: self.str()?, romaji: self.str()?, strokes: self.u32()? as usize })
+        let (anchor, reading, romaji, strokes) = (self.u32()? as usize, self.str()?, self.str()?, self.u32()? as usize);
+        let fix = match self.u8()? {
+            0 => None,
+            _ => {
+                let (typed, was, now) = (self.str()?, self.str()?, self.str()?);
+                let n = self.u32()? as usize;
+                let mut marks = Vec::with_capacity(n.min(64));
+                for _ in 0..n {
+                    marks.push((self.u32()? as usize, self.u32()? as usize));
+                }
+                Some(crate::compose::Fix { typed, marks, was, now })
+            }
+        };
+        Some(View { text, spans, caret, cands, anchor, reading, romaji, strokes, fix })
     }
 }
 
@@ -232,6 +255,7 @@ mod tests {
             reading: "きょうは".into(),
             romaji: "kyouha".into(),
             strokes: 6,
+            fix: Some(crate::compose::Fix { typed: "きょうわ".into(), marks: vec![(3, 4)], was: "今日わ".into(), now: "今日は".into() }),
         };
         let s = State { ret: true, commit: Some("確定".into()), last_reading: "かくてい".into(), empty: false, converting: true, view: v };
         let mut w = Writer::default();

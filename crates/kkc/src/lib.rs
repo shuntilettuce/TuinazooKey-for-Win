@@ -71,6 +71,7 @@ extern "C" {
     fn kkc_set_latin(e: *mut kkc_engine, on: c_int);
     fn kkc_set_latin_mid2(e: *mut kkc_engine, on: c_int);
     fn kkc_latin_word(e: *mut kkc_engine, key: *const u16, nk: c_int, out: *mut u16, cap: c_int) -> c_int;
+    fn kkc_typo_spans(e: *mut kkc_engine, out: *mut i32, cap: c_int) -> c_int;
     fn kkc_has_word(e: *mut kkc_engine, r: *const u16, nr: c_int, s: *const u16, ns: c_int) -> c_int;
     fn kkc_set_alt_readings(e: *mut kkc_engine, buf: *const u16, lens: *const i32, count: c_int, nk: c_int);
     fn kkc_convert(
@@ -314,6 +315,13 @@ impl Engine {
     }
 
     /// 綴り (英字・数字) に当たる辞書の英字の語の表記。無い時と英字の打ち分けが切ってある時は空。
+    /// 直前の変換で、打ち間違いを直した所の読みの区間 (UTF-16 の始め・終わり)。
+    pub fn typo_spans(&mut self) -> Vec<(usize, usize)> {
+        let mut out = vec![0i32; 64];
+        let n = unsafe { kkc_typo_spans(self.e, out.as_mut_ptr(), 64) }.max(0) as usize;
+        (0..n.min(32)).map(|i| (out[2 * i].max(0) as usize, out[2 * i + 1].max(0) as usize)).collect()
+    }
+
     /// 読み・表記の語が辞書にあるか。
     pub fn has_word(&mut self, reading: &str, surface: &str) -> bool {
         let (r, s) = (utf16(reading), utf16(surface));

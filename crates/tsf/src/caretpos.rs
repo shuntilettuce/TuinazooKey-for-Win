@@ -5,7 +5,8 @@
 //! 2. IMM32の候補ウィンドウ・入力ウィンドウの位置 (古いIMM32のアプリ)
 //! 3. MSAAのキャレット (Chromium・Electron)
 //! 4. 同じトップレベル窓で最後に取れた位置 (Firefoxなど、配置が決まるまで何も教えないアプリ)
-//! 5. 窓の下の方の左寄り (最後の手段。画面の左上の隅には出さない)
+//! 5. 窓の下の方の左寄り (入力欄の窓が無ければ、前にある窓の)
+//! 6. マウスの少し下 (最後の手段。画面の左上の隅には出さない)
 
 use std::cell::RefCell;
 use windows::core::Interface;
@@ -13,7 +14,7 @@ use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{ClientToScreen, MapWindowPoints};
 use windows::Win32::UI::Accessibility::{AccessibleObjectFromWindow, IAccessible};
 use windows::Win32::UI::Input::Ime::{ImmGetCandidateWindow, ImmGetCompositionWindow, ImmGetContext, ImmReleaseContext, CANDIDATEFORM, CFS_CANDIDATEPOS, CFS_EXCLUDE, CFS_POINT, CFS_RECT, COMPOSITIONFORM};
-use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, GetGUIThreadInfo, GetWindowRect, GA_ROOT, GUITHREADINFO, OBJID_CARET};
+use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetAncestor, GetGUIThreadInfo, GetWindowRect, GA_ROOT, GUITHREADINFO, OBJID_CARET};
 
 thread_local! {
     /// トップレベル窓ごとに、最後に取れた位置 (新しい順に少しだけ)
@@ -61,7 +62,16 @@ pub fn known(hwnd: HWND) -> bool {
 
 /// GetTextExt で取れなかった時の代わりの位置。
 pub fn fallback(hwnd: HWND) -> Option<RECT> {
-    unsafe { gui_caret().or_else(|| imm(hwnd)).or_else(|| msaa_caret(hwnd)).or_else(|| last(hwnd)).or_else(|| window_corner(hwnd)) }
+    unsafe { gui_caret().or_else(|| imm(hwnd)).or_else(|| msaa_caret(hwnd)).or_else(|| last(hwnd)).or_else(|| window_corner(hwnd)).or_else(|| window_corner(GetForegroundWindow())).or_else(|| Some(near_cursor())) }
+}
+
+/// 入力欄も窓も分からない時: マウスの少し下に出す (画面の左上の隅には出さない)。
+fn near_cursor() -> RECT {
+    let mut p = POINT::default();
+    unsafe {
+        let _ = windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut p);
+    }
+    RECT { left: p.x, top: p.y, right: p.x + 1, bottom: p.y + 24 }
 }
 
 unsafe fn gui_caret() -> Option<RECT> {

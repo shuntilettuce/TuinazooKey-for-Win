@@ -538,7 +538,7 @@ impl TextService {
             Some(cv) => {
                 let me = this.clone();
                 let c3 = ctx.clone();
-                candwin::show(cv, anchor.get().unwrap_or_default(), Box::new(move |i| Self::pick(&me, &c3, i)));
+                candwin::show(cv, anchor.get().unwrap_or_else(|| crate::caretpos::fallback(Default::default()).unwrap_or_default()), Box::new(move |i| Self::pick(&me, &c3, i)));
                 let me = this.clone();
                 let c4 = ctx.clone();
                 candwin::set_on_page(Box::new(move |down| {
@@ -700,7 +700,7 @@ impl TextService {
 /// retry なら、取れなかった時に 30ms ごとに最大 20 回取り直す (TS_E_NOLAYOUT を返すアプリ)。
 unsafe fn anchor_rect(ctx: &ITfContext, ec: u32, r: &ITfRange, at: usize, retry: bool) -> (RECT, bool) {
     use crate::caretpos;
-    let Ok(v) = ctx.GetActiveView() else { return (RECT::default(), false) };
+    let Ok(v) = ctx.GetActiveView() else { return (caretpos::fallback(Default::default()).unwrap_or_default(), false) };
     let hwnd = v.GetWnd().unwrap_or_default();
     let mut rect = RECT::default();
     let mut ok = false;

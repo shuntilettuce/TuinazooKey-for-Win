@@ -344,7 +344,13 @@ fn run_cmd(f: &[String]) -> String {
         "notify" => crate::maki::notify(a(0)),
         "say" => crate::maki::say(a(0)),
         "monitor" => {
-            let v = tzk_core::View { reading: a(0).into(), text: a(1).into(), romaji: a(2).into(), strokes: a(3).parse().unwrap_or(0), ..Default::default() };
+            let fix = (!a(4).is_empty()).then(|| tzk_core::compose::Fix {
+                typed: a(4).into(),
+                was: a(5).into(),
+                now: a(1).into(),
+                marks: a(6).split(',').filter_map(|p| p.split_once('-')).filter_map(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?))).collect(),
+            });
+            let v = tzk_core::View { reading: a(0).into(), text: a(1).into(), romaji: a(2).into(), strokes: a(3).parse().unwrap_or(0), fix, ..Default::default() };
             crate::maki::monitor(&v);
         }
         "pomo_toggle" => crate::pomodoro::toggle(),

@@ -223,6 +223,18 @@ pub struct View {
     pub romaji: String,
     /// この入力で押したキーの数
     pub strokes: usize,
+    /// 打ち間違いを「置換」で直してライブ変換に出している時の中身 (巻物に出す)
+    pub fix: Option<Fix>,
+}
+
+/// 「置換」で直した所。typed は打ったままの読み、marks は直した字の範囲 (typed の字の位置)、
+/// was は直さなかった時の変換、now は直した変換
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Fix {
+    pub typed: String,
+    pub marks: Vec<(usize, usize)>,
+    pub was: String,
+    pub now: String,
 }
 
 #[derive(Clone, Debug)]
@@ -278,6 +290,8 @@ pub struct Composer {
     /// カーソルより後ろの読み (入力中にカーソルを戻した時)
     tail: Vec<Unit>,
     live: Option<String>,
+    /// live を「置換」で直した時の中身 (live と now が同じ間だけ見せる)
+    live_fix: Option<Fix>,
     /// liveを作った時の読み (ライブ変換の安定化に使う)
     live_kana: String,
     /// 候補ウィンドウの下の帯に出す知らせ (次のキーで消す)
@@ -390,6 +404,9 @@ impl Composer {
         if !self.is_empty() {
             v.romaji = self.typed.clone();
             v.strokes = self.strokes;
+            if self.conv.is_none() && self.tail.is_empty() {
+                v.fix = self.live_fix.clone().filter(|f| self.live.as_deref() == Some(f.now.as_str()));
+            }
         }
         v
     }
@@ -568,8 +585,20 @@ impl Composer {
             e.set_typo(true, 0.0);
         }
         let top = e.convert(svc.left, &kana, 1).into_iter().next();
+        let spans = if fix { e.typo_spans() } else { Vec::new() };
         if fix {
             e.set_typo(false, 0.0);
+        }
+        self.live_fix = None;
+        if let (Some(t), false) = (&top, spans.is_empty()) {
+            // 直さなかった時の変換と違う時だけ、直したと見せる
+            let was = e.convert(svc.left, &kana, 1).into_iter().next().unwrap_or_default();
+            if was != *t {
+                let k16: Vec<u16> = kana.encode_utf16().collect();
+                let ci = |u: usize| String::from_utf16_lossy(&k16[..u.min(k16.len())]).chars().count();
+                let marks = spans.iter().map(|&(a, b)| (ci(a), ci(b))).filter(|(a, b)| b > a).collect();
+                self.live_fix = Some(Fix { typed: kana.clone(), marks, was, now: t.clone() });
+            }
         }
         if let Some(top) = top {
             self.live = Some(top);
@@ -1131,6 +1160,47 @@ impl Composer {
             (cl.reading.clone(), cl.surface.clone())
         };
         let mut items = clause_cands(svc, &left, &right, &reading, &surface, whole);
+        // この文節から後ろへ2〜3文節をまとめて変換し直し、区切りの違う形を fork として足す。
+        // 読み全体の区切り違いは先頭の文節にしか出ないので、文節ごとに変換している時に要る
+        // (「ここ/で/は/着物/を」の「は」で「履物を」)。
+        if conv.clauses.len() > 1 {
+            let mut add = Vec::new();
+            if let Some(e) = svc.engine.as_deref_mut() {
+                for k in 2..=3usize {
+                    let hi = i + k;
+                    if hi > conv.clauses.len() {
+                        break;
+                    }
+                    let span: String = conv.clauses[i..hi].iter().map(|c| c.reading.as_str()).collect();
+                    if span.chars().count() > 12 {
+                        break;
+                    }
+                    let now = surfaces(&conv.clauses[i..hi]);
+                    let after = format!("{}{}", surfaces(&conv.clauses[hi..]), svc.right);
+                    if !after.is_empty() {
+                        e.set_right_ctx(&after);
+                    }
+                    // 上位の経路のうち、この文節から始まって区切りの違う所 (読み全体の fork と同じ作り)
+                    let top = e.convert(&left, &span, 30).into_iter().next();
+                    // 1位がこの文節と違う所で区切っていれば、その1位も区切り違い (今の区切りは1位でない経路)
+                    let first = e.last_segments().first().map(|s| s.reading_end);
+                    let paths = e.last_paths(40);
+                    let mine = conv.clauses[i].reading.encode_utf16().count();
+                    if let Some(t) = top {
+                        if t != now && first != Some(mine) && !add.iter().any(|g: &Fork| g.text == t) && !conv.forks.iter().any(|g| g.lo == i && g.text == t) {
+                            add.push(Fork { lo: i, hi, text: t, prob: 0.0 });
+                        }
+                    }
+                    for f in build_forks_min(&conv.clauses[i..hi], &paths, 0.01, 0.005) {
+                        let t = f.text.clone();
+                        if f.lo == 0 && t != now && !conv.forks.iter().any(|g| g.lo == i && g.text == t) && !add.iter().any(|g: &Fork| g.text == t) {
+                            add.push(Fork { lo: i, hi: i + f.hi, text: t, prob: f.prob });
+                        }
+                    }
+                }
+            }
+            conv.forks.extend(add);
+        }
         // 読み全体の区切り違い (whole) は文節0に、文節境界をまたぐ fork は lo の文節に混ぜる。
         // 選ぶとその範囲を1つにまとめ直す (take_whole → make_whole / merge_range)。
         let has_whole = i == 0 && conv.clauses.len() > 1 && !conv.whole.is_empty();
@@ -1350,6 +1420,11 @@ const FORK_TEMP: f64 = 2500.0;
 /// 変換の上位経路から、1位と区切り方が違う所 (fork) を取り出す。
 /// 1位の文節の境目をまたぐ経路だけを残し、その経路の文節を1つにまとめた表記を返す。
 fn build_forks(clauses: &[Clause], paths: &[Path16]) -> Vec<Fork> {
+    build_forks_min(clauses, paths, 0.08, 0.06)
+}
+
+/// build_forks の、捨てる確率の下限を決められる形。文節を選んで候補を開いた時は、低い確率の区切りも出す
+fn build_forks_min(clauses: &[Clause], paths: &[Path16], min_mass: f64, min_best: f64) -> Vec<Fork> {
     if clauses.len() < 2 || paths.is_empty() {
         return Vec::new();
     }
@@ -1465,7 +1540,7 @@ fn build_forks(clauses: &[Clause], paths: &[Path16]) -> Vec<Fork> {
     let mut out: Vec<Fork> = Vec::new();
     for f in raw {
         // 確率の低い迷い所は出さない (shunti IMEの閾値と同じ)
-        if f.mass < 0.08 || f.best < 0.06 {
+        if f.mass < min_mass || f.best < min_best {
             continue;
         }
         let Some(lo) = starts.iter().position(|&x| x == f.a) else { continue };

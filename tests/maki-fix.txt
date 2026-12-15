@@ -1,0 +1,4 @@
+wait 1500
+set tool! maki-fix 1
+wait 900
+show

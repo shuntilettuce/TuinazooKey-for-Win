@@ -87,6 +87,8 @@ const KNOB_INK: u32 = 0x463420;
 const CORD: u32 = 0xa62c20;
 const INK: u32 = 0x291f14;
 const INK_SOFT: u32 = 0x7a6647;
+/// 打ち間違いを直した字
+const FIX_RED: u32 = 0xdc2828;
 const BTN_INK: u32 = 0x3d342b;
 
 /// (ボタンの字, すること, 左, 右, 段)。位置は左の軸の左端から。
@@ -161,6 +163,8 @@ struct Typing {
     text: String,
     romaji: String,
     strokes: usize,
+    /// 打ち間違いを「置換」で直している時の中身
+    fix: Option<tzk_core::compose::Fix>,
 }
 
 /// 開く・巻く途中の形。窓の幅と高さを変えながら、最後に左へ寄せる。
@@ -489,6 +493,30 @@ fn text_mid(pen: &Pen, s: &str, f: &IDWriteTextFormat, x: f32, cy: f32, max_w: f
     w
 }
 
+/// 直した所の知らせ。
+fn fix_line(ty: &Typing) -> Option<String> {
+    ty.fix.as_ref().map(|f| format!("直しました：{} → {}", f.was, f.now))
+}
+
+/// 打ったままの読みを描く。marksの範囲の字だけ赤にする。
+fn text_fix(pen: &Pen, s: &str, marks: &[(usize, usize)], f: &IDWriteTextFormat, x: f32, cy: f32, max_w: f32, c: u32) {
+    let chars: Vec<char> = s.chars().collect();
+    let mut i = 0;
+    let mut left = x;
+    while i < chars.len() && left - x < max_w {
+        let red = marks.iter().any(|&(a, b)| i >= a && i < b);
+        let mut j = i + 1;
+        while j < chars.len() && marks.iter().any(|&(a, b)| j >= a && j < b) == red {
+            j += 1;
+        }
+        let seg: String = chars[i..j].iter().collect();
+        let Some((l, w, h)) = pen.layout(&seg, f, max_w - (left - x)) else { return };
+        pen.draw(&l, left, cy - h / 2.0, rgba(if red { FIX_RED } else { c }, 1.0));
+        left += w;
+        i = j;
+    }
+}
+
 /// ポモドーロの残り時間と、終えた集中の数 (● 終えた・○ まだ)。右端をrightに合わせて書き、左端を返す。
 fn pomo_text(pen: &Pen, f: &Fonts, right: f32, cy: f32) -> Option<f32> {
     // 止まっている時は、設定の「巻物モニターにポモドーロを表示する」がオンの時だけ集中の長さを出す
@@ -577,7 +605,7 @@ fn paint(st: &Maki, pen: &Pen, w: f32, h: f32, hits: &mut Hits<Hit>) {
         tomato(pen, tx, 27.0);
         hits.add(rect(tx - 7.0, 20.0, w - ROD_R - 2.0, 34.0), Hit::Tomato);
         // こつ・知らせを流す
-        let line = st.said.clone().unwrap_or_else(|| if crate::settings::bool_of("chips", true) { tip_text(st.chip) } else { String::new() });
+        let line = st.said.clone().or_else(|| fix_line(&st.typing)).unwrap_or_else(|| if crate::settings::bool_of("chips", true) { tip_text(st.chip) } else { String::new() });
         let (cl, cr) = (ROD_L + 4.0, w - ROD_R - 4.0);
         unsafe {
             pen.rt.PushAxisAlignedClip(&rect(cl, INSET + 10.0, cr, h - INSET - 10.0), D2D1_ANTIALIAS_MODE_ALIASED);
@@ -599,10 +627,18 @@ fn paint(st: &Maki, pen: &Pen, w: f32, h: f32, hits: &mut Hits<Hit>) {
         text_mid(pen, s, &f.say, tx, 64.0, max, INK_SOFT);
     } else {
         if crate::settings::bool_of("maki_reading", true) {
-            text_mid(pen, &ty.reading, &f.reading, tx, 36.5, max, INK_SOFT);
+            if let Some(fix) = &ty.fix {
+                text_fix(pen, &fix.typed, &fix.marks, &f.reading, tx, 36.5, max, INK_SOFT);
+            } else {
+                text_mid(pen, &ty.reading, &f.reading, tx, 36.5, max, INK_SOFT);
+            }
         }
         if crate::settings::bool_of("maki_kanji", true) {
             text_mid(pen, &ty.text, &f.main, tx - 1.0, 63.0, max, INK);
+        }
+        if let Some(s) = fix_line(ty) {
+            let (_, h) = pen.measure(&s, &f.tiny, max);
+            pen.text_clip(&s, &f.tiny, tx, 78.0 - h / 2.0, max, rgba(INK_SOFT, 1.0));
         }
     }
     if crate::settings::bool_of("maki_alpha", true) {
@@ -919,7 +955,11 @@ pub fn say(text: &str) {
 pub fn monitor(view: &tzk_core::View) {
     if crate::makiremote::on() {
         let n = view.strokes.to_string();
-        crate::makiremote::call("monitor", &[&view.reading, &view.text, &view.romaji, &n]);
+        let (ft, fw, fm) = match &view.fix {
+            Some(f) => (f.typed.clone(), f.was.clone(), f.marks.iter().map(|(a, b)| format!("{a}-{b}")).collect::<Vec<_>>().join(",")),
+            None => (String::new(), String::new(), String::new()),
+        };
+        crate::makiremote::call("monitor", &[&view.reading, &view.text, &view.romaji, &n, &ft, &fw, &fm]);
         return;
     }
     if !crate::settings::bool_of("maki_monitor", true) {
@@ -946,7 +986,7 @@ pub fn monitor(view: &tzk_core::View) {
     if !ensure() {
         return;
     }
-    let next = Typing { reading: view.reading.clone(), text: view.text.clone(), romaji: view.romaji.clone(), strokes: view.strokes };
+    let next = Typing { reading: view.reading.clone(), text: view.text.clone(), romaji: view.romaji.clone(), strokes: view.strokes, fix: view.fix.clone() };
     let shown = is_visible();
     if !shown && with(|s| s.closed).unwrap_or(false) {
         // 利用者が「巻物を消す」で閉じた。変換が終わるまで出し直さない。
@@ -1036,9 +1076,31 @@ pub fn test_expand(on: bool) {
         return;
     }
     with(|s| {
-        s.typing = Typing { reading: "きょう".into(), text: "経".into(), romaji: "kyou".into(), strokes: 4 };
+        s.typing = Typing { reading: "きょう".into(), text: "経".into(), romaji: "kyou".into(), strokes: 4, fix: None };
     });
     show(!on);
+}
+
+/// 試験用: 直した所を見せる。
+pub fn test_fix() {
+    if !ensure() {
+        return;
+    }
+    with(|s| {
+        s.typing = Typing {
+            reading: "こんいちは".into(),
+            text: "こんにちは".into(),
+            romaji: "konitiha".into(),
+            strokes: 8,
+            fix: Some(tzk_core::compose::Fix {
+                typed: "こんいちは".into(),
+                marks: vec![(2, 3)],
+                was: "こん位置は".into(),
+                now: "こんにちは".into(),
+            }),
+        };
+    });
+    show(false);
 }
 
 /// 試験用: 巻く・開くのアニメーションを動かす。
@@ -1154,7 +1216,7 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                         if !s.rolled {
                             return false;
                         }
-                        let text = s.said.clone().unwrap_or_else(|| tip_text(s.chip));
+                        let text = s.said.clone().or_else(|| fix_line(&s.typing)).unwrap_or_else(|| tip_text(s.chip));
                         let room = ROLL_W - ROD_L - ROD_R - 20.0;
                         let w = text.chars().map(|c| if c.is_ascii() { 7.0 } else { 13.0 }).sum::<f32>();
                         if w <= room {
