@@ -6,3 +6,7 @@
 /tests/harness.exe
 # 変換モデルと辞書 (Release に添付する。xtask で取ってくる)
 /assets/
+
+# 画面の日本語の書き出し (xtask ui-text)
+/ui-text.txt
+/.ui-text.orig.tsv

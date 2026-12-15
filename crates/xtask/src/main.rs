@@ -40,6 +40,7 @@ fn main() {
         Some("test-ui") => test_ui(&args[1..]),
         Some("png") => args[1..].iter().try_for_each(|a| bmp_to_png(Path::new(a))),
         Some("strings") => strings(&args[1..]),
+        Some("ui-text") => ui_text(&args[1..]),
         Some("tables") => tables(&args[1..]),
         Some("import-tables") => import_tables(),
         Some("mac-assets") => mac_assets(&args[1..]),
@@ -1214,3 +1215,275 @@ fn import_tables() -> R {
 }
 
 
+
+// ------------------------------------------------------------------ 画面の日本語の書き出しと取り込み
+
+/// 画面に出る日本語の文言 (Mac版に無いもの) を txt に書き出し、書き換えた txt をコードに戻す。
+///   ui-text export [Mac版の本体]   ui-text.txt と、取り込み用の .ui-text.orig.tsv を書く
+///   ui-text import                 ui-text.txt で書き換えた文言をコードに戻す
+fn ui_text(args: &[String]) -> R {
+    let r = root();
+    let txt = r.join("ui-text.txt");
+    let orig = r.join(".ui-text.orig.tsv");
+    match args.first().map(|s| s.as_str()) {
+        Some("export") => {
+            let mac = args.get(1).cloned().unwrap_or_else(|| {
+                std::env::temp_dir().join(r"opencode\tuina_app\TuinazooKey.app\Contents\MacOS\TuinazooKey").display().to_string()
+            });
+            let bin = std::fs::read(&mac).map_err(|x| format!("{mac}: {x}"))?;
+            ui_text_export(&r, &bin, &txt, &orig)
+        }
+        Some("import") => ui_text_import(&r, &txt, &orig),
+        _ => Err("ui-text export [Mac版の本体] | ui-text import".into()),
+    }
+}
+
+/// 書き出す元のコード (画面の文言を持つもの)。
+const UI_DIRS: &[&str] = &["crates/tsf/src", "crates/core/src", "crates/setup/src", "crates/install/src"];
+
+/// 変換に使うデータ (かなの配列・活用・日付・時刻・計算の読み) だけのファイル。画面の文言ではないので書き出さない
+const UI_SKIP: &[&str] = &["keymap.rs", "text.rs", "conjugate.rs", "dates.rs", "calc.rs", "extras.rs", "romaji.rs", "pos.rs"];
+
+fn has_ja(s: &str) -> bool {
+    s.chars().any(|c| matches!(c, '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}' | '\u{ff01}'..='\u{ff5e}' | '\u{3001}'..='\u{303f}'))
+}
+
+/// Rustのコードの文字列 ("..." と r"...") を、行と、コードに書いたままの中身で拾う。コメントの中は見ない。
+fn rust_literals(src: &str) -> Vec<(usize, String)> {
+    let b: Vec<char> = src.chars().collect();
+    let mut out = Vec::new();
+    let (mut i, mut line) = (0usize, 1usize);
+    let n = b.len();
+    while i < n {
+        let c = b[i];
+        if c == '\n' {
+            line += 1;
+            i += 1;
+        } else if c == '/' && i + 1 < n && b[i + 1] == '/' {
+            while i < n && b[i] != '\n' {
+                i += 1;
+            }
+        } else if c == '/' && i + 1 < n && b[i + 1] == '*' {
+            let mut depth = 0;
+            while i < n {
+                if b[i] == '/' && i + 1 < n && b[i + 1] == '*' {
+                    depth += 1;
+                    i += 2;
+                } else if b[i] == '*' && i + 1 < n && b[i + 1] == '/' {
+                    depth -= 1;
+                    i += 2;
+                    if depth == 0 {
+                        break;
+                    }
+                } else {
+                    if b[i] == '\n' {
+                        line += 1;
+                    }
+                    i += 1;
+                }
+            }
+        } else if c == 'r' && i + 1 < n && (b[i + 1] == '"' || b[i + 1] == '#') && (i == 0 || !(b[i - 1].is_alphanumeric() || b[i - 1] == '_')) {
+            let mut j = i + 1;
+            let mut hashes = 0;
+            while j < n && b[j] == '#' {
+                hashes += 1;
+                j += 1;
+            }
+            if j >= n || b[j] != '"' {
+                i += 1;
+                continue;
+            }
+            let start_line = line;
+            let s = j + 1;
+            let mut k = s;
+            loop {
+                if k >= n {
+                    break;
+                }
+                if b[k] == '"' && (0..hashes).all(|h| k + 1 + h < n && b[k + 1 + h] == '#') {
+                    break;
+                }
+                if b[k] == '\n' {
+                    line += 1;
+                }
+                k += 1;
+            }
+            out.push((start_line, b[s..k.min(n)].iter().collect()));
+            i = k + 1 + hashes;
+        } else if c == '"' {
+            let start_line = line;
+            let s = i + 1;
+            let mut k = s;
+            while k < n && b[k] != '"' {
+                if b[k] == '\\' {
+                    k += 1;
+                }
+                if k < n && b[k] == '\n' {
+                    line += 1;
+                }
+                k += 1;
+            }
+            out.push((start_line, b[s..k.min(n)].iter().collect()));
+            i = k + 1;
+        } else if c == '\'' {
+            // 文字 ('a'・'\n'・'あ') は読み飛ばす。寿命 ('a) はそのまま進む
+            if i + 2 < n && b[i + 1] == '\\' {
+                let mut k = i + 2;
+                while k < n && b[k] != '\'' {
+                    k += 1;
+                }
+                i = k + 1;
+            } else if i + 2 < n && b[i + 2] == '\'' {
+                i += 3;
+            } else {
+                i += 1;
+            }
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+/// Mac版の本体にある文言か。長いものはそのままのバイト列、15バイト以下のものはSwiftが命令の中に
+/// 8バイトずつ埋め込む (x86_64) ので、その2つに分けて探す。
+fn in_mac(bin: &[u8], s: &str) -> bool {
+    let find = |needle: &[u8]| !needle.is_empty() && bin.windows(needle.len()).any(|w| w == needle);
+    let u = s.as_bytes();
+    if u.len() > 15 {
+        return find(u);
+    }
+    if u.len() <= 8 {
+        return find(u);
+    }
+    find(&u[..8]) && find(&u[8..])
+}
+
+fn ui_text_export(r: &Path, bin: &[u8], txt: &Path, orig: &Path) -> R {
+    // 文言 -> 場所の一覧 (同じ文言は1行にまとめる)
+    let mut order: Vec<String> = Vec::new();
+    let mut places: std::collections::HashMap<String, Vec<String>> = Default::default();
+    let mut skipped_mac = 0usize;
+    let mut files = Vec::new();
+    for d in UI_DIRS {
+        let mut stack = vec![r.join(d)];
+        while let Some(p) = stack.pop() {
+            for ent in std::fs::read_dir(&p).map_err(e)?.flatten() {
+                let q = ent.path();
+                if q.is_dir() {
+                    stack.push(q);
+                } else if q.extension().map(|x| x == "rs").unwrap_or(false) && q.file_name().map(|n| n != "tests.rs" && !UI_SKIP.iter().any(|s| n == *s)).unwrap_or(true) {
+                    files.push(q);
+                }
+            }
+        }
+    }
+    files.sort();
+    let mut seen_mac: std::collections::HashMap<String, bool> = Default::default();
+    for f in &files {
+        let src = std::fs::read_to_string(f).map_err(e)?;
+        // 試験のコード (#[cfg(test)] より後ろ) は見ない
+        let cut = src.find("#[cfg(test)]").unwrap_or(src.len());
+        let body = &src[..cut];
+        let lines: Vec<&str> = body.lines().collect();
+        let rel = f.strip_prefix(r).unwrap_or(f).display().to_string().replace('\\', "/");
+        for (ln, lit) in rust_literals(body) {
+            if !has_ja(&lit) {
+                continue;
+            }
+            // 記録 (ログ) にだけ書く文は画面に出ない
+            let code = lines.get(ln - 1).copied().unwrap_or("");
+            if ["log(", "diag(", "log_panic(", "eprintln!", "println!"].iter().any(|k| code.contains(k)) {
+                continue;
+            }
+            let mac = *seen_mac.entry(lit.clone()).or_insert_with(|| in_mac(bin, &lit));
+            if mac {
+                skipped_mac += 1;
+                continue;
+            }
+            let v = places.entry(lit.clone()).or_default();
+            if v.is_empty() {
+                order.push(lit.clone());
+            }
+            v.push(format!("{rel}:{ln}"));
+        }
+    }
+    let mut out = String::from(
+        "# 画面に出る日本語のうち、Mac版に無い文言。3列目だけを書き換えて保存し、xtask ui-text import で取り込む。\n\
+         # \\n は改行、{…} は埋め込む値、\\\" は「\"」なので消さない。行を消すと、その文言は今のまま。\n\
+         # 番号\t場所\t文言\n",
+    );
+    let mut tsv = String::new();
+    let mut last_file = String::new();
+    for (i, lit) in order.iter().enumerate() {
+        let ps = &places[lit];
+        let file = ps[0].split(':').next().unwrap_or("").to_string();
+        if file != last_file {
+            out.push_str(&format!("\n# {file}\n"));
+            last_file = file;
+        }
+        let id = format!("{:04}", i + 1);
+        out.push_str(&format!("{id}\t{}\t{lit}\n", ps.join(",")));
+        tsv.push_str(&format!("{id}\t{}\t{lit}\n", ps.join(",")));
+    }
+    std::fs::write(txt, out).map_err(e)?;
+    std::fs::write(orig, tsv).map_err(e)?;
+    println!("{} 件 (Mac版にある {} か所は除いた) → {}", order.len(), skipped_mac, plain(txt));
+    Ok(())
+}
+
+fn ui_text_import(r: &Path, txt: &Path, orig: &Path) -> R {
+    let parse = |s: &str| -> std::collections::HashMap<String, (String, String)> {
+        s.lines()
+            .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
+            .filter_map(|l| {
+                let mut it = l.splitn(3, '\t');
+                Some((it.next()?.to_string(), (it.next()?.to_string(), it.next()?.to_string())))
+            })
+            .collect()
+    };
+    let old = parse(&std::fs::read_to_string(orig).map_err(|x| format!("{}: {x} (先に export する)", plain(orig)))?);
+    let new = parse(&std::fs::read_to_string(txt).map_err(e)?);
+    let mut changed = 0;
+    let mut errors = Vec::new();
+    let mut ids: Vec<&String> = new.keys().collect();
+    ids.sort();
+    for id in ids {
+        let (_, text) = &new[id];
+        let Some((places, was)) = old.get(id) else {
+            errors.push(format!("{id}: 書き出した時に無い番号"));
+            continue;
+        };
+        if text == was {
+            continue;
+        }
+        if text.contains('"') && !text.contains("\\\"") {
+            errors.push(format!("{id}: 「\"」は \\\" と書く"));
+            continue;
+        }
+        for p in places.split(',') {
+            let (file, ln) = p.rsplit_once(':').ok_or("場所の形が違う")?;
+            let ln: usize = ln.parse().map_err(e)?;
+            let path = r.join(file);
+            let src = std::fs::read_to_string(&path).map_err(e)?;
+            let mut lines: Vec<String> = src.split('\n').map(|s| s.to_string()).collect();
+            let Some(l) = lines.get_mut(ln - 1) else {
+                errors.push(format!("{id}: {p} の行が無い"));
+                continue;
+            };
+            let from = format!("\"{was}\"");
+            if l.matches(&from).count() != 1 {
+                errors.push(format!("{id}: {p} の行に元の文言がちょうど1つ無い (コードが変わった?)"));
+                continue;
+            }
+            *l = l.replacen(&from, &format!("\"{text}\""), 1);
+            std::fs::write(&path, lines.join("\n")).map_err(e)?;
+            changed += 1;
+        }
+    }
+    println!("{changed} か所を書き換えた");
+    if !errors.is_empty() {
+        return Err(format!("取り込めなかったもの:\n{}", errors.join("\n")));
+    }
+    Ok(())
+}
