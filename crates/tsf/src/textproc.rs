@@ -117,7 +117,7 @@ fn def_path() -> std::path::PathBuf {
 
 /// 定義のファイル: 見出しTAB名前TAB種類 (連番・行頭・囲み・チェック) TAB中身 [TAB右側]
 fn write_defaults(p: &std::path::Path) {
-    let mut s = String::from("# テキスト加工の定義。1行に「見出しTABボタンの名前TAB種類TAB中身 (囲みはTAB右側)」。\n# 種類は 連番・行頭・囲み・チェック。連番の中身には {n}、{n2}、{n3}、{circled}、{alpha}、{Alpha} のいずれかを含めてください。\n# 行頭に付ける文字は、そのまま行頭に付きます。後ろにスペースが要る場合は含めてください。\n");
+    let mut s = String::from("# テキスト加工の定義。1行に「見出しTABボタンの名前TAB種類TAB中身（囲みはTAB右側）」。\n# 種類は連番・行頭・囲み・チェック。連番の中身には{n}、{n2}、{n3}、{circled}、{alpha}、{Alpha}のいずれかを含めてください。\n# 行頭に付ける文字は、そのまま行頭に付きます。後ろにスペースが要る場合は含めてください。\n");
     for (head, items) in defaults() {
         for it in items {
             let (k, body) = match &it.kind {

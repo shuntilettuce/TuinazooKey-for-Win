@@ -100,7 +100,7 @@ impl ToolList {
                 add(e, "英語");
             }
             for s in data.synonyms(trimmed).into_iter().take(10) {
-                add(s, "類語");
+                add(s, "シソーラス");
             }
             for s in data.variant_forms(trimmed) {
                 add(s, tzk_core::compose::VARIANT_NOTE);
@@ -130,7 +130,7 @@ impl ToolList {
     /// 文を選んでいない時: 道具のウィンドウの一覧。
     pub fn launcher() -> ToolList {
         let items = LAUNCH.iter().map(|(name, note)| Cand { text: name.to_string(), note: note.to_string(), learned: false, rank: 0 }).collect();
-        ToolList { items, sel: 0, title: "道具 (文を選ぶと加工の一覧)".into(), launcher: true }
+        ToolList { items, sel: 0, title: "道具（文を選ぶと加工の一覧）".into(), launcher: true }
     }
 
     pub fn view(&self) -> CandView {

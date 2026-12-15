@@ -466,7 +466,7 @@ fn redraw() {
         // 学習した語を選んでいる時は、消し方の案内 (Mac版と同じ)
         let foot = match v.items.get(v.sel) {
             _ if !v.foot.is_empty() => v.foot.clone(),
-            Some(c) if c.rank != 0 => format!("Ctrl+Shift+↑↓：順位を調整（現在 {}）", tzk_core::compose::rank_mark(c.rank)),
+            Some(c) if c.rank != 0 => format!("Ctrl+Shift+↑↓：順位を調整（現在{}）", tzk_core::compose::rank_mark(c.rank)),
             Some(c) if c.learned => FOOT_LEARNED.into(),
             _ => FOOT_HINT.into(),
         };

@@ -46,7 +46,7 @@ pub fn lookup(data: &Data, word: &str, reading: &str, strokes: &dyn Fn(char) -> 
     // 類語は表記で引く (読みで引くと同じ読みの別の語 (幹事・感じ) の類語が混ざる)
     let syn = data.synonyms(word);
     if !syn.is_empty() {
-        m.sections.push(("類語".into(), syn.into_iter().take(10).collect::<Vec<_>>().join("・")));
+        m.sections.push(("シソーラス".into(), syn.into_iter().take(10).collect::<Vec<_>>().join("・")));
     }
     for (bad, good, note) in data.proofread_hits(word) {
         let n = if note.is_empty() { String::new() } else { format!(" ({note})") };
@@ -63,7 +63,7 @@ pub fn lookup(data: &Data, word: &str, reading: &str, strokes: &dyn Fn(char) -> 
                 if compat.is_empty() {
                     v
                 } else {
-                    format!("{v} (互換漢字 {})", compat.join(" "))
+                    format!("{v}（互換漢字 {}）", compat.join(" "))
                 }
             })
             .collect();

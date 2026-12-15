@@ -119,11 +119,11 @@ pub fn download_and_install(r: &Release, p: &Progress) -> Result<(), String> {
         return Err("配布のファイルの場所が https ではありません".into());
     }
     if r.sha256.len() != 64 {
-        return Err("配布のファイルの確かめ方 (SHA-256) がリリースにありません".into());
+        return Err("配布のファイルの確かめ方（SHA-256）がリリースにありません".into());
     }
     let dir = crate::app_dir().join("download");
     crate::remove_tree(&dir);
-    std::fs::create_dir_all(&dir).map_err(|e| format!("置き場所を作れません: {e}"))?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("置き場所を作れません：{e}"))?;
     let zip = dir.join(&r.zip_name);
     p.text("配布のファイルを取得しています");
     p.set(0, r.size);
@@ -152,7 +152,7 @@ pub fn download_and_install(r: &Release, p: &Progress) -> Result<(), String> {
     }
     let setup = find(&x, "tuinazookey-setup.exe").ok_or("配布のファイルにインストーラーがありません")?;
     p.text("インストーラーを起動しています...");
-    std::process::Command::new(&setup).current_dir(setup.parent().unwrap_or(&x)).spawn().map_err(|e| format!("インストーラーを起動できません: {e}"))?;
+    std::process::Command::new(&setup).current_dir(setup.parent().unwrap_or(&x)).spawn().map_err(|e| format!("インストーラーを起動できません：{e}"))?;
     Ok(())
 }
 

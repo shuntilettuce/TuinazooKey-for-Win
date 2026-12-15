@@ -906,12 +906,12 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
             let ks: ITfKeyEventSink = self.to_interface();
             km.AdviseKeyEventSink(tid, &ks, TRUE)?;
             for (g, vk, m, d) in [
-                (PK_TOGGLE_ALT, VK_OEM_3.0 as u32, TF_MOD_ALT, "入切 (Alt+`)"),
-                (PK_TOGGLE_ALT_KANA, VK_OEM_AUTO.0 as u32, TF_MOD_ALT, "入切 (Alt+半角/全角)"),
-                (PK_TOGGLE_KANJI, VK_KANJI.0 as u32, 0, "入切 (漢字)"),
-                (PK_TOGGLE_KANA, VK_KANA.0 as u32, 0, "入切 (かな)"),
-                (PK_TOGGLE_AUTO, VK_OEM_AUTO.0 as u32, 0, "入切 (半角/全角)"),
-                (PK_TOGGLE_ENLW, VK_OEM_ENLW.0 as u32, 0, "入切 (英数)"),
+                (PK_TOGGLE_ALT, VK_OEM_3.0 as u32, TF_MOD_ALT, "入切（Alt+`）"),
+                (PK_TOGGLE_ALT_KANA, VK_OEM_AUTO.0 as u32, TF_MOD_ALT, "入切（Alt+半角/全角）"),
+                (PK_TOGGLE_KANJI, VK_KANJI.0 as u32, 0, "入切（漢字）"),
+                (PK_TOGGLE_KANA, VK_KANA.0 as u32, 0, "入切（かな）"),
+                (PK_TOGGLE_AUTO, VK_OEM_AUTO.0 as u32, 0, "入切（半角/全角）"),
+                (PK_TOGGLE_ENLW, VK_OEM_ENLW.0 as u32, 0, "入切（英数）"),
             ] {
                 let pk = TF_PRESERVEDKEY { uVKey: vk, uModifiers: m };
                 let _ = km.PreserveKey(tid, &g, &pk, &wide(d));
@@ -1737,7 +1737,7 @@ impl TextService {
             // 打っていない時は、選んだ文から英語・類語を引く (道具の一覧と同じ並び)
             "英語変換" | "シソーラス" => {
                 let english = name == "英語変換";
-                let note = if english { "英語" } else { "類語" };
+                let note = if english { "英語" } else { "シソーラス" };
                 let mut list = crate::tools::ToolList::for_text(&text);
                 list.items.retain(|c| c.note == note);
                 if list.items.is_empty() {

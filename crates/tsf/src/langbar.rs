@@ -61,7 +61,7 @@ impl ITfLangBarItem_Impl for LangBar_Impl {
         Ok(())
     }
     fn GetTooltipString(&self) -> Result<BSTR> {
-        Ok(BSTR::from(if self.svc.open_state() { "日本語入力 (クリックでメニュー)" } else { "英数 (クリックでメニュー)" }))
+        Ok(BSTR::from(if self.svc.open_state() { "日本語入力（クリックでメニュー）" } else { "英数（クリックでメニュー）" }))
     }
 }
 
@@ -246,7 +246,7 @@ fn items(svc: &TextService) -> Vec<(u32, u32, String)> {
         use crate::settings::bool_of;
         // Mac版の入力メニューと同じ並び。右にMac版と同じショートカットを書く
         add(m, M_EN, check(!svc.open_state()), "英数");
-        add(m, M_OPEN, check(svc.open_state()), "TuinazooKey (日本語)");
+        add(m, M_OPEN, check(svc.open_state()), "TuinazooKey（日本語）");
         add(m, 0, TF_LBMENUF_SEPARATOR, "");
         add(m, 0, TF_LBMENUF_GRAYED, "TuinazooKey");
         add(m, M_LIVE, check(bool_of("live", true)), "ライブ変換");

@@ -226,13 +226,13 @@ fn ask_blocking(c: &Conf, system: &str, user: &str) -> Result<String, String> {
     let extra = if c.endpoint.contains("opencode.ai") { format!("x-opencode-session: {}\r\n", session_id()) } else { String::new() };
     let (status, text) = post(&c.endpoint, &c.key, &body, &extra)?;
     match status {
-        200 => content_of(&text).map(|s| s.trim().to_string()).ok_or_else(|| if text.trim_start().starts_with('{') { "エラー: 予期しないレスポンス形式".to_string() } else { format!("エラー: レスポンス解析失敗 - {}", text.chars().take(60).collect::<String>()) }),
+        200 => content_of(&text).map(|s| s.trim().to_string()).ok_or_else(|| if text.trim_start().starts_with('{') { "エラー: 予期しないレスポンス形式".to_string() } else { format!("エラー：レスポンス解析失敗 - {}", text.chars().take(60).collect::<String>()) }),
         401 => Err("エラー: APIキーが無効です".into()),
         403 => Err("エラー: アクセスが拒否されました".into()),
         404 => Err("エラー: エンドポイントが見つかりません".into()),
         429 => Err("エラー: レート制限に達しました".into()),
         0 => Err("エラー: サーバーから応答がありません".into()),
-        s => Err(format!("エラー: HTTPステータス {s}")),
+        s => Err(format!("エラー：HTTPステータス{s}")),
     }
 }
 
@@ -354,7 +354,7 @@ pub fn continue_prompts(before: &str, kind: u32) -> Vec<(String, String)> {
 pub fn convert_prompt(left: &str, reading: &str) -> (String, String) {
     (
         "日本語入力の変換をする。与えられた読み（ひらがな）を、前の文の流れに合う自然な漢字かな交じり文にしてください。読みにない語を足したり削ったりしないでください。変換した文だけを返してください。".into(),
-        format!("前の文: {left}\n読み: {reading}"),
+        format!("前の文：{left}\n読み：{reading}"),
     )
 }
 

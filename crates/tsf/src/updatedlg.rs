@@ -98,12 +98,12 @@ pub fn ask(heading: &str, body: &str) -> bool {
 #[allow(dead_code)]
 pub fn demo() {
     let notes = "文字コードの札を足しました\nアプリの中で更新を確かめるようにしました\n句読点の「…」「‥」でも文を区切ります\n\nインストールしますか？\n辞書とモデルはそのまま使うので、通信量は変わる部分だけです。";
-    show_auto("最新版 (v0.1.2) がリリースされています", notes, None, &[("はい", Hit::Yes, true), ("あとで", Hit::No, false)], Some(1400));
+    show_auto("最新版（v0.1.2）がリリースされています", notes, None, &[("はい", Hit::Yes, true), ("あとで", Hit::No, false)], Some(1400));
     let p = Progress::new();
     p.set(42, 100);
-    p.text("tuinazookey.dll を取得しています");
+    p.text("tuinazookey.dllを取得しています");
     show_auto(
-        "インストールしています... (v0.1.2)",
+        "インストールしています...（v0.1.2）",
         "ダウンロードが終わるまで、このままお待ちください。「中止」で元の版のまま戻せます。",
         Some((Arc::new(p), Arc::new(AtomicBool::new(false)))),
         &[("中止", Hit::Cancel, false)],
@@ -111,7 +111,7 @@ pub fn demo() {
     );
     show_auto(
         "インストール完了",
-        "v0.1.2 をインストールしました。\n\n次に起動したアプリから新しい版になります。いま開いているアプリは、そのまま使い続けられます。",
+        "v0.1.2をインストールしました。\n\n次に起動したアプリから新しい版になります。いま開いているアプリはそのまま使い続けられます。",
         None,
         &[("閉じる", Hit::Close, true)],
         Some(1400),

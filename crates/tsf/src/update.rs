@@ -163,11 +163,11 @@ fn maybe_check() {
         st.checking = false;
         match r {
             Ok(m) if tzk_install::newer(&m.version, VERSION) => {
-                st.status = format!("v{} があります", m.version);
+                st.status = format!("v{}があります", m.version);
                 st.pending = Some(m);
             }
-            Ok(m) => st.status = format!("最新版です (v{})", m.version),
-            Err(e) => st.status = format!("確認できませんでした: {e}"),
+            Ok(m) => st.status = format!("最新版です（v{}）", m.version),
+            Err(e) => st.status = format!("確認できませんでした：{e}"),
         }
         let status = st.status.clone();
         drop(st);
@@ -215,15 +215,15 @@ pub fn check_manual() {
     match got {
         Ok(m) if tzk_install::newer(&m.version, VERSION) => {
             if let Ok(mut st) = ST.lock() {
-                st.status = format!("v{} があります", m.version);
+                st.status = format!("v{}があります", m.version);
             }
             ask_and_install(&m);
         }
         Ok(m) => {
             if let Ok(mut st) = ST.lock() {
-                st.status = format!("最新版です (v{})", m.version);
+                st.status = format!("最新版です（v{}）", m.version);
             }
-            updatedlg::say("最新版をお使いです", &format!("お使いの版は v{VERSION} です。新しい版はありません。"));
+            updatedlg::say("最新版をお使いです", &format!("お使いの版はv{VERSION}です。新しい版はありません。"));
         }
         Err(e) => updatedlg::say("更新を確認できませんでした", &e),
     }
@@ -237,8 +237,8 @@ fn ask_and_install(m: &Release) {
     }
     let notes = if m.changes.is_empty() { "（変更点の説明はありません）".to_string() } else { m.changes.iter().map(|c| format!("・{c}")).collect::<Vec<_>>().join("\n") };
     let mb = if m.size > 0 { format!("（約{} MB）", (m.size + 524_288) / 1_048_576) } else { String::new() };
-    let body = format!("{notes}\n\nいまの版は v{VERSION} です。ダウンロードしてインストールしますか？{mb}");
-    let yes = updatedlg::ask(&format!("最新版 (v{}) がリリースされています", m.version), &body);
+    let body = format!("{notes}\n\nいまの版はv{VERSION}です。ダウンロードしてインストールしますか？{mb}");
+    let yes = updatedlg::ask(&format!("最新版（v{}）がリリースされています", m.version), &body);
     if yes {
         install(m);
     }
@@ -249,7 +249,7 @@ fn ask_and_install(m: &Release) {
 fn install(m: &Release) {
     let m2 = m.clone();
     let r = updatedlg::progress(
-        &format!("ダウンロードしています... (v{})", m.version),
+        &format!("ダウンロードしています...（v{}）", m.version),
         "終わるとインストーラーが開きます。「中止」でいまの版のまま戻せます。",
         move |p| tzk_install::release::download_and_install(&m2, p),
     );

@@ -74,8 +74,8 @@ fn run(yes: bool) -> Result<(), String> {
         let notes = if m.notes.is_empty() { "（内容の説明はありません）".to_string() } else { m.notes.iter().take(4).cloned().collect::<Vec<_>>().join("\n") };
         let picked = ui::choose(
             "TuinazooKeyの更新",
-            &format!("最新版 (v{}) がリリースされています", m.version),
-            &format!("内容:\n{notes}\n\nインストールしますか？\n（辞書とモデルはそのまま使うので、通信量は変わる部分だけです）"),
+            &format!("最新版（v{}）がリリースされています", m.version),
+            &format!("内容：\n{notes}\n\nインストールしますか？\n（辞書とモデルはそのまま使うので、通信量は変わる部分だけです）"),
             &[Choice { label: "はい", id: 1, default: true }, Choice { label: "あとで", id: 0, default: false }],
         );
         if picked != 1 {
@@ -85,7 +85,7 @@ fn run(yes: bool) -> Result<(), String> {
     let (m2, cur) = (m.clone(), current.clone());
     let r = ui::progress(
         "TuinazooKeyの更新",
-        &format!("インストールしています... (v{})", m.version),
+        &format!("インストールしています...（v{}）", m.version),
         "ダウンロードが終わるまで、このままお待ちください。「中止」で元の版のまま戻せます。",
         move |p| tzk_install::apply::apply(&m2, &cur, p),
     );

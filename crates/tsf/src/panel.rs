@@ -48,7 +48,7 @@ impl Sticky {
 
     /// "U+9B3C (10進数 39740)"
     pub fn head(&self) -> String {
-        format!("{} (10進数 {})", self.code(), self.ch as u32)
+        format!("{}（10進数 {}）", self.code(), self.ch as u32)
     }
 
     /// "UTF-8: E9 AC BC / UTF-16: 9B3C / Shift_JIS: 8B 53"
@@ -353,10 +353,10 @@ fn draw_sticky(s: &Sticky, place: impl FnOnce(i32, i32, f32) -> (i32, i32)) {
             if !s.fonts.is_empty() {
                 text_on_baseline(rt, gfx, "表示できるフォント：", &head_f, l + 20.0, t + 137.0, rgba(0x8A7A2E, 1.0));
                 for (i, name) in s.fonts.iter().take(3).enumerate() {
-                    text_on_baseline(rt, gfx, &format!("・ {name}"), &list_f, l + 20.0, t + 158.0 + 20.83 * i as f32, ink);
+                    text_on_baseline(rt, gfx, &format!("・{name}"), &list_f, l + 20.0, t + 158.0 + 20.83 * i as f32, ink);
                 }
                 if s.fonts.len() > 3 {
-                    let more = format!("・ ほか {} フォント", s.fonts.len() - 3);
+                    let more = format!("・ほか{}フォント", s.fonts.len() - 3);
                     text_on_baseline(rt, gfx, &more, &list_f, l + 20.0, t + 158.0 + 20.83 * 3.0, rgba(0x807863, 1.0));
                 }
             }

@@ -267,7 +267,7 @@ fn paint(st: &Tab, f: &Fonts, pen: &Pen, vw: f32, vh: f32, hits: &mut Hits<Hit>,
     let fr = rect(16.0, 163.0, vw - 128.0, 183.0);
     field(pen, fr);
     hint(pen, &f.label, st.filter, fr, "フィルター...");
-    let count = format!("マッピング数: {}", st.pairs.len());
+    let count = format!("マッピング数：{}", st.pairs.len());
     let (cw, _) = pen.measure(&count, &f.label, 300.0);
     pen.text(&count, &f.label, vw - 16.0 - cw, 165.0, 300.0, rgba(SUB, 1.0));
     pen.text("現在のマッピング", &f.bold, 16.0, 202.0, 300.0, rgba(INK, 1.0));
@@ -450,19 +450,19 @@ fn write_out(google: bool) {
             body.push_str(&format!("{k}\t{out}\t{tail}\n"));
             n += 1;
         }
-        let mut msg = format!("Google日本語入力形式で {n} 件のマッピングを、ダウンロードフォルダに書き出しました。");
+        let mut msg = format!("Google日本語入力形式で{n}件のマッピングをダウンロードフォルダに書き出しました。");
         if skipped + merged > 0 {
-            msg.push_str(&format!("（azooKey専用の記法 {skipped} 件を除外し、表記違いの重複 {merged} 件を統合しました）"));
+            msg.push_str(&format!("（azooKey専用の記法{skipped}件を除外し表記違いの重複{merged}件を統合しました）"));
         }
         ("romaji_table_google.txt", body, msg)
     } else {
         let body: String = p.iter().map(|(k, v)| format!("{k}\t{v}\n")).collect();
-        ("custom_input_table_export.tsv", body, format!("azooKey形式で {} 件のマッピングを、ダウンロードフォルダに書き出しました。", p.len()))
+        ("custom_input_table_export.tsv", body, format!("azooKey形式で{}件のマッピングをダウンロードフォルダに書き出しました。", p.len()))
     };
     let path = crate::shared::downloads_dir().join(name);
     match std::fs::write(&path, body) {
         Ok(_) => set_status(&msg),
-        Err(e) => set_status(&format!("書き出しに失敗しました（{e}）")),
+        Err(e) => set_status(&format!("書き出しができませんでした（{e}）")),
     }
 }
 
@@ -470,7 +470,7 @@ fn read_file() {
     use windows::Win32::UI::Controls::Dialogs::*;
     let owner = T.with(|t| t.borrow().as_ref().map(|s| s.hwnd)).unwrap_or_default();
     let mut buf = [0u16; 1024];
-    let filter: Vec<u16> = "TSVファイル (*.tsv;*.txt)\0*.tsv;*.txt\0すべてのファイル\0*.*\0\0".encode_utf16().collect();
+    let filter: Vec<u16> = "TSVファイル(*.tsv;*.txt)\0*.tsv;*.txt\0すべてのファイル\0*.*\0\0".encode_utf16().collect();
     let title: Vec<u16> = "TSVファイルを選択\0".encode_utf16().collect();
     let mut ofn = OPENFILENAMEW {
         lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,

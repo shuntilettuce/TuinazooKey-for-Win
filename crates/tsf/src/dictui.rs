@@ -238,7 +238,7 @@ fn field(pen: &Pen, r: D2D_RECT_F) {
 fn paint(st: &Dict, f: &Fonts, pen: &Pen, vw: f32, vh: f32, rows: &[usize], hits: &mut Hits<Hit>, kind_rect: &mut D2D_RECT_F) -> f32 {
     pen.fill(rect(0.0, 0.0, vw, vh), 0.0, rgba(BG, 1.0));
     let r = field_rects(vw, st.adding);
-    let note = "このPCの中だけに保存します。動詞と形容詞は、活用した形も合わせて登録します。";
+    let note = "このPCの中だけに保存します。動詞と形容詞は活用した形も合わせて登録します。";
     if st.adding {
         // 単語・読み・品詞の欄と「完了」
         pen.text_center(note, &f.note, rect(0.0, TOP, vw, TOP + 12.0), rgba(0x4d4d4d, 1.0));
@@ -278,7 +278,7 @@ fn paint(st: &Dict, f: &Fonts, pen: &Pen, vw: f32, vh: f32, rows: &[usize], hits
     if ui::get_text(st.filter).is_empty() {
         pen.text("フィルター…", &f.label, r[3].left + 8.0, r[3].top + 2.0, 300.0, rgba(0xb0b0b0, 1.0));
     }
-    pen.text(&format!("単語数: {}", st.words.len()), &f.label, r[3].right + 8.0, r[3].top + 1.0, 100.0, rgba(SUB, 1.0));
+    pen.text(&format!("単語数：{}", st.words.len()), &f.label, r[3].right + 8.0, r[3].top + 1.0, 100.0, rgba(SUB, 1.0));
     // 表: 見出しの行と、縞の行
     let s = shift(st.adding);
     let t = rect(24.0, TOP + 106.0 + s, vw - 24.0, vh - 44.0);
@@ -408,9 +408,9 @@ fn add_entry() {
     crate::shared::save_user_words(&words);
     crate::diag(&format!("dict add [{}] [{}] kind={} added={}", r, s, KINDS[kind].0, added));
     let msg = match added {
-        0 => format!("「{s}」({r}) はもう登録してあります"),
-        1 => format!("「{s}」({r}) を登録しました"),
-        n => format!("「{s}」({r})の、活用した形と合わせて{n}語登録しました"),
+        0 => format!("「{s}」（{r}）はもう登録してあります"),
+        1 => format!("「{s}」（{r}）を登録しました"),
+        n => format!("「{s}」（{r}）の活用した形と合わせて{n}語登録しました"),
     };
     let fields = DICT.with(|d| {
         let mut g = d.borrow_mut();
@@ -437,7 +437,7 @@ fn delete_entry(i: usize) {
     DICT.with(|d| {
         if let Some(st) = d.borrow_mut().as_mut() {
             st.words = words;
-            st.status = format!("「{}」({}) を消しました", target.1, target.0);
+            st.status = format!("「{}」（{}）を消しました", target.1, target.0);
             st.hover = None;
         }
     });

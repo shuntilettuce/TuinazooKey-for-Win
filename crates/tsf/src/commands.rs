@@ -93,7 +93,7 @@ pub fn run(name: &str) {
         "言い換え" | "文章の書き換え" | "続きを書く" | "いい感じ変換" if !crate::ai::enabled() => crate::maki::say("設定でAIバックエンドをオンにしてね"),
         "言い換え" | "文章の書き換え" => crate::service::maki_action("言い換え"),
         "続きを書く" => crate::service::maki_action("続きを書く"),
-        "いい感じ変換" => crate::maki::say("変換中に押してね"),
+        "いい感じ変換" => crate::maki::say("変換中に押してください"),
         "絵文字" => crate::emojipick::toggle(crate::service::caret_anchor()),
         "手書き" => crate::canvas::toggle(),
         "虎の巻" => crate::toranomaki::toggle(),

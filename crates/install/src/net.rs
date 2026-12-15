@@ -155,7 +155,7 @@ fn get(url: &str, mut f: impl FnMut(&[u8]) -> bool) -> Result<(), String> {
 /// 文字として取る (更新の表)。
 pub fn get_text(url: &str) -> Result<String, String> {
     if !url.starts_with("http") {
-        return std::fs::read_to_string(url).map_err(|e| format!("読めません: {e}"));
+        return std::fs::read_to_string(url).map_err(|e| format!("読めません：{e}"));
     }
     let mut out = Vec::new();
     get(url, |b| {
@@ -168,21 +168,21 @@ pub fn get_text(url: &str) -> Result<String, String> {
 /// ファイルとして取る。取った量の合計を返す。
 pub fn get_file(url: &str, dst: &Path, mut progress: impl FnMut(u64)) -> Result<u64, String> {
     if let Some(d) = dst.parent() {
-        std::fs::create_dir_all(d).map_err(|e| format!("保存先を作れません: {e}"))?;
+        std::fs::create_dir_all(d).map_err(|e| format!("保存先を作れません：{e}"))?;
     }
     if !url.starts_with("http") {
-        std::fs::copy(url, dst).map_err(|e| format!("写せません: {e}"))?;
+        std::fs::copy(url, dst).map_err(|e| format!("写せません：{e}"))?;
         let n = std::fs::metadata(dst).map(|m| m.len()).unwrap_or(0);
         progress(n);
         return Ok(n);
     }
-    let mut file = std::fs::File::create(dst).map_err(|e| format!("保存先を作れません: {e}"))?;
+    let mut file = std::fs::File::create(dst).map_err(|e| format!("保存先を作れません：{e}"))?;
     let mut total = 0u64;
     let mut err = None;
     let r = get(url, |b| {
         use std::io::Write;
         if let Err(e) = file.write_all(b) {
-            err = Some(format!("書き込めません: {e}"));
+            err = Some(format!("書き込めません：{e}"));
             return false;
         }
         total += b.len() as u64;

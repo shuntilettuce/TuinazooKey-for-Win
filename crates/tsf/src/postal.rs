@@ -100,7 +100,7 @@ fn fetch() -> Result<usize, String> {
     }
     let _ = std::fs::remove_dir_all(&dir);
     if n == 0 {
-        return Err(format!("データを読み取れませんでした（CSV {} バイト）。ダウンロードをやり直してください", bytes.len()));
+        return Err(format!("データを読み取れませんでした（CSV{}バイト）。ダウンロードをやり直してください", bytes.len()));
     }
     let _ = std::fs::create_dir_all(crate::shared::user_dir());
     std::fs::write(user_path(), out).map_err(|_| "保存先が見つかりませんでした".to_string())?;

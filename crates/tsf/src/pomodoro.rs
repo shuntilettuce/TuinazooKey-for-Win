@@ -137,7 +137,7 @@ fn advance() {
     cue(if all_done { crate::sound::Cue::PomoComplete } else { crate::sound::Cue::PomoChange });
     let text = match (prev, next) {
         (Phase::Long, _) => "全部のセットが終わったで！ おつかれさま〜".to_string(),
-        (Phase::Focus, _) => format!("集中おわり！ おつかれさま（今日 {} 回目）", bump_today()),
+        (Phase::Focus, _) => format!("集中おわり！ おつかれさま（今日{}回目）", bump_today()),
         _ => "休憩おわり！ 次いくで〜".to_string(),
     };
     announce(&text);
@@ -309,7 +309,7 @@ fn cue(c: crate::sound::Cue) {
 fn set_paused(paused: bool) {
     cue(crate::sound::Cue::PomoPing);
     if let Some((rem, ..)) = status() {
-        announce(&format!("ポモドーロ：{}（残り {}）", if paused { "一時停止" } else { "再開" }, mmss(rem)));
+        announce(&format!("ポモドーロ：{}（残り{}）", if paused { "一時停止" } else { "再開" }, mmss(rem)));
     }
     POMO.with(|p| {
         if let Some(st) = p.borrow_mut().as_mut() {
@@ -356,7 +356,7 @@ pub fn toggle() {
     });
     cue(crate::sound::Cue::PomoPing);
     crate::maki::show_idle();
-    announce(&format!("ポモドーロ開始！ 集中 {} 分（終わりは {}）", total / 60, end_at(total)));
+    announce(&format!("ポモドーロ開始！ 集中{}分（終わりは{}）", total / 60, end_at(total)));
     crate::diag(&format!("pomodoro started remaining={}", total));
 }
 

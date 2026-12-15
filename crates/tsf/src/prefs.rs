@@ -186,7 +186,7 @@ const TABS: &[Tab] = &[
                     t("ライブ変換を有効化", "live", true),
                     t("予測変換を有効化", "prediction", true),
                     r("変換プロフィール", Ctl::Field { key: "profile", hint: "例：田中太郎/高校生", def: "", secret: false }),
-                    note("shuntelligenceはあなたのプロフィールを文脈として考慮した変換を行うことができます。名前や仕事、趣味などを入力すると、それに合わせた変換が出やすくなります。（実験的な機能のため、精度が不十分な場合があります）"),
+                    note("shuntelligenceはあなたのプロフィールを文脈として考慮した変換ができます。名前や仕事、趣味などを入力すると、それに合わせた変換が出やすくなります。（実験的な機能のため、精度が不十分な場合があります）"),
                     r("変換モデル", Ctl::Popup { key: "model", def: "standard", opts: MODEL_OPTS }),
                     r("誤字訂正", Ctl::Popup { key: "typo_fix", def: "1", opts: &[("オフ", "0"), ("候補", "1"), ("置換", "2")] }),
                     note("候補：打ち間違いを直した語を「もしかして」の候補に出します。置換：ライブ変換と変換の結果を直した形にします。"),
@@ -239,7 +239,7 @@ const TABS: &[Tab] = &[
                     t("シソーラス候補を表示する（日本語WordNet）", "show_synonyms", false),
                     t("英語変換候補を表示する（WordNet＋JMdict）", "show_english", false),
                     Row { label: "記号・数字", ctl: Ctl::Sub, indent: false, dep: None, when: None },
-                    t("英字・ギリシャ文字の候補を表示する（「おー」で ο／Ο など）", "show_letters", true),
+                    t("英字・ギリシャ文字の候補を表示する（「おー」でο／Οなど）", "show_letters", true),
                     t("数字の表記バリエーション候補を表示する（漢数字・大字・ローマ数字）", "show_numbers", true),
                     t("計算・単位換算の候補を表示する（式だけを打ったとき、結果を候補に出す）", "show_calc", true),
                     Row { label: "絵文字・顔文字", ctl: Ctl::Sub, indent: false, dep: None, when: None },
@@ -255,7 +255,7 @@ const TABS: &[Tab] = &[
                 name: "候補の見せ方",
                 rows: &[
                     t("候補の意味を辞書で表示する（TuinazooKeyの辞書と連携）", "show_meaning", true),
-                    note("変換中に候補を選んで少し止まると、候補ウインドウの横に意味を表示します。引く辞書は同梱の辞書で、端末の外へは送りません。"),
+                    note("変換中に候補を選んで少し止まると、候補ウィンドウの横に意味を表示します。引く辞書は同梱の辞書で、端末の外へは送りません。"),
                     t("意味パネル表示中、→キーでもパネルへ移動する（オフにすると→は文節操作のまま）", "dict_arrow", true),
                     note("オフにすると、パネルへの移動はCtrl+Fだけになります。→キーを文節の移動や伸縮に使いたいときにどうぞ。"),
                     t("意味パネル表示中、Ctrl+Fでもパネルへ移動する（オフにするとCtrl+Fは文節移動のまま）", "dict_ctrlf", true),
@@ -277,7 +277,7 @@ const TABS: &[Tab] = &[
                 rows: &[
                     t("巻物モニターを表示する（実験的）", "maki_monitor", true),
                     t("巻物モニター：効果音を鳴らす（広げる音・消える音・ボタンの音・パネルを閉じる音）", "maki_sound", true),
-                    r("音の大きさ (0は無音、100が元の大きさ)", Ctl::Stepper { key: "sound_volume", def: 100, min: 0, max: 100, step: 5, unit: "", scale: 1 }),
+                    r("音の大きさ（0は無音、100が元の大きさ）", Ctl::Stepper { key: "sound_volume", def: 100, min: 0, max: 100, step: 5, unit: "", scale: 1 }),
                     t("巻物モニター：パスワード入力中は隠す", "maki_secure", false),
                     t("巻物を画面の中央に表示する（カーソルの位置によらない）", "maki_center", false),
                     t("巻物モニター：巻物を消さない（自分で消すまで表示し続ける）", "maki_keep", false),
@@ -341,7 +341,7 @@ const TABS: &[Tab] = &[
                     t("休憩と集中を自動でつなげる（自動継続）", "pomo_auto", false),
                     t("区切りの合図（声・チャイム）を鳴らす", "pomo_sound", true),
                     t("区切りを全画面の告知でも知らせる", "pomo_fullscreen", false),
-                    t("開始・区切りの知らせをWindowsの通知にも出す", "pomo_notify", false),
+                    t("開始・区切りの知らせをWindowsの通知にも表示する", "pomo_notify", false),
                     t("巻物モニターにポモドーロを表示する（オフの間は、タイマーが動いている時だけ表示）", "pomo_show", true),
                     note("合図はこのプログラムが作るチャイムです。Mac版の声ファイルには対応していません。開始はCtrl+Shift+2、巻物のトマトのボタン、入力メニューから。"),
                 ],
@@ -648,7 +648,7 @@ fn paint_with(st: &mut Prefs, f: &Fonts, pen: &Pen, vw: f32, vh: f32) {
         let preset_lines: Vec<String> = if sec.rows.iter().any(|r| matches!(r.ctl, Ctl::PresetInfo)) {
             let pick = st.preset.and_then(|i| tzk_core::preset::PRESETS.get(i)).or_else(crate::shared::current_preset);
             let now = crate::shared::current_preset().map(|p| p.name.to_string()).unwrap_or_else(|| "カスタム".into());
-            vec![format!("現在の組み合わせ：  {}", now), pick.map(|p| p.about.to_string()).unwrap_or_default(), String::new()]
+            vec![format!("現在の組み合わせ：{}", now), pick.map(|p| p.about.to_string()).unwrap_or_default(), String::new()]
         } else {
             Vec::new()
         };
@@ -791,7 +791,7 @@ fn paint_with(st: &mut Prefs, f: &Fonts, pen: &Pen, vw: f32, vh: f32) {
                 Ctl::Field { key, hint, def, secret } => {
                     pen.text(row.label, &f.label, tx + if secret { 10.0 } else { 0.0 }, mid - 9.5, 200.0, ink);
                     let v = crate::settings::get(key).filter(|v| !v.is_empty()).unwrap_or_else(|| if def.is_empty() { String::new() } else { crate::ai::default_of(key).to_string() });
-                    let hint = if key == "ai_model" { if crate::settings::get("ai_backend").as_deref() == Some("opencode_go") { "例: deepseek-v4.1-flash" } else { hint } } else { hint };
+                    let hint = if key == "ai_model" { if crate::settings::get("ai_backend").as_deref() == Some("opencode_go") { "例：deepseek-v4.1-flash" } else { hint } } else { hint };
                     let area = rect(lx + 200.0, mid - 12.0, rx, mid + 12.0);
                     if st.editing.map(|(_, k)| k != key).unwrap_or(true) {
                         let (shown_v, c) = if v.is_empty() { (hint.to_string(), 0xb0b0b0) } else if secret { ("●".repeat(v.chars().count().min(10)), INK) } else { (v.clone(), INK) };
@@ -1009,7 +1009,7 @@ fn apply_preset() {
     let pick = P.with(|p| p.borrow().as_ref().and_then(|st| st.preset));
     if let Some(p) = pick.and_then(|i| tzk_core::preset::PRESETS.get(i)) {
         crate::shared::apply_preset(p);
-        status(&format!("{} にしました", p.name));
+        status(&format!("{}にしました", p.name));
     }
     P.with(|p| {
         if let Some(st) = p.borrow_mut().as_mut() {
@@ -1038,7 +1038,7 @@ fn action(id: u32) {
             if !p.exists() {
                 let _ = std::fs::write(
                     &p,
-                    "# 自分の顔文字を書くファイルです。\n# 1行に、読み（ひらがな）と顔文字をタブで区切って書きます。\n# 顔文字はタブ区切りで複数並べられます。# で始まる行は無視されます。\n# 変更の反映には、TuinazooKeyの再起動（Windowsのサインインし直しなど）が要ります。\n# 例（行頭の # を外すと有効になります）:\n# にこにこ\t(*^_^*)\t(^_^)\n",
+                    "# 自分の顔文字を書くファイルです。\n# 1行に読み（ひらがな）と顔文字をタブで区切って書きます。\n# 顔文字はタブ区切りで複数並べられます。#で始まる行は無視されます。\n# 変更の反映にはTuinazooKeyの再起動（Windowsのサインインし直しなど）が要ります。\n# 例（行頭の#を外すと有効になります）：\n# にこにこ\t(*^_^*)\t(^_^)\n",
                 );
             }
             open_path(&p);
@@ -1050,7 +1050,7 @@ fn action(id: u32) {
         A_TEXTDEF => crate::textproc::open_definitions(),
         A_SYSDICT_LOAD => match pick_file() {
             Some(p) => match crate::shared::import_system_dict(&p) {
-                Some(n) => status(&format!("読み込みに成功しました / {n}件")),
+                Some(n) => status(&format!("読み込みました（{n}件）")),
                 None => status("有効な単語が見つかりませんでした"),
             },
             None => status("読み込みをキャンセルしました"),
@@ -1076,7 +1076,7 @@ fn action(id: u32) {
             let was = P.with(|p| p.borrow().as_ref().map(armed).unwrap_or(false));
             if was {
                 let ok = crate::shared::clear_learning();
-                status(if ok { "学習を消しました (history.tsv.bakに控え)" } else { "学習を消せませんでした" });
+                status(if ok { "学習を消しました（history.tsv.bakに控え）" } else { "学習を消せませんでした" });
                 P.with(|p| {
                     if let Some(st) = p.borrow_mut().as_mut() {
                         st.armed = None;
@@ -1281,7 +1281,7 @@ fn pick_file() -> Option<std::path::PathBuf> {
     let owner = P.with(|p| p.borrow().as_ref().map(|s| s.hwnd)).unwrap_or_default();
     let mut buf = [0u16; 1024];
     let filter: Vec<u16> = "テキスト (*.txt)\0*.txt\0すべてのファイル\0*.*\0\0".encode_utf16().collect();
-    let title: Vec<u16> = "Microsoft IMEのユーザー辞書を書き出したテキストを選択\0".encode_utf16().collect();
+    let title: Vec<u16> = "Microsoft IMEのユーザ辞書を書き出したテキストを選択\0".encode_utf16().collect();
     let mut ofn = OPENFILENAMEW {
         lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
         hwndOwner: owner,

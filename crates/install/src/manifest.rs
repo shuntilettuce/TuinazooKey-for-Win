@@ -76,16 +76,16 @@ impl Manifest {
         }
         // 版名・ファイル名・zip の名前はそのままフォルダの名前とパスになる。置き場所の外を指せないようにする
         if !safe_version(&m.version) {
-            return Err(format!("更新の表の版名が正しくない: {}", m.version));
+            return Err(format!("更新の表の版名が正しくない：{}", m.version));
         }
         if let Some(z) = &m.zip {
             if !safe_name(z) {
-                return Err(format!("更新の表の zip の名前が正しくない: {z}"));
+                return Err(format!("更新の表の zip の名前が正しくない：{z}"));
             }
         }
         for e in &m.files {
             if !safe_rel_path(&e.path) {
-                return Err(format!("更新の表のファイルの場所が正しくない: {}", e.path));
+                return Err(format!("更新の表のファイルの場所が正しくない：{}", e.path));
             }
         }
         Ok(m)
@@ -107,7 +107,7 @@ impl Manifest {
 
     pub fn write(&self) -> String {
         let mut s = String::new();
-        s.push_str("# TuinazooKey 更新の表 (TAB区切り)\n");
+        s.push_str("# TuinazooKey 更新の表（TAB区切り）\n");
         s.push_str(&format!("version\t{}\n", self.version));
         s.push_str(&format!("base\t{}\n", self.base));
         s.push_str(&format!("page\t{}\n", self.page));

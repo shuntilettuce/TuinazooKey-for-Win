@@ -83,7 +83,7 @@ fn install(quiet: bool) -> Result<(), String> {
     let src = here();
     for need in ["tuinazookey.dll", "x86/tuinazookey.dll", "tuinazookey-host.exe", "assets/kkc_lex_clean.bin", "data"] {
         if !src.join(need).exists() {
-            return Err(format!("{} が見つかりません。配布の一式を展開したフォルダで実行してください。", src.join(need).display()));
+            return Err(format!("{}が見つかりません。配布の一式を展開したフォルダで実行してください。", src.join(need).display()));
         }
     }
     let dst = tzk_install::version_dir(VERSION);
@@ -105,7 +105,7 @@ fn install(quiet: bool) -> Result<(), String> {
     if !tip_registered() {
         match run_elevated(&std::env::current_exe().map_err(|e| e.to_string())?, &format!("--register-tip \"{}\"", dst.display())) {
             Some(0) => log("register-tip: 登録した"),
-            Some(c) => return Err(format!("入力方式の登録に失敗しました (終了コード {c})")),
+            Some(c) => return Err(format!("入力方式の登録ができませんでした（終了コード{c}）")),
             None => return Err("入力方式の登録には管理者の許可が要ります。".into()),
         }
     }
@@ -117,12 +117,12 @@ fn install(quiet: bool) -> Result<(), String> {
 
     if !quiet {
         let mut m = format!(
-            "インストールしました (v{VERSION})。\n\n{d}\n\nWin + Space で「TuinazooKey」を選べます。すでに開いているアプリは、開き直すと新しい版になります。\n\n設定と学習は {u} に入っています。",
+            "インストールしました（v{VERSION}）。\n\n{d}\n\nWin + Spaceで「TuinazooKey」を選べます。すでに開いているアプリは、開き直すと新しい版になります。\n\n設定と学習は{u}に入っています。",
             d = dst.display(),
             u = tzk_install::user_dir().display()
         );
         if legacy_install().is_some() {
-            m.push_str("\n\n以前の版 (Program Files) を消せませんでした。いまの版はそちらを使いません。");
+            m.push_str("\n\n以前の版（Program Files）を消せませんでした。いまの版はそちらを使いません。");
         }
         message(&m, false);
     }
@@ -230,7 +230,7 @@ fn register_tip(dir: &Path) -> Result<(), String> {
     for (reg, dll) in [(sys.join(r"System32\regsvr32.exe"), dir.join("tuinazookey.dll")), (sys.join(r"SysWOW64\regsvr32.exe"), dir.join(r"x86\tuinazookey.dll"))] {
         let st = std::process::Command::new(&reg).arg("/s").arg(&dll).status().map_err(|e| e.to_string())?;
         if !st.success() {
-            return Err(format!("{} の登録に失敗しました ({st})", dll.display()));
+            return Err(format!("{}の登録ができませんでした（{st}）", dll.display()));
         }
     }
     Ok(())

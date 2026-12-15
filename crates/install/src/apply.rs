@@ -35,7 +35,7 @@ pub fn apply(m: &Manifest, current: &Path, p: &Progress) -> Result<(), String> {
     }
     let tmp = crate::app_dir().join(format!("{}.tmp", m.version));
     crate::remove_tree(&tmp);
-    std::fs::create_dir_all(&tmp).map_err(|e| format!("置き場所を作れません: {e}"))?;
+    std::fs::create_dir_all(&tmp).map_err(|e| format!("置き場所を作れません：{e}"))?;
 
     // 変わったファイルのzipを落として、SHA-256を確かめて展開する
     if let Some(_) = &m.zip {
@@ -101,7 +101,7 @@ pub fn apply(m: &Manifest, current: &Path, p: &Progress) -> Result<(), String> {
     crate::self_test(&tmp.join(&dll), &m.version)?;
 
     crate::remove_tree(&target);
-    std::fs::rename(&tmp, &target).map_err(|e| format!("新しい版を置けません: {e}"))?;
+    std::fs::rename(&tmp, &target).map_err(|e| format!("新しい版を置けません：{e}"))?;
 
     p.text("登録を切り替えています...");
     crate::set_install(&target.join("tuinazookey.dll"), &target.join("x86").join("tuinazookey.dll"))?;

@@ -55,15 +55,15 @@ pub const PRESETS: [Preset; 18] = [
         name: "TuinazooKey標準",
         table: Keep,
         punct_commit: Some(false),
-        about: "ライブ変換と文脈の変換を使い、句読点では区切らない。ローマ字の表は変えない。",
+        about: "ライブ変換と文脈変換を使い、句読点では区切りません。ローマ字テーブルは変更しません。",
         ..BASE
     },
-    Preset { id: "azookey", name: "azooKey風", typo: false, about: "本家azooKeyの既定。標準のローマ字で、もしかして候補を出さない。", ..BASE },
+    Preset { id: "azookey", name: "azooKey風", typo: false, about: "本家azooKeyの既定。標準ローマ字で、もしかして候補を出しません。", ..BASE },
     Preset {
         id: "google",
         name: "Google日本語入力風",
         table: Named("mozc"),
-        about: "ライブ変換を使い、学習を強めにする。ローマ字の表はMozcの公開の表。",
+        about: "ライブ変換を使い、学習を強めにします。ローマ字テーブルはMozcの公開テーブルです。",
         ..BASE
     },
     Preset {
@@ -71,17 +71,17 @@ pub const PRESETS: [Preset; 18] = [
         name: "MS-IME風",
         table: Named("msime"),
         live: false,
-        about: "ライブ変換を使わず、スペースで変換する。ローマ字の表は「日本語IME 2010ローマ字・かな対応表」にkwa→くぁ を足したもの。",
+        about: "ライブ変換を使わず、スペースで変換します。ローマ字テーブルは「日本語IME 2010ローマ字・かな対応表」にkwa→くぁ を足したものです。",
         ..BASE
     },
-    Preset { id: "mac", name: "Mac日本語入力風", table: Named("mac"), about: "ライブ変換を使う。ローマ字の表はmacOSの純正の規則。", ..BASE },
+    Preset { id: "mac", name: "Mac日本語入力風", table: Named("mac"), about: "ライブ変換を使います。ローマ字テーブルはmacOSの純正のルールです。", ..BASE },
     Preset {
         id: "kotoeri",
         name: "ことえり風",
         table: Named("kotoeri"),
         live: false,
         typo: false,
-        about: "ライブ変換も直しもない素朴な変換。ローマ字の表は、かわせみver.1の「ことえりタイプ」。",
+        about: "ライブ変換も直しもない素朴な変換です。ローマ字テーブルは、かわせみver.1の「ことえりタイプ」です。",
         ..BASE
     },
     Preset {
@@ -90,7 +90,7 @@ pub const PRESETS: [Preset; 18] = [
         table: Named("atok"),
         live: false,
         atok_keys: true,
-        about: "ライブ変換を使わない。矢印で文節の長さを変え、Shift+矢印で文節を移る。ローマ字の表はATOK12の対応表 (ye→いぇ は現行のATOKに合わせた)。",
+        about: "ライブ変換を使いません。矢印キーで文節の長さを変え、Shift＋矢印キーで文節を移ります。ローマ字テーブルはATOK12の対応表（ye→いぇ は現行のATOKに合わせた）。",
         ..BASE
     },
     Preset {
@@ -99,7 +99,7 @@ pub const PRESETS: [Preset; 18] = [
         table: Named("kawasemi"),
         live: false,
         typo: false,
-        about: "辞書の変換が中心の軽い設定。ローマ字の表は、かわせみver.1の「標準タイプ」(nnで「ん」)。",
+        about: "辞書の変換が中心の軽い設定です。ローマ字テーブルは、かわせみver.1の「標準タイプ」（nnで「ん」）。",
         ..BASE
     },
     Preset {
@@ -107,14 +107,14 @@ pub const PRESETS: [Preset; 18] = [
         name: "EGBRIDGE風",
         table: Named("egbridge"),
         live: false,
-        about: "ライブ変換なしで、辞書と学習を中心にする。ローマ字の表は、かわせみver.1の「EGBRIDGE11タイプ」。",
+        about: "ライブ変換なしで、辞書と学習を中心にします。ローマ字テーブルは、かわせみver.1の「EGBRIDGE11タイプ」です。",
         ..BASE
     },
     Preset {
         id: "copilot",
         name: "Copilot Keyboard風",
         table: Named("msime"),
-        about: "ライブ変換と文脈の変換を全部使う。ローマ字の規則はMS-IMEと同じ。変換はこのPCの中で終わる。",
+        about: "ライブ変換と文脈変換を全部使います。ローマ字テーブルはMS-IMEと同じです。変換はこのPCの中で終わります。",
         ..BASE
     },
     Preset {
@@ -122,26 +122,26 @@ pub const PRESETS: [Preset; 18] = [
         name: "Mozc風",
         table: Named("mozc"),
         live: false,
-        about: "Mozcの空気。ローマ字の表はMozcの公開の表。",
+        about: "Mozcの空気です。ローマ字テーブルはMozcの公開テーブルです。",
         ..BASE
     },
-    Preset { id: "azik", name: "純正AZIK風", table: Named("azik"), about: "純正のAZIKの表。TUINAZIKとは割り当てが一部違う。", ..BASE },
+    Preset { id: "azik", name: "純正AZIK風", table: Named("azik"), about: "純正のAZIKテーブルです。TUINAZIKとは割り当てが一部異なります。", ..BASE },
     Preset {
         id: "act",
         name: "ACT風",
         table: Named("act"),
         dvorak: true,
-        about: "Dvorak配列の拡張ローマ字ACT (701規則)。QWERTYのキーボードではDvorakとして読み替える。",
+        about: "Dvorak配列の拡張ローマ字ACT（701規則）です。QWERTYのキーボードではDvorakとして読み替えます。",
         ..BASE
     },
-    Preset { id: "iwnn", name: "iWnn IME風", about: "文脈の読み取りを強め、絵文字・顔文字の候補も出す。標準のローマ字。", ..BASE },
+    Preset { id: "iwnn", name: "iWnn IME風", about: "文脈の読み取りを強め、絵文字・顔文字の候補も出します。標準ローマ字です。", ..BASE },
     Preset {
         id: "ajax",
         name: "Ajax IME風",
         live: false,
         learn: false,
         emoji: false,
-        about: "学習せず、絵文字・顔文字の候補も出さない質素な組み合わせ。標準のローマ字 (原典の表は利用条件の都合で入れていない)。",
+        about: "学習せず、絵文字・顔文字の候補も出さない質素な組み合わせです。標準ローマ字です（原典のテーブルは利用条件の都合で入れていません）。",
         ..BASE
     },
     Preset {
@@ -149,7 +149,7 @@ pub const PRESETS: [Preset; 18] = [
         name: "ddskk風",
         live: false,
         predict: false,
-        about: "ライブ変換も予測もない素の変換。大文字で送り仮名を示すSKKの入力方式そのものは再現しない。",
+        about: "ライブ変換も予測もない素の変換です。大文字で送り仮名を示すSKKの入力方式そのものは再現しません。",
         ..BASE
     },
     Preset {
@@ -159,7 +159,7 @@ pub const PRESETS: [Preset; 18] = [
         live: false,
         typo: false,
         emoji: false,
-        about: "ライブ変換も直しもなく、絵文字・顔文字も出さない骨太な変換。ローマ字の表は、かわせみver.1の「VJEタイプ」(ca→か・ci→し・cu→きゅ)。",
+        about: "ライブ変換も直しもなく、絵文字・顔文字も出さない骨太な変換です。ローマ字テーブルは、かわせみver.1の「VJEタイプ」（ca→か・ci→し・cu→きゅ）です。",
         ..BASE
     },
     Preset {
@@ -169,7 +169,7 @@ pub const PRESETS: [Preset; 18] = [
         learn: false,
         typo: false,
         emoji: false,
-        about: "学習すらしない。もしかして候補も絵文字・顔文字もない、変換だけの組み合わせ。",
+        about: "学習すらしません。もしかして候補も絵文字・顔文字もない、変換だけの組み合わせです。",
         ..BASE
     },
 ];

@@ -146,13 +146,13 @@ fn get_sz(root: HKEY, path: &str, name: Option<&str>) -> Option<String> {
 }
 
 pub fn set_sz(root: HKEY, path: &str, name: Option<&str>, value: &str) -> Result<(), String> {
-    let key = open_key(root, path, true).ok_or_else(|| format!("レジストリを開けませんでした: {path}"))?;
+    let key = open_key(root, path, true).ok_or_else(|| format!("レジストリを開けませんでした：{path}"))?;
     let v = wide(value);
     let bytes = unsafe { std::slice::from_raw_parts(v.as_ptr() as *const u8, v.len() * 2) };
     let n = name.map(wide);
     let r = unsafe { RegSetValueExW(key, n.as_ref().map(|x| PCWSTR(x.as_ptr())).unwrap_or(PCWSTR::null()), 0, REG_SZ, Some(bytes)) };
     let _ = unsafe { RegCloseKey(key) };
-    r.ok().map_err(|e| format!("レジストリに書けませんでした: {e}"))
+    r.ok().map_err(|e| format!("レジストリに書けませんでした：{e}"))
 }
 
 fn delete_tree(root: HKEY, path: &str) {
@@ -412,7 +412,7 @@ pub fn newer(a: &str, b: &str) -> bool {
 pub fn self_test(dll: &Path, want: &str) -> Result<(), String> {
     type VerFn = unsafe extern "system" fn(*mut u16, i32) -> i32;
     unsafe {
-        let h = windows::Win32::System::LibraryLoader::LoadLibraryW(&HSTRING::from(dll.as_os_str())).map_err(|e| format!("新しいDLLを読み込めません: {e}"))?;
+        let h = windows::Win32::System::LibraryLoader::LoadLibraryW(&HSTRING::from(dll.as_os_str())).map_err(|e| format!("新しいDLLを読み込めません：{e}"))?;
         let p = windows::Win32::System::LibraryLoader::GetProcAddress(h, windows::core::s!("TzkVersionString"));
         let Some(p) = p else {
             let _ = windows::Win32::Foundation::FreeLibrary(h);
@@ -427,7 +427,7 @@ pub fn self_test(dll: &Path, want: &str) -> Result<(), String> {
         }
         let got = String::from_utf16_lossy(&buf[..(n as usize).min(buf.len())]);
         if got.trim() != want {
-            return Err(format!("新しいDLLの版が {} でした ({} を期待)", got.trim(), want));
+            return Err(format!("新しいDLLの版が {} でした（{} を期待）", got.trim(), want));
         }
     }
     Ok(())
