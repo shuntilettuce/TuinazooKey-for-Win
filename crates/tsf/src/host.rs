@@ -22,6 +22,7 @@ pub fn run() -> ! {
         std::process::exit(0);
     };
     shared::log(&format!("host: start pid={} pipe={name}", std::process::id()));
+    tzk_install::cleanup_download();
     shared::warm_up();
     let raw = first.0 as isize;
     std::thread::spawn(move || listen(name, windows::Win32::Foundation::HANDLE(raw as _)));

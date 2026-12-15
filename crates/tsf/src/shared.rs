@@ -54,6 +54,13 @@ pub fn log(msg: &str) {
     }
     use std::io::Write;
     let p = std::env::temp_dir().join("tuinazookey.log");
+    // 10MBを超えたら作り直す (調べる印のファイルを置いたままでも溜まり続けないように)
+    static CHECKED: OnceLock<()> = OnceLock::new();
+    CHECKED.get_or_init(|| {
+        if std::fs::metadata(&p).map(|m| m.len() > 10 << 20).unwrap_or(false) {
+            let _ = std::fs::remove_file(&p);
+        }
+    });
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(p) {
         let _ = writeln!(f, "[{}] {}", std::process::id(), msg);
     }

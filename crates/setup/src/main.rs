@@ -43,6 +43,9 @@ fn main() {
 fn log(s: &str) {
     use std::io::Write;
     let p = std::env::temp_dir().join("tuinazookey-setup.log");
+    if std::fs::metadata(&p).map(|m| m.len() > 256 << 10).unwrap_or(false) {
+        let _ = std::fs::remove_file(&p);
+    }
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(p) {
         let _ = writeln!(f, "[{}] {s}", std::process::id());
     }

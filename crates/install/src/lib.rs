@@ -444,3 +444,18 @@ pub fn message(text: &str, error: bool) {
 
 
 
+
+/// 更新で落とした配布の一式 (app\download) を消す。インストーラーがそこから動くので、
+/// 落としてから1時間たった物だけ (入れている途中の物は消さない)。
+pub fn cleanup_download() {
+    let d = app_dir().join("download");
+    let old = std::fs::metadata(&d)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+        .map(|e| e.as_secs() > 3600)
+        .unwrap_or(false);
+    if old {
+        remove_tree(&d);
+    }
+}
