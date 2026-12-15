@@ -673,12 +673,8 @@ impl TextService {
         if let Some(caret) = sub_range(ec, &r, view.caret, 0) {
             set_caret(ctx, ec, &caret);
         }
-        // 候補ウィンドウの位置
-        let mut rect = RECT::default();
-        if let (Ok(v), Some(a)) = (ctx.GetActiveView(), sub_range(ec, &r, view.anchor, 1)) {
-            let mut clipped = BOOL(0);
-            let _ = v.GetTextExt(ec, &a, &mut rect, &mut clipped);
-        }
+        // 候補ウィンドウの位置。取れなければ代わりの位置にし、少し後に取り直す (配置待ちのアプリ)
+        let (rect, _) = anchor_rect(ctx, ec, &r, view.anchor, true);
         candwin::set_vertical(vertical_at(ctx, ec, &r));
         Ok(Some(rect))
     }
@@ -697,6 +693,98 @@ impl TextService {
         st.composition = None;
         st.reconvert_backup = None;
         candwin::hide();
+    }
+}
+
+/// 文節の頭 1 字の画面の矩形。GetTextExt で取れない時は caretpos の代わりの位置。
+/// retry なら、取れなかった時に 30ms ごとに最大 20 回取り直す (TS_E_NOLAYOUT を返すアプリ)。
+unsafe fn anchor_rect(ctx: &ITfContext, ec: u32, r: &ITfRange, at: usize, retry: bool) -> (RECT, bool) {
+    use crate::caretpos;
+    let Ok(v) = ctx.GetActiveView() else { return (RECT::default(), false) };
+    let hwnd = v.GetWnd().unwrap_or_default();
+    let mut rect = RECT::default();
+    let mut ok = false;
+    if let Some(a) = sub_range(ec, r, at, 1).or_else(|| sub_range(ec, r, at, 0)) {
+        let mut clipped = BOOL(0);
+        ok = v.GetTextExt(ec, &a, &mut rect, &mut clipped).is_ok() && caretpos::usable(&rect);
+    }
+    if ok {
+        caretpos::remember(hwnd, rect);
+        candwin::hold(false);
+        pos_retry::stop();
+        return (rect, true);
+    }
+    if retry {
+        // この窓でまだ一度も位置が取れていなければ、取れるまで候補ウィンドウを出さない
+        candwin::hold(!caretpos::known(hwnd));
+        pos_retry::start(at);
+    }
+    (caretpos::fallback(hwnd).unwrap_or_default(), false)
+}
+
+/// 位置をすぐ教えないアプリ (Discord phoenix・Firefox) で、少し待って取り直す。
+mod pos_retry {
+    use super::*;
+    use std::cell::Cell;
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
+    thread_local! {
+        static LEFT: Cell<u32> = const { Cell::new(0) };
+        static AT: Cell<usize> = const { Cell::new(0) };
+        static TIMER: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// 取り直しを予約する。1 打につき 20 回まで
+    pub fn start(at: usize) {
+        AT.set(at);
+        if TIMER.get() != 0 {
+            return;
+        }
+        LEFT.set(20);
+        TIMER.set(unsafe { SetTimer(None, 0, 30, Some(tick)) });
+    }
+
+    pub fn stop() {
+        LEFT.set(0);
+        let t = TIMER.replace(0);
+        if t != 0 {
+            unsafe {
+                let _ = KillTimer(None, t);
+            }
+        }
+    }
+
+    unsafe extern "system" fn tick(_: HWND, _: u32, _: usize, _: u32) {
+        let n = LEFT.get();
+        if n == 0 {
+            return stop();
+        }
+        LEFT.set(n - 1);
+        let Some(me) = CURRENT.with(|c| c.borrow().clone()) else {
+            stop();
+            return candwin::reveal();
+        };
+        let (ctx, comp, tid) = {
+            let st = me.st.borrow();
+            (st.ctx.clone(), st.composition.clone(), st.tid)
+        };
+        let (Some(ctx), Some(comp)) = (ctx, comp) else { return stop() };
+        let at = AT.get();
+        let c2 = ctx.clone();
+        let _ = edit(&ctx, tid, false, move |ec| {
+            let r = comp.GetRange()?;
+            let (rect, got) = anchor_rect(&c2, ec, &r, at, false);
+            if got {
+                me.st.borrow_mut().last_anchor = Some(rect);
+                candwin::move_to(rect);
+            }
+            Ok(())
+        });
+        if LEFT.get() == 0 {
+            // 最後まで取れなかった。代わりの位置で出す
+            stop();
+            candwin::reveal();
+        }
     }
 }
 

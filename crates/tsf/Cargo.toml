@@ -44,6 +44,7 @@ features = [
     "Win32_Networking_WinHttp",
     "Win32_UI_Controls_Dialogs",
     "Win32_UI_Accessibility",
+    "Win32_UI_Input_Ime",
     "Win32_Security_Authorization",
     "Win32_System_Pipes",
     "Win32_System_DataExchange",

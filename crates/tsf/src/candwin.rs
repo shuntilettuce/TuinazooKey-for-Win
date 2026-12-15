@@ -368,7 +368,9 @@ pub fn show(view: &CandView, anchor: RECT, on_pick: Box<dyn Fn(usize)>) {
         }
         win.on_pick = Some(on_pick);
         win.on_page = None;
-        crate::ui::show_float(win.hwnd);
+        if !HOLD.get() {
+            crate::ui::show_float(win.hwnd);
+        }
         let now = view.items.get(view.sel).map(|c| c.text.clone());
         (before != now).then_some(win.hwnd)
     });
@@ -385,6 +387,7 @@ pub fn show(view: &CandView, anchor: RECT, on_pick: Box<dyn Fn(usize)>) {
 }
 
 pub fn hide() {
+    HOLD.set(false);
     WIN.with(|w| {
         if let Some(win) = w.borrow().as_ref() {
             unsafe {
@@ -745,5 +748,46 @@ fn badge_label(c: &tzk_core::compose::Cand) -> String {
         (true, true) => "学習".into(),
         (true, false) => format!("学習・{mark}"),
         _ => mark,
+    }
+}
+
+/// 出している候補ウィンドウを、新しい文字の位置に動かす (位置を取り直せた時)。
+pub fn move_to(anchor: RECT) {
+    let shown = WIN.with(|w| {
+        let mut g = w.borrow_mut();
+        match g.as_mut() {
+            Some(win) if anchor.right > anchor.left || anchor.bottom > anchor.top => {
+                win.anchor = anchor;
+                unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(win.hwnd).as_bool() }
+            }
+            _ => false,
+        }
+    });
+    if HOLD.get() {
+        reveal();
+    } else if shown {
+        redraw();
+    }
+}
+
+thread_local! {
+    /// 文字の位置が取れるまで、候補ウィンドウを出さずに待っている
+    static HOLD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// 位置が取れるまで出さない (true) / 待つのをやめる (false)。
+pub fn hold(on: bool) {
+    HOLD.set(on);
+}
+
+/// 待っていた候補ウィンドウを、いまの位置で出す。
+pub fn reveal() {
+    if !HOLD.replace(false) {
+        return;
+    }
+    let h = WIN.with(|w| w.borrow().as_ref().filter(|win| !win.view.items.is_empty()).map(|win| win.hwnd));
+    if let Some(h) = h {
+        crate::ui::show_float(h);
+        redraw();
     }
 }
