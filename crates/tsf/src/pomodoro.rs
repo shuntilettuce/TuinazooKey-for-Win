@@ -82,6 +82,9 @@ fn ensure() -> bool {
 
 /// 巻物に出す今の様子: (残りの秒, 終えた集中の数, 長い休みまでの数, 一時停止中か, 今の段階)。止まっていればNone。
 pub fn status() -> Option<(i64, u32, u32, bool, Phase)> {
+    if crate::makiremote::on() {
+        return crate::makiremote::query().pomo;
+    }
     POMO.with(|p| p.borrow().as_ref().filter(|s| s.running).map(|s| (s.remaining, s.done, sets(), s.paused, s.phase)))
 }
 
@@ -154,6 +157,10 @@ thread_local! {
 /// 区切りの全画面の告知 (Mac版の「区切りを全画面の告知でも知らせる」)。
 /// 画面いっぱいに薄暗い幕を敷き、真ん中に紙色の札で知らせる。5秒かクリックで消える。
 pub fn alert(text: &str) {
+    if crate::makiremote::on() {
+        crate::makiremote::call("pomo_alert", &[text]);
+        return;
+    }
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| unsafe {
         let wc = WNDCLASSW {
@@ -321,6 +328,10 @@ fn set_paused(paused: bool) {
 
 /// Ctrl+Shift+2・巻物の 🍅: 動いていなければ集中を始めて巻物に出す。動いていれば一時停止と再開を切り替える。
 pub fn toggle() {
+    if crate::makiremote::on() {
+        crate::makiremote::call("pomo_toggle", &[]);
+        return;
+    }
     if is_visible() {
         let paused = POMO.with(|p| p.borrow().as_ref().map(|s| s.paused).unwrap_or(false));
         set_paused(!paused);
@@ -351,6 +362,10 @@ pub fn toggle() {
 
 /// 止める。
 pub fn hide() {
+    if crate::makiremote::on() {
+        crate::makiremote::call("pomo_hide", &[]);
+        return;
+    }
     if is_visible() {
         cue(crate::sound::Cue::PomoPing);
         announce("ポモドーロを止めたよ");
@@ -369,6 +384,9 @@ pub fn hide() {
 
 /// 動いているか (一時停止中も含む)。
 pub fn is_visible() -> bool {
+    if crate::makiremote::on() {
+        return crate::makiremote::query().pomo_visible;
+    }
     status().is_some()
 }
 
@@ -388,6 +406,9 @@ pub fn test_press(i: usize) {
 }
 
 pub fn destroy() {
+    if crate::makiremote::on() {
+        return;
+    }
     POMO.with(|p| {
         if let Some(st) = p.borrow_mut().take() {
             unsafe {

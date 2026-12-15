@@ -262,3 +262,29 @@ impl Client {
         }
     }
 }
+
+impl Client {
+    /// 1通だけ送る (返事を待たない)。
+    pub fn send(&self, body: &[u8], ms: u32) -> bool {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(ms as u64);
+        let mut msg = Vec::with_capacity(body.len() + 4);
+        msg.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        msg.extend_from_slice(body);
+        self.exact(true, &mut msg, deadline)
+    }
+
+    /// 1通受け取る。ms を過ぎるか切れたら None。
+    pub fn recv(&self, ms: u32) -> Option<Vec<u8>> {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(ms as u64);
+        let mut len = [0u8; 4];
+        if !self.exact(false, &mut len, deadline) {
+            return None;
+        }
+        let n = u32::from_le_bytes(len) as usize;
+        if n > MAX_MSG {
+            return None;
+        }
+        let mut buf = vec![0u8; n];
+        self.exact(false, &mut buf, deadline).then_some(buf)
+    }
+}

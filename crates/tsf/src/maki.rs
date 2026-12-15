@@ -170,6 +170,8 @@ struct Anim {
     to_at: (i32, i32),
     /// 開く途中なら true (終わりに開いた形、false なら巻いた形)
     opening: bool,
+    /// 窓の倍率。開く途中に右端が画面の端に届いたら、その分だけ左へ滑らせるのに使う
+    dpi: f32,
 }
 
 struct Maki {
@@ -288,7 +290,7 @@ fn place(hwnd: HWND, rolled: bool) -> (i32, i32) {
     let (w, h) = size(rolled);
     let d = ui::dpi_of(hwnd);
     let (pw, ph) = (((w + CORD_W) * d) as i32, (h * d) as i32);
-    let anchor = crate::service::caret_anchor();
+    let anchor = crate::makiremote::anchor();
     let pt = anchor.map(|r| POINT { x: r.left, y: r.bottom }).unwrap_or_else(ui::cursor);
     let wa = ui::work_area(pt);
     if crate::settings::bool_of("maki_center", false) {
@@ -319,6 +321,10 @@ fn offset() -> (i64, i64) {
 
 /// 巻物：位置をデフォルトに戻す (Ctrl+Shift+1)。
 pub fn reset_position() {
+    if crate::makiremote::on() {
+        crate::makiremote::call("reset_pos", &[]);
+        return;
+    }
     crate::settings::set("maki_offset_x", "0");
     crate::settings::set("maki_offset_y", "0");
     if is_visible() {
@@ -347,6 +353,11 @@ fn geometry(st: &Maki) -> (f32, f32, (i32, i32), bool) {
         // 位置も同じ: 巻いた位置から開いた位置へ left の割合で動かす
         let (roll_at, open_at) = if a.opening { (a.from_at, a.to_at) } else { (a.to_at, a.from_at) };
         at.0 = roll_at.0 + ((open_at.0 - roll_at.0) as f32 * left) as i32;
+        if open_at.0 < roll_at.0 {
+            // 開いた形が画面の右に収まらない: 左端は巻いた位置のまま広げ、右端が収まる所 (開いた形の右端) を越える分だけ左へ
+            let fit = open_at.0 + ((ow - w) * a.dpi) as i32;
+            at.0 = roll_at.0.min(fit).max(open_at.0);
+        }
         at.1 = roll_at.1 + ((open_at.1 - roll_at.1) as f32 * left) as i32;
         animating = true;
     }
@@ -694,11 +705,10 @@ fn animate_to(target_rolled: bool) {
         let mut to_at = place(hwnd, target_rolled);
         // 左端は動かさない。ただし開く時は「開いた形が画面に収まる左端」に合わせる
         // (巻いた位置のままだと、開いた幅が右端からはみ出す)。
-        let mut from_at = s.at;
-        if !target_rolled {
-            from_at.0 = to_at.0;
-            s.at.0 = to_at.0;
-        } else {
+        // 開く時は左端をそのままにして広げ、右端が画面の端に届いたら広がる分だけ左へ滑らせる (geometry)。
+        // 先に左端を動かすと、巻いた形のまま横に飛んで見える
+        let from_at = s.at;
+        if target_rolled {
             to_at.0 = s.at.0;
         }
         s.anim = Some(Anim {
@@ -706,6 +716,7 @@ fn animate_to(target_rolled: bool) {
             from_at,
             to_at,
             opening: !target_rolled,
+            dpi: ui::dpi_of(hwnd),
         });
         crate::diag(&format!("maki anim start opening={} from=({}, {}) to=({}, {})", !target_rolled, from_at.0, from_at.1, to_at.0, to_at.1));
         // 途中は開いた形を描き、窓の幅で切り取る (Mac版と同じ見え方)
@@ -722,6 +733,10 @@ fn animate_to(target_rolled: bool) {
 
 /// Ctrlを2回: 出ていなければ巻いた形で出し、巻いた形なら開き、開いていれば消す。
 pub fn toggle() {
+    if crate::makiremote::on() {
+        crate::makiremote::call("toggle", &[]);
+        return;
+    }
     if is_visible() {
         if with(|s| s.rolled).unwrap_or(false) {
             animate_to(false);
@@ -748,6 +763,10 @@ pub fn toggle() {
 /// 消す。Mac版と同じく「消える音」(Poof) を鳴らす。
 /// 利用者が閉じた時は、変換が終わるまで出し直さない。
 pub fn hide() {
+    if crate::makiremote::on() {
+        crate::makiremote::call("hide", &[]);
+        return;
+    }
     hide_with(true);
 }
 
@@ -755,7 +774,7 @@ pub fn hide() {
 fn hide_auto() {
     // 打っている間は消さない (本家は変換が終わるまで出したまま)。
     // 変換が終われば monitor が猶予をはかって、その時に消す。
-    if crate::service::is_composing_now() {
+    if crate::makiremote::composing() {
         timer(TIMER_LATCH, latch_ms());
         return;
     }
@@ -797,11 +816,18 @@ fn hide_quiet() {
 }
 
 pub fn is_visible() -> bool {
+    if crate::makiremote::on() {
+        return crate::makiremote::query().maki_visible;
+    }
     MAKI.with(|m| m.borrow().as_ref().map(|s| unsafe { IsWindowVisible(s.hwnd).as_bool() }).unwrap_or(false))
 }
 
 #[allow(dead_code)]
 pub fn destroy() {
+    // 本体の巻物は、アプリが入力をやめても残す
+    if crate::makiremote::on() {
+        return;
+    }
     MAKI.with(|m| {
         if let Some(st) = m.borrow_mut().take() {
             unsafe {
@@ -813,6 +839,10 @@ pub fn destroy() {
 
 /// ポモドーロを始めた時: 巻物が出ていなければ開いた形で出す (Mac版と同じ)。
 pub fn show_idle() {
+    if crate::makiremote::on() {
+        crate::makiremote::call("show_idle", &[]);
+        return;
+    }
     if !ensure() {
         return;
     }
@@ -832,6 +862,10 @@ pub fn show_idle() {
 
 /// 設定が変わった時に描き直す。
 pub fn reload_settings() {
+    if crate::makiremote::on() {
+        crate::makiremote::call("reload", &[]);
+        return;
+    }
     if is_visible() {
         redraw();
     }
@@ -839,6 +873,10 @@ pub fn reload_settings() {
 
 /// 知らせを出す (校正・ポモドーロなど)。巻物が出ていなければ、巻いた形で少しの間だけ出す。
 pub fn notify(text: &str) {
+    if crate::makiremote::on() {
+        crate::makiremote::call("notify", &[text]);
+        return;
+    }
     append_history(text);
     crate::diag(&format!("maki notify [{}]", text));
     if !ensure() {
@@ -860,6 +898,10 @@ pub fn notify(text: &str) {
 
 /// ボタンの結果などを、出ている巻物に書く (出ていなければ知らせとして出す)。
 pub fn say(text: &str) {
+    if crate::makiremote::on() {
+        crate::makiremote::call("say", &[text]);
+        return;
+    }
     if !is_visible() {
         append_history(text);
         crate::toast::show(text);
@@ -875,6 +917,11 @@ pub fn say(text: &str) {
 
 /// 巻物モニター: 打っている文を出す。打ち始めたら文字の下に出し、空になったら消す。
 pub fn monitor(view: &tzk_core::View) {
+    if crate::makiremote::on() {
+        let n = view.strokes.to_string();
+        crate::makiremote::call("monitor", &[&view.reading, &view.text, &view.romaji, &n]);
+        return;
+    }
     if !crate::settings::bool_of("maki_monitor", true) {
         return;
     }
@@ -924,9 +971,33 @@ pub fn monitor(view: &tzk_core::View) {
     kill(TIMER_LATCH);
     if !shown {
         show(ROLLED.with(|r| r.get()));
-    } else if changed {
-        redraw();
+    } else {
+        follow_monitor();
+        if changed {
+            redraw();
+        }
     }
+}
+
+/// 入力欄が巻物と別のモニターに移ったら、巻物もその入力欄の下へ置き直す (Windows版だけ。
+/// Mac版は出た時にしか置き場所を決めず、別の画面の入力欄に移っても元の画面に残る)。
+fn follow_monitor() {
+    use windows::Win32::Graphics::Gdi::{MonitorFromPoint, MonitorFromWindow, MONITOR_DEFAULTTONULL, MONITOR_DEFAULTTONEAREST};
+    if crate::settings::bool_of("maki_center", false) {
+        return;
+    }
+    let Some(a) = crate::makiremote::anchor() else { return };
+    let Some((hwnd, busy)) = with(|s| (s.hwnd, s.anim.is_some())) else { return };
+    if busy {
+        return;
+    }
+    let (caret_mon, maki_mon) = unsafe { (MonitorFromPoint(POINT { x: a.left, y: a.bottom }, MONITOR_DEFAULTTONULL), MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST)) };
+    if caret_mon.is_invalid() || caret_mon == maki_mon {
+        return;
+    }
+    crate::diag("maki follow: caret moved to another monitor");
+    with(|s| s.at = place(s.hwnd, s.rolled));
+    redraw();
 }
 
 /// 打っている文を消した (別の欄へ移った時など)。
@@ -949,10 +1020,10 @@ fn press(h: Hit) {
             crate::diag(&format!("maki action={act}"));
             play_cue(crate::sound::Cue::Click);
             match act {
-                "設定" => crate::commands::run("設定"),
-                "単語の登録" => crate::commands::run("単語登録"),
+                "設定" => crate::makiremote::action("設定"),
+                "単語の登録" => crate::makiremote::action("単語登録"),
                 "消す" => hide(),
-                a => crate::commands::run(a),
+                a => crate::makiremote::action(a),
             }
         }
         Hit::Body => {}
@@ -1141,6 +1212,9 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
 
 /// 出ている巻物の矩形 (画面の物理画素、軸と紐を含む)。出ていなければNone。
 pub fn frame() -> Option<windows::Win32::Foundation::RECT> {
+    if crate::makiremote::on() {
+        return crate::makiremote::query().frame;
+    }
     if !is_visible() {
         return None;
     }

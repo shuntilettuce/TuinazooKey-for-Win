@@ -6,6 +6,7 @@
 
 mod attrs;
 mod candwin;
+mod caretpos;
 mod langbar;
 mod panel;
 mod emojipick;
@@ -28,6 +29,7 @@ mod commands;
 mod dictui;
 mod tableui;
 mod maki;
+mod makiremote;
 mod smoke;
 mod notes;
 mod pomodoro;

@@ -12,6 +12,21 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use crate::{ipc, shared};
 
 static CONNS: AtomicUsize = AtomicUsize::new(0);
+static IN_HOST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// 常駐の本体のプロセスか (設定だけを出す --prefs は含まない)。
+pub fn in_host() -> bool {
+    IN_HOST.load(Ordering::Relaxed)
+}
+
+/// 巻物のつなぎも、つないでいる数に数える (巻物を使っている間は本体を終えない)。
+pub fn conn_enter() {
+    CONNS.fetch_add(1, Ordering::SeqCst);
+}
+
+pub fn conn_leave() {
+    CONNS.fetch_sub(1, Ordering::SeqCst);
+}
 
 /// 本体の入口。戻らない。
 pub fn run() -> ! {
@@ -22,6 +37,13 @@ pub fn run() -> ! {
         std::process::exit(0);
     };
     shared::log(&format!("host: start pid={} pipe={name}", std::process::id()));
+    IN_HOST.store(true, Ordering::Relaxed);
+    unsafe {
+        // 巻物とポモドーロをこのプロセスで描く (画像・文字の描画と、画面ごとの倍率に要る)
+        let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
+        let _ = windows::Win32::UI::HiDpi::SetProcessDpiAwarenessContext(windows::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
+    crate::makiremote::host_init();
     tzk_install::cleanup_download();
     shared::warm_up();
     let raw = first.0 as isize;
