@@ -61,7 +61,7 @@ dependencies = [
 
 [[package]]
 name = "tuinazookey-setup"
-version = "0.2.1"
+version = "0.2.0"
 dependencies = [
  "tzk-install",
  "windows",
@@ -69,21 +69,21 @@ dependencies = [
 
 [[package]]
 name = "tzk-core"
-version = "0.2.1"
+version = "0.2.0"
 dependencies = [
  "tzk-kkc",
 ]
 
 [[package]]
 name = "tzk-install"
-version = "0.2.1"
+version = "0.2.0"
 dependencies = [
  "windows",
 ]
 
 [[package]]
 name = "tzk-kkc"
-version = "0.2.1"
+version = "0.2.0"
 dependencies = [
  "cc",
  "windows",
@@ -91,7 +91,7 @@ dependencies = [
 
 [[package]]
 name = "tzk-tsf"
-version = "0.2.1"
+version = "0.2.0"
 dependencies = [
  "tzk-core",
  "tzk-install",
@@ -235,7 +235,7 @@ checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
 
 [[package]]
 name = "xtask"
-version = "0.2.1"
+version = "0.2.0"
 dependencies = [
  "lzfse_rust",
  "tzk-install",
