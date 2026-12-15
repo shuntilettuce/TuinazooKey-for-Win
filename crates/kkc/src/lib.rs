@@ -71,6 +71,7 @@ extern "C" {
     fn kkc_set_latin(e: *mut kkc_engine, on: c_int);
     fn kkc_set_latin_mid2(e: *mut kkc_engine, on: c_int);
     fn kkc_latin_word(e: *mut kkc_engine, key: *const u16, nk: c_int, out: *mut u16, cap: c_int) -> c_int;
+    fn kkc_has_word(e: *mut kkc_engine, r: *const u16, nr: c_int, s: *const u16, ns: c_int) -> c_int;
     fn kkc_set_alt_readings(e: *mut kkc_engine, buf: *const u16, lens: *const i32, count: c_int, nk: c_int);
     fn kkc_convert(
         e: *mut kkc_engine,
@@ -313,6 +314,15 @@ impl Engine {
     }
 
     /// 綴り (英字・数字) に当たる辞書の英字の語の表記。無い時と英字の打ち分けが切ってある時は空。
+    /// 読み・表記の語が辞書にあるか。
+    pub fn has_word(&mut self, reading: &str, surface: &str) -> bool {
+        let (r, s) = (utf16(reading), utf16(surface));
+        if r.is_empty() || s.is_empty() {
+            return false;
+        }
+        unsafe { kkc_has_word(self.e, r.as_ptr(), r.len() as c_int, s.as_ptr(), s.len() as c_int) != 0 }
+    }
+
     pub fn latin_word(&mut self, key: &str) -> String {
         let k = utf16(key);
         let mut out = vec![0u16; 128];

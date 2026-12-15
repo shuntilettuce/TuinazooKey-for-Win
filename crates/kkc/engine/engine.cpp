@@ -4769,6 +4769,19 @@ KKC_API void kkc_set_latin(kkc_engine* e, int on) { if (e) e->latin = on != 0; }
 KKC_API void kkc_set_latin_mid2(kkc_engine* e, int on) { if (e) e->latin_mid2 = on != 0; }
 
 // 綴り (英字・数字、小文字) の辞書の英字の語の表記を out に。無い・英字の打ち分けがオフなら 0。返り値は表記の長さ (UTF-16)
+// 読み r・表記 s の語が辞書にあるか (shunti IME 12/15)
+KKC_API int kkc_has_word(kkc_engine* e, const uint16_t* r, int nr, const uint16_t* s, int ns) {
+    if (!e || nr <= 0 || ns <= 0) return 0;
+    uint32_t a, b;
+    if (!e->lex.find(r, nr, a, b)) return 0;
+    const ustr want = from16(s, size_t(ns));
+    for (uint32_t j = a; j < b; j++) {
+        const Ent en = e->lex.ent(j);
+        if (from16(e->lex.s_blob + en.soff, en.slen) == want) return 1;
+    }
+    return 0;
+}
+
 KKC_API int kkc_latin_word(kkc_engine* e, const uint16_t* key, int nk, uint16_t* out, int cap) {
     if (!e || !e->latin || nk <= 0) return 0;
     std::string k;
@@ -4777,7 +4790,11 @@ KKC_API int kkc_latin_word(kkc_engine* e, const uint16_t* key, int nk, uint16_t*
         k.push_back(char(key[i] >= u'A' && key[i] <= u'Z' ? key[i] + 32 : key[i]));
     }
     LatinWord w;
-    if (!e->lex.latin_words.get(k, w) || int(w.surf.size()) > cap) return 0;
+    // 辞書の英単語に無ければ、足した語 (ユーザ辞書・TuinazooKeyが足した語) の英字の語も見る
+    auto ut = e->user_latin.find(k);
+    if (ut != e->user_latin.end()) w = ut->second;
+    else if (!e->lex.latin_words.get(k, w)) return 0;
+    if (int(w.surf.size()) > cap) return 0;
     for (size_t i = 0; i < w.surf.size(); i++) out[i] = uint16_t(w.surf[i]);
     return int(w.surf.size());
 }

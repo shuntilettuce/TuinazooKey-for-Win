@@ -1620,7 +1620,20 @@ fn latin_hit(e: &mut Engine, typed: Option<&Typed>, reading: &str) -> Option<Str
     if camel(&w) || w.chars().any(|c| LATIN_SYMBOLS.contains(c) || c == '・' || c == '･') {
         return Some(w);
     }
+    // 小文字だけの英単語 (openai など) も、読みのカタカナが辞書に語として無ければ出す
+    // (neko→ネコ・banana→バナナ は辞書にあるので出さない。shunti IME 12/15)
+    if k.chars().count() >= 4 && !reading.is_ascii() && !reading.chars().any(|c| c.is_ascii()) && !e.has_word(reading, &crate::text::to_katakana(reading)) {
+        return Some(w);
+    }
     None
+}
+
+/// 大文字を混ぜて打ち、打ったキーと英字の語が大文字小文字まで同じ (OpenAI と打った) か。英語のつもりの印がいちばん強いので1位にする
+fn latin_exact(typed: Option<&Typed>, hit: &str) -> bool {
+    let Some(t) = typed else { return false };
+    let keys: String = t.keys.chars().filter(|c| *c != ' ').collect();
+    let bare: String = hit.chars().filter(|c| *c != ' ').collect();
+    keys == bare && keys.chars().any(|c| c.is_ascii_uppercase())
 }
 
 fn split_clauses(svc: &mut Services, left: String, reading: &str, keys: Option<(String, Vec<i32>)>, learned: bool) -> Vec<Clause> {
@@ -1834,8 +1847,10 @@ fn clause_cands_raw(svc: &mut Services, left: &str, right: &str, reading: &str, 
         }
         // 英字の打ち分け: 打ったキーが辞書の英字の語に当たる時は2番目に (shunti IMEと同じ)
         if let Some(h) = latin_hit {
+            // 下の方にあっても引き上げる (OpenAI がエンジンの英字の候補として5番目に出ていた)
+            let at = if latin_exact(svc.typed.as_ref(), &h) { 0 } else { 1 };
             v.retain(|c| c.text != h);
-            v.insert(v.len().min(1), Cand::plain(h));
+            v.insert(v.len().min(at), Cand::plain(h));
         }
         // 直した語は3番目あたりに入れる (先頭は打ったままの形のまま)
         let mut at = v.len().min(3);

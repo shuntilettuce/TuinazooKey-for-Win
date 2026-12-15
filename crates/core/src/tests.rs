@@ -559,6 +559,20 @@ fn engine_latin_on() {
 }
 
 #[test]
+fn engine_latin_exact_case() {
+    // 大文字まで同じに打ったら1位 (OpenAI は今の辞書に無いので iPhone で見る)
+    let mut r = Rig::new();
+    r.cfg.latin = true;
+    let items = cand_texts(&mut r, "iPhone");
+    assert_eq!(items.first().map(|x| x.0.as_str()), Some("iPhone"), "{items:?}");
+    // バナナは辞書にあるので banana は英字にしない
+    let mut r = Rig::new();
+    r.cfg.latin = true;
+    let items = cand_texts(&mut r, "banana");
+    assert!(!items.iter().take(2).any(|(t, _)| t == "banana"), "{items:?}");
+}
+
+#[test]
 fn engine_typo_follows_azik_table() {
     // AZIK の表で打った読みを、打ったキーの打ち直しで直す (エンジンのローマ字の直しは標準の綴りを前提にしている)
     let azik = crate::romaji::bundled_tables().into_iter().find(|(x, _)| x == "azik").unwrap().1;
@@ -576,4 +590,21 @@ fn engine_typo_follows_tuinazik_table() {
     r.table = Table::from_pairs(&tz);
     let items = cand_texts(&mut r, "arigatpu");
     assert!(items.iter().any(|(t, n)| t == "ありがとう" && n == "もしかして"), "{items:?}");
+}
+
+#[test]
+fn engine_latin_added_word() {
+    // 辞書に無い OpenAI は、TuinazooKey が足す語 (tsf の ADDED_WORDS) として入れると、小文字で打っても出る
+    {
+        let mut e = engine().lock().unwrap();
+        e.user_add("おーぷんえーあい", "OpenAI", "はしら", "柱", 0, false);
+    }
+    let mut r = Rig::new();
+    r.cfg.latin = true;
+    let items = cand_texts(&mut r, "openai");
+    let at = items.iter().position(|(t, _)| t == "OpenAI");
+    {
+        engine().lock().unwrap().user_clear();
+    }
+    assert!(matches!(at, Some(0 | 1)), "{items:?}");
 }

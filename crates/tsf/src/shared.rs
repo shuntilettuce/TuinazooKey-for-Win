@@ -137,6 +137,9 @@ pub fn warm_up() {
     });
 }
 
+/// 配っている辞書に無いが、よく打つ語 (TuinazooKeyが足す)。読み・表記
+const ADDED_WORDS: &[(&str, &str)] = &[("おーぷんえーあい", "OpenAI"), ("おーぷんえいあい", "OpenAI")];
+
 /// ユーザー辞書とジャンル辞書の語をエンジンに入れる (文の途中でも変換できるように)。
 fn add_words(e: &mut Engine) {
     e.user_clear();
@@ -153,6 +156,9 @@ fn add_words(e: &mut Engine) {
         if !ok {
             e.user_add(&w.reading, &w.surface, "ねこ", "猫", 1500, whole);
         }
+    }
+    for (r, s) in ADDED_WORDS {
+        e.user_add(r, s, "はしら", "柱", 0, false);
     }
 }
 
