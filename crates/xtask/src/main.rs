@@ -832,6 +832,7 @@ fn package() -> R {
     }
     copy(&r.join("MANUAL.md"), &out.join("MANUAL.md"))?;
     copy(&r.join("crates/tsf/data/NOTICE.txt"), &out.join("NOTICE-KanjiVG.txt"))?;
+    copy(&r.join("crates/tsf/data/NOTICE-dictionaries.txt"), &out.join("NOTICE-dictionaries.txt"))?;
     copy(&r.join("crates/kkc/engine/LICENSE"), &out.join("LICENSE-shuntelligence-engine.txt"))?;
     let mut total = 0u64;
     let mut stack = vec![out.clone()];

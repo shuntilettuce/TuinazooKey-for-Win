@@ -11,7 +11,7 @@ Tuinazookey for Windowsは、macOSの日本語入力azooKey-Desktopの非公式�
 - `tuinazookey-host.exe`: 辞書・モデル・学習を持つ常駐の本体
 - `tuinazookey-update.exe`: 0.1.0から移るための更新の道具
 - `assets`: 変換モデル、辞書、表記ゆれ、ライセンス
-- `data`と文書: 同梱データ、`MANUAL.md`、`NOTICE-KanjiVG.txt`、`LICENSE-shuntelligence-engine.txt`
+- `data`と文書: 同梱データ、`MANUAL.md`、`NOTICE-KanjiVG.txt`、`NOTICE-dictionaries.txt`、`LICENSE-shuntelligence-engine.txt`
 
 `assets`には`shuntelligence-open-S9.bin`、`shuntelligence-open-XS6.bin`、`kkc_lex_clean.bin`、`kkc_variants_clean.tsv`、`LICENSE.txt`が入ります。
 
