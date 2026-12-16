@@ -27,16 +27,17 @@ impl Meaning {
 }
 
 /// 候補の語の意味。strokes = 字の画数を返す関数 (KanjiVGを持っている側が渡す)。
-pub fn lookup(data: &Data, word: &str, reading: &str, strokes: &dyn Fn(char) -> Option<usize>) -> Meaning {
+pub fn lookup(data: &Data, word: &str, reading: &str, note: &str, strokes: &dyn Fn(char) -> Option<usize>) -> Meaning {
     let mut m = Meaning { word: word.to_string(), reading: reading.to_string(), sections: Vec::new() };
     if word.trim().is_empty() {
         return m;
     }
-    // ジャンル辞書の説明が一番くわしいので先に
+    // ジャンル辞書の説明は、その候補がジャンル辞書から出た時 (候補の注釈がジャンルの名前で始まる時) だけ出す。
+    // 普通の変換で出た「赤子」に妖怪の説明を出さないため。見出しに出どころを書き、国語辞典の説明と取り違えないようにする
     if let Some(ws) = data.genre.get(reading) {
-        for w in ws.iter().filter(|w| w.surface == word) {
-            let body = if w.hint.is_empty() { w.genre.to_string() } else { format!("{} ({})", w.hint, w.genre) };
-            m.sections.push(("説明".into(), body));
+        for w in ws.iter().filter(|w| w.surface == word && (note == w.genre || note.starts_with(&format!("{}・", w.genre)))) {
+            let body = if w.hint.is_empty() { format!("{}の語", w.genre) } else { w.hint.clone() };
+            m.sections.push((format!("ジャンル辞書（{}）", w.genre), body));
         }
     }
     let en = data.english(word);
@@ -97,7 +98,7 @@ mod tests {
     #[test]
     fn kanji_word_has_english_and_strokes() {
         let d = Data::load(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data"));
-        let m = lookup(&d, "漢字", "かんじ", &|c| match c {
+        let m = lookup(&d, "漢字", "かんじ", "", &|c| match c {
             '漢' => Some(13),
             '字' => Some(6),
             _ => None,
@@ -109,7 +110,24 @@ mod tests {
         assert!(!get("シソーラス").contains("秘書"), "{m:?}");
         assert!(get("異体字").contains("互換漢字"), "{m:?}");
         // ら抜き言葉は注意が出る
-        let m = lookup(&d, "食べれる", "たべれる", &|_| None);
+        let m = lookup(&d, "食べれる", "たべれる", "", &|_| None);
         assert!(m.sections.iter().any(|(h, b)| h == "注意" && b.contains("食べられる")));
+    }
+}
+
+#[cfg(test)]
+mod genre_gate {
+    use super::lookup;
+    use crate::data::Data;
+    use std::path::PathBuf;
+
+    #[test]
+    fn genre_only_from_genre_candidate() {
+        // 普通の変換で出た「赤子」には妖怪の説明を出さず、妖怪辞書から出た「赤子」には出どころ付きで出す
+        let d = Data::load(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data"));
+        let plain = lookup(&d, "赤子", "あかご", "", &|_| None);
+        assert!(!plain.sections.iter().any(|(h, _)| h.starts_with("ジャンル辞書")), "{plain:?}");
+        let g = lookup(&d, "赤子", "あかご", "妖怪・長野県に伝わる妖怪", &|_| None);
+        assert!(g.sections.iter().any(|(h, b)| h == "ジャンル辞書（妖怪）" && b.contains("長野県")), "{g:?}");
     }
 }

@@ -1671,7 +1671,7 @@ fn composing_action(me: &ComObject<TextService>, name: &'static str) -> bool {
                 crate::maki::say("辞書の意味表示がオフになっています");
                 return true;
             }
-            let m = tzk_core::meaning::lookup(shared::data(), &word, "", &crate::recognize::stroke_count);
+            let m = tzk_core::meaning::lookup(shared::data(), &word, "", "", &crate::recognize::stroke_count);
             if m.sections.is_empty() {
                 crate::maki::say("辞書に見つかりませんでした");
                 return true;
@@ -1782,7 +1782,7 @@ impl TextService {
                     return;
                 }
                 let word = text.trim().to_string();
-                let m = tzk_core::meaning::lookup(shared::data(), &word, "", &crate::recognize::stroke_count);
+                let m = tzk_core::meaning::lookup(shared::data(), &word, "", "", &crate::recognize::stroke_count);
                 if m.sections.is_empty() {
                     crate::maki::say("辞書に見つかりませんでした");
                     return;

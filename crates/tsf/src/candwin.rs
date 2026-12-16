@@ -410,10 +410,10 @@ fn show_meaning_now() {
         let it = win.view.items.get(win.view.sel)?;
         // 見出しが読み (かな) の時だけ読みとして使う
         let reading = if win.view.title.chars().all(tzk_core::text::is_kana) { win.view.title.clone() } else { String::new() };
-        Some((it.text.clone(), reading, win.screen))
+        Some((it.text.clone(), reading, it.note.clone(), win.screen))
     });
-    let Some((word, reading, rect)) = got else { return };
-    let m = tzk_core::meaning::lookup(crate::shared::data(), &word, &reading, &crate::recognize::stroke_count);
+    let Some((word, reading, note, rect)) = got else { return };
+    let m = tzk_core::meaning::lookup(crate::shared::data(), &word, &reading, &note, &crate::recognize::stroke_count);
     let card = crate::panel::Card { title: m.word.clone(), sub: m.reading.clone(), rows: m.sections };
     crate::panel::show_meaning(&card, rect);
 }

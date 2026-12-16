@@ -2001,10 +2001,9 @@ fn clause_cands_raw(svc: &mut Services, left: &str, right: &str, reading: &str, 
         if let Some(ws) = data.genre.get(reading) {
             for w in ws {
                 let note = if w.hint.is_empty() { w.genre.to_string() } else { format!("{}・{}", w.genre, w.hint) };
-                // ジャンル辞書の語は2番目に入れる (いまの表記ならそのまま)
+                // ジャンル辞書の語は2番目に入れる。普通の変換で1番目に出た語 (「赤子」など) には、ジャンルの注釈を付けない
                 if let Some(i) = v.iter().position(|c| c.text == w.surface) {
                     if i == 0 {
-                        v[0].note = note;
                         continue;
                     }
                     v.remove(i);
