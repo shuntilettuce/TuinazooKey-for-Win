@@ -181,7 +181,12 @@ fn draw(c: &Card, kind: Kind, foot: &str, place: impl FnOnce(i32, i32, f32) -> (
             s.push_str(&format!(" | {0}", c.sub));
         }
         for (head, body) in &c.rows {
-            s.push_str(&format!(" | {head} {body}"));
+            // 意味パネルは項目ごとに行を分ける (見出しと本文を見分けやすく)。ほかの札はMac版と同じく1つの段落
+            if kind == Kind::Meaning {
+                s.push_str(&format!("\n{head}　{body}"));
+            } else {
+                s.push_str(&format!(" | {head} {body}"));
+            }
         }
         // Mac版を測った値
         const MW: f32 = 308.0;
