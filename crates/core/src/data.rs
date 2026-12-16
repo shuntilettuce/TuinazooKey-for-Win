@@ -35,6 +35,8 @@ pub struct Data {
     pub postal_file: std::sync::Mutex<Option<PathBuf>>,
     english: OnceLock<HashMap<String, Vec<String>>>,
     synonyms: OnceLock<HashMap<String, Vec<String>>>,
+    /// 語義の表 (tuinazookey_meanings.tsv) の中身と各行の始まり。見出しのバイト順に並んでいるので二分探索で引く
+    meanings_tab: OnceLock<(String, Vec<u32>)>,
 }
 
 fn lines(path: &Path) -> Vec<String> {
@@ -141,6 +143,46 @@ impl Data {
     }
 
     /// 表記 → 英単語 (よく使う順)。
+    /// 語義 (出どころ, 語義の文)。出どころは w=Wiktionary日本語版、p=Wikipedia日本語版の記事冒頭
+    pub fn meanings(&self, surface: &str) -> Vec<(char, String)> {
+        let (body, starts) = self.meanings_tab.get_or_init(|| {
+            let body = std::fs::read_to_string(self.dir.join("tuinazookey_meanings.tsv")).unwrap_or_default();
+            let mut starts = Vec::new();
+            let mut at = 0usize;
+            for l in body.split_inclusive('\n') {
+                if !l.starts_with('#') && l.contains('\t') {
+                    starts.push(at as u32);
+                }
+                at += l.len();
+            }
+            (body, starts)
+        });
+        let line = |i: usize| -> &str {
+            let s = &body[starts[i] as usize..];
+            s.split('\n').next().unwrap_or("").trim_end_matches('\r')
+        };
+        let head = |i: usize| line(i).split('\t').next().unwrap_or("");
+        let (mut lo, mut hi) = (0usize, starts.len());
+        while lo < hi {
+            let mid = (lo + hi) / 2;
+            if head(mid).as_bytes() < surface.as_bytes() {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        let mut i = lo;
+        let mut out = Vec::new();
+        while i < starts.len() && head(i) == surface {
+            let f: Vec<&str> = line(i).split('\t').collect();
+            if f.len() >= 4 {
+                out.push((f[2].chars().next().unwrap_or('w'), f[3].to_string()));
+            }
+            i += 1;
+        }
+        out
+    }
+
     pub fn english(&self, surface: &str) -> Vec<String> {
         let map = self.english.get_or_init(|| {
             let mut m: HashMap<String, Vec<String>> = HashMap::new();

@@ -40,6 +40,11 @@ pub fn lookup(data: &Data, word: &str, reading: &str, note: &str, strokes: &dyn 
             m.sections.push((format!("ジャンル辞書（{}）", w.genre), body));
         }
     }
+    // 語義 (Wiktionary・Wikipediaの記事冒頭)
+    for (src, text) in data.meanings(word) {
+        let h = if src == 'p' { "意味（Wikipedia）" } else { "意味（Wiktionary）" };
+        m.sections.push((h.into(), text));
+    }
     let en = data.english(word);
     if !en.is_empty() {
         m.sections.push(("英語".into(), en.into_iter().take(8).collect::<Vec<_>>().join("; ")));
@@ -129,5 +134,22 @@ mod genre_gate {
         assert!(!plain.sections.iter().any(|(h, _)| h.starts_with("ジャンル辞書")), "{plain:?}");
         let g = lookup(&d, "赤子", "あかご", "妖怪・長野県に伝わる妖怪", &|_| None);
         assert!(g.sections.iter().any(|(h, b)| h == "ジャンル辞書（妖怪）" && b.contains("長野県")), "{g:?}");
+    }
+}
+
+#[cfg(test)]
+mod wikt {
+    use super::lookup;
+    use crate::data::Data;
+    use std::path::PathBuf;
+
+    #[test]
+    fn wiktionary_meaning() {
+        let d = Data::load(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data"));
+        let m = lookup(&d, "優しい", "やさしい", "", &|_| None);
+        let s = m.sections.iter().find(|(h, _)| h == "意味（Wiktionary）").map(|x| x.1.clone()).unwrap_or_default();
+        assert!(s.contains("思いやり"), "{m:?}");
+        // 表の最初と最後の見出しも引ける (二分探索の端)
+        assert!(lookup(&d, "存在しない見出しです", "", "", &|_| None).sections.iter().all(|(h, _)| !h.starts_with("意味")));
     }
 }

@@ -150,6 +150,7 @@ Ctrl+Shiftのショートカットは、日本語入力の時だけ効きます�
 
 - 変換エンジンとモデル: shuntelligence Open v2 (MIT、`LICENSE-shuntelligence-engine.txt`・`assets\LICENSE.txt`)
 - 手書きの字形: KanjiVG (CC BY-SA 3.0、`NOTICE-KanjiVG.txt`)
+- 意味パネルの語義: Wiktionary日本語版・Wikipedia日本語版の記事冒頭 (CC BY-SA 4.0、`NOTICE-dictionaries.txt`)
 - 英語の訳語: JMdict (CC BY-SA 4.0) とWordNet 3.0、類語: 日本語WordNet (`NOTICE-dictionaries.txt`)
 - 郵便番号: 日本郵便の郵便番号データ
 - ローマ字の表・絵文字・ジャンル辞書・こつ: 本家TuinazooKeyより

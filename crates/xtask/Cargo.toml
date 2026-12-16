@@ -27,7 +27,11 @@ features = [
 
 [dependencies]
 lzfse_rust = "0.2"
+flate2 = "1"
+serde_json = "1"
+ruzstd = "0.8"
 tzk-install = { path = "../install" }
+tzk-kkc = { path = "../kkc" }
 
 
 

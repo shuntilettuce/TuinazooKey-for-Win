@@ -12,6 +12,7 @@ Tuinazookey for Windowsは、azooKey-Desktop (MIT License)の非公式フォー�
 | `crates/kkc/engine` (shuntelligenceエンジン) | shuntilettuce | MIT (`crates/kkc/engine/LICENSE`) |
 | `crates/tsf/data/kanjivg.tsv` (手書きの字形) | KanjiVG、Ulrich Apelほか | CC BY-SA 3.0 (`NOTICE-KanjiVG.txt`) |
 | `data/tuinazookey_english.tsv` (英語の意味) | JMdict (EDRDG)・Princeton WordNet 3.0 | CC BY-SA 4.0・WordNet License (`NOTICE-dictionaries.txt`) |
+| `data/tuinazookey_meanings.tsv` (意味パネルの語義) | Wiktionary日本語版 (Wiktextractで抽出)・Wikipedia日本語版の記事冒頭 (Kiwixのmini版) | CC BY-SA 4.0 (`NOTICE-dictionaries.txt`) |
 | `data/tuinazookey_synonyms.tsv` (類語) | 日本語WordNet (NICT、Francis Bondほか) | 日本語WordNetライセンス (`NOTICE-dictionaries.txt`) |
 | `data/tuinazookey_emoji*.tsv` (絵文字) | Unicodeの絵文字データ・CLDRの注釈 | Unicode License V3 (`NOTICE-third-party.txt`) |
 | Rustのクレート`windows`ほか (windows-rs) | Microsoft | MIT (`NOTICE-third-party.txt`) |

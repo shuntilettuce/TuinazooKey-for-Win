@@ -160,7 +160,7 @@ fn wrapped(gfx: &Gfx, s: &str, f: &IDWriteTextFormat, width: f32) -> Option<(IDW
 
 /// 意味パネル (Mac版と同じ形): 見出しと中身を1つの段落に流し、下に説明を1行置く。
 fn draw_meaning(c: &Card, place: impl FnOnce(i32, i32, f32) -> (i32, i32)) {
-    draw(c, Kind::Meaning, "クリックして辞書サイトで続きを読む", place);
+    draw(c, Kind::Meaning, "クリックして出典のページで続きを読む", place);
 }
 
 /// 札を描いて出す。footは下の1行。
@@ -452,9 +452,17 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_LBUTTONUP if MEANING.with(|s| s.borrow().as_ref().map(|p| p.hwnd == hwnd).unwrap_or(false)) => {
             // 意味パネルを押したら、辞書サイトで続きを読む (Mac版は「辞書」.app)
-            let word = MEANING.with(|s| s.borrow().as_ref().map(|p| p.card.title.clone())).unwrap_or_default();
+            // 語義の出典 (Wiktionary・Wikipedia) があればその記事を開く。CC BY-SAの出典をたどれるようにする
+            let (word, rows) = MEANING.with(|s| s.borrow().as_ref().map(|p| (p.card.title.clone(), p.card.rows.clone()))).unwrap_or_default();
             let enc: String = word.bytes().map(|b| format!("%{b:02X}")).collect();
-            crate::ui::open_url(&format!("https://www.weblio.jp/content/{enc}"));
+            let url = if rows.iter().any(|(h, _)| h == "意味（Wiktionary）") {
+                format!("https://ja.wiktionary.org/wiki/{enc}")
+            } else if rows.iter().any(|(h, _)| h == "意味（Wikipedia）") {
+                format!("https://ja.wikipedia.org/wiki/{enc}")
+            } else {
+                format!("https://www.weblio.jp/content/{enc}")
+            };
+            crate::ui::open_url(&url);
             crate::ui::hide_float(hwnd);
             LRESULT(0)
         }

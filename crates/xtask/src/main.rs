@@ -6,6 +6,7 @@
 //!   test-ui <台本>     見えない別のデスクトップで試験のアプリ (tests/harness.exe) を動かす
 //!   png <bmp>…         候補ウィンドウの書き出し (BMP) をPNGにする
 
+mod meanings;
 use std::path::{Path, PathBuf};
 use windows::core::{w, Interface, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::*;
@@ -41,6 +42,8 @@ fn main() {
         Some("png") => args[1..].iter().try_for_each(|a| bmp_to_png(Path::new(a))),
         Some("strings") => strings(&args[1..]),
         Some("ui-text") => ui_text(&args[1..]),
+        Some("meanings-wikt") => meanings::wikt(&args[1..], &root()),
+        Some("meanings-wiki") => meanings::wiki(&args[1..], &root()),
         Some("tables") => tables(&args[1..]),
         Some("import-tables") => import_tables(),
         Some("mac-assets") => mac_assets(&args[1..]),

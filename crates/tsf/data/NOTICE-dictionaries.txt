@@ -13,6 +13,24 @@ data/tuinazookey_english.tsv (English candidates and translations)
   - Contains data derived from WordNet 3.0 (Princeton University).
     The licence follows below.
 
+data/tuinazookey_meanings.tsv (word senses shown in the meaning panel)
+  - Rows marked "w": from Wiktionary (Japanese edition), by Wiktionary
+    contributors, https://ja.wiktionary.org/ , extracted with Wiktextract
+    (https://kaikki.org/jawiktionary/rawdata.html). Japanese-language
+    senses only; at most 3 senses per headword, each shortened to 120
+    characters, whitespace normalized, and entries that only point to
+    another spelling replaced by that spelling's senses.
+  - Licensed under CC BY-SA 4.0; this file as a whole is distributed
+    under CC BY-SA 4.0. https://creativecommons.org/licenses/by-sa/4.0/
+  - Rows marked "p": the first sentence of articles of Wikipedia (Japanese
+    edition), by Wikipedia contributors, https://ja.wikipedia.org/ , read
+    from the Kiwix file wikipedia_ja_all_mini_2026-09.zim
+    (https://download.kiwix.org/zim/wikipedia/). Only articles whose title
+    and reading are a word of the conversion dictionary and that have no
+    Wiktionary row; markup and footnote marks removed, the leading
+    "<title> (<reading>) wa," removed, shortened to 120 characters.
+    Clicking the meaning panel opens the source article.
+
 data/tuinazookey_synonyms.tsv (synonyms)
   - Derived from Japanese WordNet. https://bond-lab.github.io/wnja/
     The licence follows below.
