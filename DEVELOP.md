@@ -102,7 +102,8 @@ cargo build -p tzk-tsf --release
 
 1. 6つの`Cargo.toml`と`crates/setup/setup.rc`・`crates/tsf/res/tuinazookey.rc`の版を上げる
 2. `cargo build --release` → `xtask package`
-3. `tar.exe -a -c -f dist\tuinazookey-v<版>-win64.zip -C dist\package .`
+3. `C:\Windows\System32\tar.exe -a -c -f dist\tuinazookey-v<版>-win64.zip -C dist\package .`
+   - Git Bashの`tar.exe`はGNU tarで、`-a`でもzipを作らずtarになる。必ずWindowsのtar.exeを使う
 4. `xtask manifest release-notes\<版>-loop.txt <zip> <前の版のフォルダ>`
    - 前の版のフォルダは`%LOCALAPPDATA%\TuinazooKey\app\<前の版>`。差分zipとlatest.tsvができる
 5. リリースに4つを添付する。Latestにする
