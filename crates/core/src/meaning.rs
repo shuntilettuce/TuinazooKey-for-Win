@@ -106,7 +106,7 @@ mod tests {
         assert!(get("英語").contains("kanji"), "{m:?}");
         assert_eq!(get("画数"), "漢13画・字6画");
         // 読みの同じ別の語 (幹事) の類語は混ぜない
-        assert!(!get("類語").contains("秘書"), "{m:?}");
+        assert!(!get("シソーラス").contains("秘書"), "{m:?}");
         assert!(get("異体字").contains("互換漢字"), "{m:?}");
         // ら抜き言葉は注意が出る
         let m = lookup(&d, "食べれる", "たべれる", &|_| None);
