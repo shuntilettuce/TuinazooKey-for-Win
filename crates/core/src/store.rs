@@ -201,11 +201,13 @@ impl History {
 }
 
 /// ユーザー辞書の1語。品詞は活用の種類で持つ (名詞ならNoun)。
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct UserWord {
     pub reading: String,
     pub surface: String,
     pub kind: String,
+    /// 辞書の管理で分けるパックの名前。空なら未収録
+    pub pack: String,
 }
 
 pub fn load_user_dict(path: &Path) -> Vec<UserWord> {
@@ -219,7 +221,9 @@ pub fn load_user_dict(path: &Path) -> Vec<UserWord> {
             if r.is_empty() || s.is_empty() {
                 return None;
             }
-            Some(UserWord { reading: r.into(), surface: s.into(), kind: it.next().unwrap_or("名詞").trim().into() })
+            let kind = it.next().unwrap_or("名詞").trim();
+            let pack = it.next().unwrap_or("").trim();
+            Some(UserWord { reading: r.into(), surface: s.into(), kind: if kind.is_empty() { "名詞" } else { kind }.into(), pack: pack.into() })
         })
         .collect()
 }
@@ -228,9 +232,13 @@ pub fn save_user_dict(path: &Path, words: &[UserWord]) -> std::io::Result<()> {
     if let Some(d) = path.parent() {
         std::fs::create_dir_all(d)?;
     }
-    let mut out = String::from("# 読み\t単語\t品詞\n");
+    let mut out = String::from("# 読み\t単語\t品詞\tパック\n");
     for w in words {
-        out.push_str(&format!("{}\t{}\t{}\n", w.reading, w.surface, w.kind));
+        if w.pack.is_empty() {
+            out.push_str(&format!("{}\t{}\t{}\n", w.reading, w.surface, w.kind));
+        } else {
+            out.push_str(&format!("{}\t{}\t{}\t{}\n", w.reading, w.surface, w.kind, w.pack));
+        }
     }
     let tmp = path.with_extension("tmp");
     std::fs::write(&tmp, out)?;

@@ -1,10 +1,12 @@
 wait 1000
-# タブを順に出す (見出しはタブをまたいだ通し番号: 0〜3 基本、4〜11 カスタマイズ、12〜14 詳細設定)
+# タブを順に出す (見出しはタブをまたいだ通し番号: 0〜4 基本、5〜12 カスタマイズ、13〜15 詳細設定、16〜17 Windows設定)
 set prefs! 0
 wait 200
 set prefs! 5
 wait 200
 set prefs! 13
+wait 200
+set prefs! 16
 wait 200
 # 打鍵方式: MS-IME 風のプリセット (打鍵方式の 0 行目で 3 番目を選んで適用)
 set prefs! 3,0,3
@@ -18,8 +20,8 @@ set prefs! 4,0,0
 type kyouha
 expect 今日は
 key ESC
-# 変換モデルを XS6 にして変換する (変換設定の 4 行目で 1 番目)
-set prefs! 4,4,1
+# 変換モデルを XS6 にして変換する (Windows設定の変換エンジンの 0 行目で 1 番目)
+set prefs! 16,0,1
 wait 2000
 type kyouhaiitenkidesu
 key SPACE
@@ -27,5 +29,5 @@ expect 今日はいい天気です
 key ESC
 clear
 # 標準に戻す
-set prefs! 4,4,0
+set prefs! 16,0,0
 wait 2000

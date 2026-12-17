@@ -1,0 +1,9 @@
+# 辞書の管理: Microsoft IMEの一覧をパックとして読み込み、消してCtrl+Zで戻した語が変換に出るか
+wait 1000
+set tool! dict-manage
+wait 300
+type tuinakyou
+key SPACE
+expect 追儺経
+key ENTER
+clear

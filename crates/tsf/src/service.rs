@@ -946,10 +946,17 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                 }
             }
         }
-        // 既定で日本語入力を入れる
-        self.set_open(true);
+        // このソフトで前に使った入切に戻す (覚えていなければ設定の既定)
+        ACTIVATING.with(|a| a.set(true));
+        self.set_open(crate::appopen::initial());
+        ACTIVATING.with(|a| a.set(false));
         Ok(())
     }
+}
+
+thread_local! {
+    /// 有効化の時に戻した入切は、ソフトごとの記憶に書かない
+    static ACTIVATING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 impl ITfThreadMgrEventSink_Impl for TextService_Impl {
@@ -999,6 +1006,9 @@ impl ITfCompartmentEventSink_Impl for TextService_Impl {
     fn OnChange(&self, rguid: *const GUID) -> Result<()> {
         if unsafe { *rguid } == GUID_COMPARTMENT_KEYBOARD_OPENCLOSE {
             let open = self.is_open();
+            if !ACTIVATING.with(|a| a.get()) {
+                crate::appopen::changed(open);
+            }
             if !open {
                 let me = self.to_object();
                 TextService::end_composition(&me, true);

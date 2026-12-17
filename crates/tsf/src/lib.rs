@@ -14,6 +14,8 @@ mod prefs;
 mod ui;
 mod modeind;
 mod sound;
+mod appopen;
+mod dictpack;
 mod service;
 mod shared;
 mod toast;
@@ -338,6 +340,7 @@ pub unsafe extern "system" fn TzkTestSetting(key: *const u16, value: *const u16)
             "update-demo" => updatedlg::demo(),
             "dict-add" => dictui::test_add(rest.first().copied().unwrap_or(""), rest.get(1).copied().unwrap_or(""), num(2)),
             "dict-filter" => dictui::test_filter(rest.first().copied().unwrap_or("")),
+            "dict-manage" => dictui::test_manage(),
             "maki" => maki::test_expand(num(0) == 1),
             "maki-fix" => maki::test_fix(),
             "maki-anim" => maki::test_animate(num(0) == 1),

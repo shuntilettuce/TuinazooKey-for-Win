@@ -352,6 +352,10 @@ impl<T: Copy + PartialEq> Hits<T> {
     pub fn add(&mut self, r: D2D_RECT_F, t: T) {
         self.list.push((r, t));
     }
+    /// その印の矩形 (後から足したもの)。
+    pub fn rect_of(&self, t: T) -> Option<D2D_RECT_F> {
+        self.list.iter().rev().find(|(_, x)| *x == t).map(|(r, _)| *r)
+    }
     /// 後から足したものが上。
     pub fn at(&self, x: f32, y: f32) -> Option<T> {
         self.list.iter().rev().find(|(r, _)| inside(r, x, y)).map(|(_, t)| *t)

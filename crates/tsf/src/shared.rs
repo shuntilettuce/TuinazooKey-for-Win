@@ -500,7 +500,7 @@ pub fn import_system_dict(path: &std::path::Path) -> Option<usize> {
             k if k.contains("短縮") => "短縮よみ",
             _ => "名詞",
         };
-        words.push(UserWord { reading: tzk_core::text::to_hiragana(f[0].trim()), surface: f[1].trim().to_string(), kind: kind.into() });
+        words.push(UserWord { reading: tzk_core::text::to_hiragana(f[0].trim()), surface: f[1].trim().to_string(), kind: kind.into(), ..Default::default() });
     }
     if words.is_empty() {
         return None;

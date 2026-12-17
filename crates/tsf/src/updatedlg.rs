@@ -94,6 +94,15 @@ pub fn ask(heading: &str, body: &str) -> bool {
     show(heading, body, None, &[("はい", Hit::Yes, true), ("あとで", Hit::No, false)]) == Some(Hit::Yes)
 }
 
+/// 3つから選ぶ確認。yesならSome(true)、noならSome(false)、やめるか閉じたらNone。
+pub fn ask3(heading: &str, body: &str, yes: &'static str, no: &'static str) -> Option<bool> {
+    match show(heading, body, None, &[(yes, Hit::Yes, true), (no, Hit::No, false), ("やめる", Hit::Cancel, false)]) {
+        Some(Hit::Yes) => Some(true),
+        Some(Hit::No) => Some(false),
+        _ => None,
+    }
+}
+
 /// 見た目を確かめる (試験用)。3つの場面を順に出して自分で閉じる。
 #[allow(dead_code)]
 pub fn demo() {

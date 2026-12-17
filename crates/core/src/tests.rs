@@ -323,7 +323,7 @@ fn space_when_empty() {
 fn typo_candidates_from_user_dict() {
     // ユーザ辞書からの「もしかして」 (エンジンの直しとは別)。
     // ユーザ辞書の語から、読みが1字違いの物を候補にする。
-    let word = UserWord { reading: "ねこ".into(), surface: "猫".into(), kind: "名詞".into() };
+    let word = UserWord { reading: "ねこ".into(), surface: "猫".into(), kind: "名詞".into(), ..Default::default() };
     let mut r = Rig::new();
     r.user.push(word.clone());
     r.typ("neki");

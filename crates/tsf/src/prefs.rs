@@ -1,8 +1,8 @@
 ﻿//! 設定のウィンドウ。Mac版の設定画面 (macOS 13の仮想マシンで撮った画面) に合わせた形:
-//! 上に「基本・カスタマイズ・詳細設定」のタブ、その下に見出しと灰色の枠、枠の中に1行ずつ設定を並べる。
+//! 上に「基本・カスタマイズ・詳細設定」のタブ (と、Mac版に無い「Windows設定」)、その下に見出しと灰色の枠、枠の中に1行ずつ設定を並べる。
 //!
 //! 行の右端の部品: スイッチ・選ぶ (押すと一覧のメニュー)・数の上げ下げ・ボタン。変えるとすぐ効く。
-//! Mac版にあってWindows版で働かない項目 (Zenzai・AI言い換えなど) は出さない。Windows版だけの項目は近い所に置いた。
+//! Mac版にあってWindows版で働かない項目 (Zenzai・AI言い換えなど) は出さない。Windows版だけの項目と変換エンジンの設定は「Windows設定」のタブに置いた (Mac版の項目を広げた行はその場に置いた)。
 //! キー: Escで閉じる、↑↓ とホイールで送る、Ctrl+Tabでタブを移る。
 
 use std::cell::RefCell;
@@ -187,11 +187,6 @@ const TABS: &[Tab] = &[
                     t("予測変換を有効化", "prediction", true),
                     r("変換プロフィール", Ctl::Field { key: "profile", hint: "例：田中太郎/高校生", def: "", secret: false }),
                     note("shuntelligenceはあなたのプロフィールを文脈として考慮した変換ができます。名前や仕事、趣味などを入力すると、それに合わせた変換が出やすくなります。（実験的な機能のため、精度が不十分な場合があります）"),
-                    r("変換モデル", Ctl::Popup { key: "model", def: "standard", opts: MODEL_OPTS }),
-                    r("誤字訂正", Ctl::Popup { key: "typo_fix", def: "1", opts: &[("オフ", "0"), ("候補", "1"), ("置換", "2")] }),
-                    note("候補：打ち間違いを直した語を「もしかして」の候補に出します。置換：ライブ変換と変換の結果を直した形にします。"),
-                    t("英字の打ち分け", "latin", false),
-                    note("ローマ字のまま打った英単語を変換に混ぜます。iphoneと打つとiPhoneを候補に出し、大文字を混ぜて打つとその形のまま出します。"),
                 ],
             },
         ],
@@ -214,7 +209,6 @@ const TABS: &[Tab] = &[
                     td("「‥」「…」でも区切る", "punct_commit_leaders", true, "punct_commit"),
                     t("縦書きのとき、候補ウィンドウを本文の右側に出す", "vertical_cands_right", true),
                     t("ライブ変換で、続きを打っても変換結果がかなに戻らないようにする", "live_stable", true),
-                    t("ユーザ辞書の単語は、読みが一致する部分から変換して表示する（文の途中でも）", "user_dict_partial", true),
                     t("候補の選択色をTuinazooKeyの朱色にする", "cand_accent", true),
                     t("かなキー2回押しで再変換する（オフのときは「いい感じ変換」）", "kana_double", false),
                     t("選択テキスト加工を使う（Ctrl+Shift+J／巻物の「加工」）", "text_tools", false),
@@ -323,14 +317,6 @@ const TABS: &[Tab] = &[
         name: "詳細設定",
         sections: &[
             Section {
-                icon: '\u{E950}',
-                name: "shuntelligence設定",
-                rows: &[
-                    r("変換モデル", Ctl::Popup { key: "model", def: "standard", opts: MODEL_OPTS }),
-                    note("Mac版のZenzaiの代わりに、Windows版はshuntelligence Open v2で変換します。軽いモデルにすると、入力中のもたつきが改善されることがあります。"),
-                ],
-            },
-            Section {
                 icon: '\u{E916}',
                 name: "ポモドーロタイマー",
                 rows: &[
@@ -363,6 +349,34 @@ const TABS: &[Tab] = &[
                     r("TuinazooKey Version", Ctl::Info { id: I_VERSION }),
                     r("最終確認", Ctl::Info { id: I_UPDATE }),
                     r("", Ctl::Buttons { labels: &[("更新を確認", A_UPDATE)] }),
+                ],
+            },
+        ],
+    },
+    // 本家 (Mac版) に無い設定: 変換エンジンshuntelligenceの設定と、Windows版だけの機能
+    Tab {
+        icon: '\u{E7F4}',
+        name: "Windows設定",
+        sections: &[
+            Section {
+                icon: '\u{E950}',
+                name: "変換エンジン（shuntelligence）",
+                rows: &[
+                    r("変換モデル", Ctl::Popup { key: "model", def: "standard", opts: MODEL_OPTS }),
+                    note("Mac版のZenzaiの代わりに、Windows版はshuntelligence Open v2で変換します。軽いモデルにすると、入力中のもたつきが改善されることがあります。"),
+                    r("誤字訂正", Ctl::Popup { key: "typo_fix", def: "1", opts: &[("オフ", "0"), ("候補", "1"), ("置換", "2")] }),
+                    note("候補：打ち間違いを直した語を「もしかして」の候補に出します。置換：ライブ変換と変換の結果を直した形にします。"),
+                    t("英字の打ち分け", "latin", false),
+                    note("ローマ字のまま打った英単語を変換に混ぜます。iphoneと打つとiPhoneを候補に出し、大文字を混ぜて打つとその形のまま出します。"),
+                    t("ユーザ辞書の単語は、読みが一致する部分から変換して表示する（文の途中でも）", "user_dict_partial", true),
+                ],
+            },
+            Section {
+                icon: '\u{E765}',
+                name: "日本語入力の入切",
+                rows: &[
+                    t("ソフトごとに日本語入力の入切を覚える（ゲームなど）", "app_open_memory", true),
+                    t("初めて使うソフトでは日本語入力を入れる", "app_default_open", true),
                 ],
             },
         ],
@@ -844,9 +858,11 @@ fn paint_with(st: &mut Prefs, f: &Fonts, pen: &Pen, vw: f32, vh: f32) {
     // ---- 上の帯とタブ
     pen.fill(rect(0.0, 0.0, vw, BAR), 0.0, rgba(BG, 1.0));
     pen.fill(rect(0.0, BAR, vw, BAR + 1.0), 0.0, rgba(BAR_LINE, 1.0));
-    let cl = (vw - 284.0) / 2.0;
-    pen.fill(rect(cl, 11.0, cl + 284.0, 54.0), 9.0, rgba(SEG, 1.0));
-    const TAB_X: [(f32, f32); 3] = [(8.0, 74.0), (82.0, 179.0), (190.0, 272.0)];
+    // 4つ目の「Windows設定」はMac版に無いタブなので、右に足して帯を広げた
+    const SEG_W: f32 = 404.0;
+    let cl = (vw - SEG_W) / 2.0;
+    pen.fill(rect(cl, 11.0, cl + SEG_W, 54.0), 9.0, rgba(SEG, 1.0));
+    const TAB_X: [(f32, f32); 4] = [(8.0, 74.0), (82.0, 179.0), (190.0, 272.0), (280.0, 396.0)];
     for (i, t) in TABS.iter().enumerate() {
         let (a, b) = TAB_X[i];
         let tr = rect(cl + a, 19.0, cl + b, 46.0);
