@@ -124,7 +124,8 @@ pub fn run(name: &str) {
         "ポモドーロ停止" => crate::pomodoro::hide(),
         "設定" => crate::settings::toggle(),
         "単語登録" => crate::dictui::toggle(),
-        "GitHub" => crate::ui::open_url("https://github.com/azooKey/azooKey-Desktop"),
+        // Mac版はazooKey-Desktopを開くが、Windows版はこのリポジトリを開く
+        "GitHub" => crate::ui::open_url("https://github.com/shuntilettuce/TuinazooKey-for-Win"),
         _ => {}
     }
 }
