@@ -140,7 +140,7 @@ pub fn warm_up() {
 /// 配っている辞書に無いが、よく打つ語 (TuinazooKeyが足す)。読み・表記
 const ADDED_WORDS: &[(&str, &str)] = &[("おーぷんえーあい", "OpenAI"), ("おーぷんえいあい", "OpenAI")];
 
-/// ユーザー辞書とジャンル辞書の語をエンジンに入れる (文の途中でも変換できるように)。
+/// ユーザー辞書の語をエンジンに入れる (文の途中でも変換できるように)。ジャンル辞書の語は候補の一覧にだけ足す
 fn add_words(e: &mut Engine) {
     e.user_clear();
     // 「ユーザ辞書の単語は、読みが一致する部分から変換して表示する」がオフなら、読み全体の時だけ出す
@@ -283,6 +283,7 @@ pub fn config() -> Config {
     c.punct = int_of("punct", if bool_of("punct_comma", false) { 1 } else { 0 }) as u8;
     c.atok_keys = bool_of("atok_keys", false);
     c.page_size = int_of("page_size", 9).clamp(3, 9) as usize;
+    c.reconvert_wait_ms = int_of("reconvert_wait_ms", 1000).clamp(0, 5000) as u32;
     c.show_emoji = bool_of("show_emoji", true);
     c.show_kaomoji = bool_of("show_kaomoji", true);
     c.show_genre = bool_of("show_genre", true);

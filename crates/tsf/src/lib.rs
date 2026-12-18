@@ -44,6 +44,8 @@ mod toranomaki;
 mod host;
 mod ipc;
 mod session;
+// 音声入力は本家2.797の端末内の認識に合わせるまで入口を外している (0.2.2)
+#[allow(dead_code)]
 mod voice;
 mod update;
 

@@ -1,0 +1,19 @@
+# 本家2.797の再変換: 矢印で動いた後は表記のまま文中に挿入できる
+wait 1200
+set kana_double 1
+set reconvert_wait_ms 1000
+type kanji
+wait 300
+key ENTER
+wait 300
+expect 感じ
+key 0x15
+wait 150
+key 0x15
+wait 500
+expect 感じ
+key LEFT
+wait 200
+type a
+wait 300
+expect 感あじ

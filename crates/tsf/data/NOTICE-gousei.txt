@@ -1,0 +1,116 @@
+合成音声辞書 (data/tuinazookey_gousei.tsv) の権利表記
+
+単語募集ページ https://kisaragi-an.com/gousei-jisho.html のフッターの全文を転記しています (2026-12-18時点)。
+単語データのライセンスは CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/deed.ja)、クレジット表記は「合成音声辞書プロジェクト」です。Windows版では変更していません。
+
+スペシャルサンクス: Apple-cat 様
+
+合成音声辞書の単語データは CC BY 4.0 ライセンスで公開するよ（クレジット表記：合成音声辞書プロジェクト）。
+合成音声辞書は、TuinazooKeyのジャンル辞書として制作中だよ。
+単語の読みは各権利者・公式の表記を確認して収録するよ。
+©【鬼っ子ハンターついなちゃん】プロジェクト
+※「VOCALOID（ボーカロイド）」および「ボカロ」はヤマハ株式会社の登録商標です。
+※「ギャラ子」はヤマハ株式会社および株式会社スターダスト音楽出版の登録商標です。
+※「初音ミク」「鏡音リン」「鏡音レン」「巡音ルカ」「ピアプロ」「KAITO（ロゴ）」はクリプトン・フューチャー・メディア株式会社の登録商標です。
+※「VOICEROID」は株式会社AHSまたは株式会社エーアイの登録商標です。
+※「ぴた声」「月読アイ」「月読ショウタ」「弦巻マキ」「宮舞モカ」「ボカロ小学生 歌愛ユキ」は株式会社AHSの登録商標です。
+※「A.I.VOICE」「琴葉 茜」「琴葉 葵」「伊織弓鶴」「羽ノ華」は株式会社エーアイの登録商標です。
+※「CeVIO」「さとうささら」「すずきつづみ」は株式会社フロンティアワークスの登録商標です。
+※「VoiSona」は株式会社テクノスピーチの登録商標です。
+※「Synthesizer V」「VOICEPEAK」はDreamtonics株式会社の登録商標です。
+※「Voidol」はクリムゾンテクノロジー株式会社の登録商標です。
+※「CoeFont」は株式会社CoeFontの登録商標です。
+※「Seiren Voice」は株式会社ドワンゴの登録商標です。
+※「Megpoid」「がくっぽいど」「GUMI from Megpoid」「Lily」は株式会社インターネットの登録商標です。
+※「音街ウナ」は株式会社エム・ティー・ケーの登録商標です。
+※「結月ゆかり」「紲星あかり」は株式会社バンピーファクトリーの登録商標です。
+※「京町セイカ」は精華町の登録商標です。
+※「小春六花」「夏色花梨」「花隈千冬」は合同会社TOKYO6 ENTERTAINMENTの登録商標です。
+※「VOICEVOX」は廣芝和之の登録商標です。
+※「ずんだもん」「あんこもん」「東北ずん子」はSSS合同会社の登録商標です。
+※「ついなちゃん」は合同会社如月庵の登録商標です（商標登録第6656086号）。
+※「flower」「鳴花ヒメ」「鳴花ミコト」「心華」はガイノイドの登録商標です。
+※「IA -ARIA ON THE PLANETES-」「OИE -ARIA ON THE PLANETES-」は1st PLACE株式会社の登録商標です。
+※「COCOROBO（ココロボ）」はシャープ株式会社の登録商標です。
+※「Pepper」はソフトバンクロボティクスの登録商標です。
+※「重音テト」は株式会社TWINDRILLの登録商標です。
+※「夏語遥」「VOICEMITH」は飛天膠囊數位科技有限公司の登録商標です。
+※「洛天依」は上海禾念信息科技有限公司の登録商標です。
+※「ZERO-G」はZERO-G Ltd.の登録商標です。
+※「galaco」「ZOLA Project」「KYO」「YUU」「WIL」©Yamaha Corporation
+※「初音ミク」「鏡音リン」「鏡音レン」「巡音ルカ」「MEIKO」「KAITO」©Crypton Future Media, INC. www.piapro.net
+※「歌愛ユキ」「氷山キヨテル」「桜乃そら」「miki」「月読アイ」「月読ショウタ」「彩澄しゅお」「彩澄りりせ」「弦巻マキ」「水奈瀬コウ」「水奈瀬リト」「宮舞モカ」「フリモメン」「御手師マリー」「天音カナ」「鼓リズム」「鼓カノン」「ロボタ」「jamバンド」「ポロンちゃん」「フリモたん」「タオルの人」「音垣れい」「仁光ニコ」「Eleanor Forte」©AHS
+※「猫村いろは」©SANRIO CO., LTD.
+※「兎眠りおん」「夢眠ネム」©DEARSTAGE inc.
+※「CUL」「WhiteCUL」「ROSA」「REV」「MOONCUL」「WINDCUL」「オコ嬢」「りょうた」「REDCUL」「BLACKCUL」「濡鴉」「黒CUL」「赤CUL」「白CUL」©ZAN-SHIN
+※「GUMI」「神威がくぽ」「kokone」©INTERNET Co., Ltd.
+※「音街ウナ」©MTK / INTERNET Co., Ltd.
+※「v flower」「鳴花ヒメ」「鳴花ミコト」「心華」©Gynoid
+※「Ci flower」©Ci flower
+※「IA」「OИE」©1st PLACE Co.,Ltd.
+※「結月ゆかり」「紲星あかり」©VOCALOMAKETS powered by Bumpy Factory Corp.
+※「小春六花」「夏色花梨」「花隈千冬」©TOKYO6 ENTERTAINMENT
+※「京町セイカ」©精華町
+※「東北ずん子」「東北イタコ」「東北きりたん」「ずんだもん」「四国めたん」「九州そら」「中国うさぎ」「中部つるぎ」「あんこもん」「大江戸ちゃんこ」©SSS LLC.
+※「琴葉茜」「琴葉葵」「伊織弓鶴」「羽ノ華」「結城香」「日ノ出賢」「潮崎かずき」「風見壮一」「若穂みのり」「栗田まろん」「紅桜ショウガ」「A.I.VOICEアナウンス部」©AI, Inc.
+※「唯世かのん」「唯世かのん 咲」©Yuise Kanon Project
+※「夜語トバリ」©レース・ノアエ
+※「参者燦様」「管狐」「丹下マロリ」「母上-零-」©丹下琴絵project
+※「青山龍星」©VirVox Project
+※「式狼縁」「式大元」「ちび式じい」©MUGEN.
+※「ユニティちゃん」©Unity Technologies Japan.KK
+※「RIA」©リアプロダクション
+※「来果」©SPROCAT
+※「カキョウヨサリ」©Kakyo Yosari
+※「雪音りう」©さじのき
+※「さとうささら」「すずきつづみ」「タカハシ」©CeVIO
+※「知声」「機流音」「AiSuu」「MYK-IV」「トモ」「田中傘」©Techno-Speech, Inc.
+※「親水求実」©おやすいプロジェクト
+※「葦江音綺」©葦江音綺Project
+※「#kzn」©Kizuna AI Inc.
+※「双葉湊音」©Gasoline Alley Inc.
+※「Pepper」©SoftBank Robotics
+※「たかむらひびき」「かざまつりあさひ」「こむらさきももか」「やまだかのん」©Konami Digital Entertainment
+※「奏兎める」©candy cream algorithm, Inc.
+※「玉姫」©NORIPRO
+※「りむる」「ミライ小町」©Bandai Namco Entertainment Inc.
+※「SELENA」「瑛璨」©Chorical LLC
+※「月音」©Tsukino
+※「梵そよぎ」©Soyogi Fractal
+※「ジャスパー」「乙辺ヒスイ」©GEMVOX
+※「雨衣」©Ui Shigure / ©INCOLORE
+※「ルウル」©rurudot
+※「那由歌」©project nayuta
+※「柚凛」©Sephirese Limited
+※「一花」©774inc. / ©AWU
+※「樋辻澪」©ANDERSONTART
+※「ray」©TOKYO SCHOOL OF MUSIC & DANCE
+※「メカスズカ」©Ichimatsu Suzuka
+※「Bennett Fantasia」©VoCreatures Pty, Ltd.
+※「夢ノ結唱 POPY」「夢ノ結唱 ROSE」「夢ノ結唱 PASTEL」「夢ノ結唱 HALO」「夢ノ結唱 AVER」©BanG Dream! Project
+※「可不」「狐子」「裏命」「羽累」「星界」「花譜」「理芽」「ヰ世界情緒」「幸祜」「春猿火」©KAMITSUBAKI STUDIO
+※「Voidoll」©NHN PlayArt Corp. ©DWANGO Co., Ltd.
+※「音宮いろは」「音宮うらら」「声乃ツバサ」「ゲート・ジョブス」「吹替の妖精ミランダ」「キューティ・エイリアン ペロロ」「音城ツカサ」「くりむ蔵」「奏ミナト」「華園ことね」「ソフィア・ラムフィールド」「七咲カノン」©CRIMSON TECHNOLOGY, Inc.
+※「アリアル」「ミリアル」「アベルーニ」©CoeFont Co.,Ltd.
+※「めろう」「ナクモ」「ソウマ」「ルノ」©STUDIO NEUTRINO
+※「Mac音ナナ」「蒔音ナナ」「Mac音ココ」「白ココ」「黒ココ」「Mac音パパ」「Mac音プチ」「ちびナナ」©マクネナナプロジェクトR / Mac音家制作委員会
+※「重音テト」©線/小山乃舞世/TWINDRILL
+※「足立レイ」©Mechanical Girl
+※「春日部つむぎ」©KASUKABE project
+※「紡乃世詞音」©KADOKAWA CORPORATION
+※「Rana」©WEVE INC.
+※「蒼姫ラピス」「メルリ」©i-style project
+※「吉田くん」©DLE
+※「MAI」「Liam」ほかDreamtonics製Synthesizer V音声データベース ©Dreamtonics Co., Ltd.
+※「ANRI」「JUN」「NOA Hex」「ANDI」©AUDIOLOGIE Co., Ltd.
+※「星塵」「海伊」「赤羽」「詩岸」「蒼穹」「牧心」©Beijing Photek S&T Development Co., Ltd.
+※「夏語遥」「OSCAR」©E-CAPSULE Co. Ltd.
+※「アルカナ・レゾナンス」©Timedomain Inc.
+※「小夜/SAYO」©SAYO Project
+※「ぞん子」©ZONe
+※「No.7」©No.7製作委員会
+※「あいえるたん」©infiniteloop Co.,Ltd
+※「ついなちゃん」「咲ちゃん」「蓮鬼ねむ」「後鬼」「前鬼」「夢酔じょうこ」「小林コタロー」「八蜂鞠ククリ」「涙目コロン」「谷崎カリン」「ニャンスケ」「如月宝庵」「高遠咲」「高遠空」「タニコロくん」©【鬼っ子ハンターついなちゃん】プロジェクト
+※「風花ゆき」「安倍広葉」「鈴乃」「うー太郎」©スノーフレーク
+※「麗白つむぎ」「小太刀咲夜」©project Unreally
+※その他、本ページに掲載されているキャラクター名・ソフトウェア名・製品名・イベント名・会社名・団体名等は、各権利者の商標または登録商標です。本ページは名称と読み方の紹介を目的としたもので、各権利者との提携・推奨を示すものではありません。権利表記に誤りや不足がありましたら、ご連絡いただければ速やかに修正いたします。

@@ -204,82 +204,7 @@ unsafe fn around(ctx: &ITfContext, ec: u32) -> (String, String, bool) {
     (left, right, readable)
 }
 
-/// 確定済みの文の中を、前後の単語・文節の境目まで動く。selectなら選択を伸ばす。
-const MOVE_WIN: usize = 80;
-
-unsafe fn move_in_document(ctx: &ITfContext, ec: u32, next: bool, select: bool, recent: &[(String, String)]) {
-    let Some((r, ase)) = selection_with_style(ctx, ec) else { return };
-    let sel_text = range_text(ec, &r, 4096);
-    let Some(sc) = r.Clone().ok() else { return };
-    let _ = sc.Collapse(ec, TF_ANCHOR_START);
-    let ws = sc.clone();
-    let mut moved_l = 0;
-    let _ = ws.ShiftStart(ec, -(MOVE_WIN as i32), &mut moved_l, std::ptr::null());
-    let left_text = if moved_l != 0 { range_text(ec, &ws, MOVE_WIN + 16) } else { String::new() };
-    let right_text = {
-        let Some(ec2) = r.Clone().ok() else { return };
-        let _ = ec2.Collapse(ec, TF_ANCHOR_END);
-        let mut moved = 0;
-        if ec2.ShiftEnd(ec, MOVE_WIN as i32, &mut moved, std::ptr::null()).is_ok() && moved != 0 {
-            range_text(ec, &ec2, MOVE_WIN + 16)
-        } else {
-            String::new()
-        }
-    };
-    let window = format!("{left_text}{sel_text}{right_text}");
-    let left_u16 = left_text.encode_utf16().count();
-    let sel_u16 = sel_text.encode_utf16().count();
-    let active_u16 = if ase == TF_AE_START { left_u16 } else { left_u16 + sel_u16 };
-    let anchor_u16 = if ase == TF_AE_START { left_u16 + sel_u16 } else { left_u16 };
-    let mut offs = vec![0usize];
-    let mut acc = 0usize;
-    for c in window.chars() {
-        acc += c.len_utf16();
-        offs.push(acc);
-    }
-    let char_at = |u: usize| offs.iter().position(|&x| x >= u).unwrap_or(offs.len().saturating_sub(1));
-    let active = char_at(active_u16);
-    let anchor = char_at(anchor_u16);
-    let reading = recent.iter().rev().find(|(s, r)| !r.is_empty() && s == &window).map(|(_, r)| r.clone());
-    let bounds = shared::with_engine(|e| tzk_core::compose::clause_bounds(e, "", &window, reading.as_deref()));
-    let target = if next {
-        bounds.iter().copied().filter(|&b| b > active).min()
-    } else {
-        bounds.iter().copied().filter(|&b| b < active).max()
-    };
-    let Some(target) = target else { return };
-    let target_u16 = offs[target];
-    let anchor_u16 = offs[anchor];
-    let (start_u16, end_u16, style) = if select {
-        if target_u16 == anchor_u16 {
-            (target_u16, target_u16, TF_AE_NONE)
-        } else if target_u16 > anchor_u16 {
-            (anchor_u16, target_u16, TF_AE_END)
-        } else {
-            (target_u16, anchor_u16, TF_AE_START)
-        }
-    } else {
-        (target_u16, target_u16, TF_AE_NONE)
-    };
-    let base = ws.clone();
-    let _ = base.Collapse(ec, TF_ANCHOR_START);
-    let range = base;
-    if end_u16 > 0 {
-        let mut moved = 0;
-        let _ = range.ShiftEnd(ec, end_u16 as i32, &mut moved, std::ptr::null());
-    }
-    if start_u16 > 0 {
-        let mut moved = 0;
-        let _ = range.ShiftStart(ec, start_u16 as i32, &mut moved, std::ptr::null());
-    }
-    let sel = [TF_SELECTION {
-        range: std::mem::ManuallyDrop::new(Some(range)),
-        style: TF_SELECTIONSTYLE { ase: style, fInterimChar: FALSE },
-    }];
-    let _ = ctx.SetSelection(ec, &sel);
-}
-
-// ------------------------------------------------------------------ キー
+// -------------------------------------------------------------------------- キー
 
 #[derive(Clone, Copy, PartialEq)]
 enum Action {
@@ -298,13 +223,8 @@ enum Action {
     Panel(u32),
     /// 打っている時のCtrl+S: いい感じ変換 (外部API)
     AiConvert,
-    /// 確定済みの文の中で、前後の単語・文節へ移動・選択する
-    ClauseMove { next: bool, select: bool },
     /// 押しっぱなしの繰り返し。何もせずに受け取る (ウィンドウの開け閉めが往復しないように)
     Eat,
-    VoiceStart,
-    VoiceStop,
-    VoiceCancel,
 }
 
 fn down(vk: VIRTUAL_KEY) -> bool {
@@ -413,31 +333,11 @@ impl TextService {
         if vk == VK_PACKET.0 as u32 {
             return Action::Pass;
         }
-        if crate::voice::is_active() {
-            if vk == VK_ESCAPE.0 as u32 && !repeat {
-                return Action::VoiceCancel;
-            }
-            if !repeat && crate::voice::shortcut_matches(&crate::voice::shortcut_spec(), vk, ctrl, alt, shift) {
-                return Action::VoiceStop;
-            }
-            return Action::Pass;
-        }
-        if !repeat && self.is_open() {
-            let spec = crate::voice::shortcut_spec();
-            if !spec.is_empty() && crate::voice::shortcut_matches(&spec, vk, ctrl, alt, shift) {
-                return Action::VoiceStart;
-            }
-        }
         let vkk = VIRTUAL_KEY(vk as u16);
         // 文字コードの付箋が出ている間だけ、Escでそれを消す
         if !alt && vkk == VK_ESCAPE && crate::panel::is_char_visible() {
             crate::panel::hide_char();
             return Action::Eat;
-        }
-        // 確定済みの文 (未確定文字なし) で、Ctrl+Alt+←→は単語・文節の移動、Ctrl+Alt+Shift+←→は選択 (設定clause_moveの時だけ。
-        // Ctrl+Shift+←→はどのソフトでも単語の選択なので使わない)
-        if self.is_open() && self.st.borrow().composer.is_empty() && ctrl && alt && matches!(vkk, VK_LEFT | VK_RIGHT) && crate::settings::bool_of("clause_move", false) {
-            return Action::ClauseMove { next: vkk == VK_RIGHT, select: shift };
         }
         if alt {
             // 入力メニューに書いたCtrl+Alt+Shift+5 (続きを書く)
@@ -1226,18 +1126,6 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 return Ok(TRUE);
             }
             Action::Eat => return Ok(TRUE),
-            Action::VoiceStart => {
-                voice_start();
-                return Ok(TRUE);
-            }
-            Action::VoiceStop => {
-                crate::voice::request_stop();
-                return Ok(TRUE);
-            }
-            Action::VoiceCancel => {
-                voice_cancel();
-                return Ok(TRUE);
-            }
             _ => {}
         }
         let Some(ctx) = pic else { return Ok(FALSE) };
@@ -1248,7 +1136,6 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 }
             }
             Action::Reconvert => TextService::reconvert(&me, ctx),
-            Action::ClauseMove { next, select } => TextService::move_clause(&me, ctx, next, select),
             Action::Extra(english) => {
                 let found = me.services_run(|c, l, r| c.extra(english, l, r));
                 if !found {
@@ -1346,17 +1233,6 @@ impl TextService {
             }
         }
         st.ctrl_tap = Some(now);
-    }
-
-    /// 確定済みの文の中で、前後の単語・文節へキャレットを動かす (selectなら選択を伸ばす)。
-    fn move_clause(this: &ComObject<TextService>, ctx: &ITfContext, next: bool, select: bool) {
-        let tid = this.st.borrow().tid;
-        let recent = this.st.borrow().recent.clone();
-        let c2 = ctx.clone();
-        let _ = edit(ctx, tid, true, move |ec| {
-            unsafe { move_in_document(&c2, ec, next, select, &recent) };
-            Ok(())
-        });
     }
 
     /// 選んでいる文 (無ければ直前に確定した文) を変換し直す。
@@ -2173,3 +2049,38 @@ pub fn test_local_engine() -> bool {
     crate::shared::engine_loaded()
 }
 
+
+/// 本家2.797の「次／前の単語・文節へ移動」「…まで選択」(Mac版はOption+F/B)。キーはWindowsの決まりどおりCtrl+→／←
+/// (Shiftで選択) のままアプリに任せ、入力メニューから選んだ時は、そのキーをアプリへ送る (本家がOption+→／←を送るのと同じ)。
+pub fn word_move(next: bool, select: bool) {
+    use windows::Win32::UI::Input::KeyboardAndMouse::*;
+    log(&format!("word_move next={next} select={select}"));
+    // 試験の時はキーを送らない (試験はフォーカスを取らずに流す)
+    if std::env::var_os("TZK_SNAP_DIR").is_some() {
+        return;
+    }
+    let key = |vk: VIRTUAL_KEY, up: bool, ext: bool| {
+        let mut flags = KEYBD_EVENT_FLAGS(0);
+        if up {
+            flags |= KEYEVENTF_KEYUP;
+        }
+        if ext {
+            flags |= KEYEVENTF_EXTENDEDKEY;
+        }
+        INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk, wScan: 0, dwFlags: flags, time: 0, dwExtraInfo: 0 } } }
+    };
+    let arrow = if next { VK_RIGHT } else { VK_LEFT };
+    let mut seq = vec![key(VK_CONTROL, false, false)];
+    if select {
+        seq.push(key(VK_SHIFT, false, false));
+    }
+    seq.push(key(arrow, false, true));
+    seq.push(key(arrow, true, true));
+    if select {
+        seq.push(key(VK_SHIFT, true, false));
+    }
+    seq.push(key(VK_CONTROL, true, false));
+    unsafe {
+        SendInput(&seq, std::mem::size_of::<INPUT>() as i32);
+    }
+}

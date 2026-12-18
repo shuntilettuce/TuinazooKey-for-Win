@@ -217,6 +217,8 @@ const TABS: &[Tab] = &[
                     t("ライブ変換で、続きを打っても変換結果がかなに戻らないようにする", "live_stable", true),
                     t("候補の選択色をTuinazooKeyの朱色にする", "cand_accent", true),
                     t("かなキー2回押しで再変換する（オフのときは「いい感じ変換」）", "kana_double", false),
+                    r("再変換で文中に削除だけした後、確定とみなすまでの待ち時間", Ctl::Stepper { key: "reconvert_wait_ms", def: 1000, min: 0, max: 5000, step: 100, unit: "秒", scale: 1000 }),
+                    note("再変換した文では、候補を選んだ後の普通のキー入力で全文を確定して次の文へ進みます。矢印キーなどで移動・削除した直後は文中へ挿入できます。文中で削除だけした場合は、この待ち時間内に打てば挿入、過ぎてから打てば確定になります（既定1.0秒）。"),
                     t("選択テキスト加工を使う（Ctrl+Shift+J／巻物の「加工」）", "text_tools", false),
                     t("AI言い換え提案を使う（Ctrl+Shift+5）", "ai_paraphrase", true),
                     r("", Ctl::Buttons { labels: &[("テキスト加工の定義を編集（連番・行頭記号・囲み）", A_TEXTDEF)] }),
@@ -235,8 +237,8 @@ const TABS: &[Tab] = &[
                 rows: &[
                     Row { label: "言葉", ctl: Ctl::Sub, indent: false, dep: None, when: None },
                     t("異体字・旧字体の候補を表示する（國・學・神など）", "show_variants", true),
-                    t("ジャンル辞書の候補を表示する（文学）", "show_genre", true),
-                    note("文学辞書は、青空文庫「公開中 作家別作品一覧：全て 拡張版」書誌CSV（CC BY 4.0）から本家TuinazooKeyが作ったものです。ほかのジャンル辞書は、本家から受け渡されていないため入れていません。"),
+                    t("ジャンル辞書の候補を表示する（文学・合成音声・方相氏・文化人類学・ついなちゃん）", "show_genre", true),
+                    note("文学辞書は、青空文庫「公開中 作家別作品一覧：全て 拡張版」書誌CSV（CC BY 4.0）から本家TuinazooKeyが作成したものです。合成音声辞書は本家TuinazooKeyの合成音声辞書プロジェクトの単語データ（CC BY 4.0、©【鬼っ子ハンターついなちゃん】プロジェクト、Special thanks：Apple-cat 様）で、キャラクター名・製品名などは各権利者の商標です。方相氏・文化人類学・ついなちゃんの辞書は本家の作者の許可を得て使用しています。妖怪と民俗学の辞書は、本家の作者が各機関に確認を取るまで同梱していません。"),
                     t("シソーラス候補を表示する（日本語WordNet）", "show_synonyms", false),
                     t("英語変換候補を表示する（WordNet＋JMdict）", "show_english", false),
                     Row { label: "記号・数字", ctl: Ctl::Sub, indent: false, dep: None, when: None },
@@ -400,16 +402,6 @@ const TABS: &[Tab] = &[
                 rows: &[
                     t("打っている間のCtrl+U・I・O・P・TをMS-IMEの割り当てにする（ひらがな・カタカナ・半角カナ・全角英数・半角英数）", "ctrl_msime", false),
                     note("オフの時はazooKey-Desktopと同じ割り当てです。Ctrl+Pは候補の上、Ctrl+Iはカタカナで、Ctrl+U・O・Tはアプリに渡します。"),
-                    t("確定済みの文でCtrl+Alt+←／→を前後の単語・文節への移動にする（Shiftも押すとそこまで選択）", "clause_move", false),
-                    note("未確定文字を打っている間は効きません。区切りは変換エンジンで決め、読みが分からない文は字の種類の境目で区切ります。"),
-                ],
-            },
-            Section {
-                icon: '\u{E720}',
-                name: "音声入力",
-                rows: &[
-                    r("音声入力のショートカット", Ctl::Hotkey { key: "voice_shortcut" }),
-                    note("Windowsの音声認識（日本語）で聞き取ります。入力メニューの「音声入力」からも始められます。もう一度押すかEscで止まり、Escで止めた時は何も入れずに取り消します。"),
                 ],
             },
         ],
@@ -782,7 +774,8 @@ fn paint_with(st: &mut Prefs, f: &Fonts, pen: &Pen, vw: f32, vh: f32) {
                     pen.fill(rect(s.left - 0.5, s.top - 0.5, s.right + 0.5, s.bottom + 1.0), 4.5, rgba(0x000000, 0.16));
                     pen.fill(s, 4.0, rgba(0xffffff, 1.0));
                     chevrons(pen, sx + 6.5, mid, 0x4a4a4a);
-                    let n = format!("{}", v / scale);
+                    // ミリ秒を秒で出す時 (scale 1000) は小数1桁まで
+                    let n = if scale == 1000 { format!("{:.1}", v as f64 / 1000.0) } else { format!("{}", v / scale) };
                     let (nw, _) = pen.measure(&n, &f.label, 100.0);
                     pen.text(&n, &f.label, sx - 10.0 - nw, mid - 9.5, 100.0, ink);
                     st.hits.add(rect(sx - 2.0, mid - 12.0, sx + 15.0, mid), Hit::Ctl(gsi, ri, 1));

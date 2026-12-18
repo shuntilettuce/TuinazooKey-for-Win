@@ -1057,3 +1057,60 @@ fn english_word_to_katakana() {
     assert_eq!(r.view().text, "今日は");
 }
 
+
+
+fn reconv_rig(wait_ms: u32) -> Rig {
+    let mut r = Rig::new();
+    r.cfg.live = false;
+    r.cfg.reconvert_wait_ms = wait_ms;
+    {
+        let mut e = engine().lock().unwrap();
+        let left = String::new();
+        let mut s = Services { engine: Some(&mut e), data: data(), hist: &mut r.hist, table: &r.table, cfg: &r.cfg, user: &r.user, left: &left, right: "", typed: None };
+        r.c.reconvert("きょうはいいてんきです", &mut s);
+    }
+    assert_eq!(r.view().text, "今日はいい天気です");
+    r
+}
+
+/// 本家2.797の再変換: 候補を選んだ後の普通のキーは全文を確定して次の文へ
+#[test]
+fn reconvert_char_commits_whole() {
+    let mut r = reconv_rig(1000);
+    r.typ("a");
+    assert_eq!(r.out, "今日はいい天気です");
+    assert_eq!(r.view().text, "あ");
+}
+
+/// 矢印で動いた後は、表記のまま文中に挿入できる
+#[test]
+fn reconvert_move_then_insert() {
+    let mut r = reconv_rig(1000);
+    r.key(Key::Left);
+    r.key(Key::Left);
+    assert_eq!(r.view().text, "今日はいい天気です");
+    r.typ("a");
+    assert_eq!(r.out, "");
+    assert_eq!(r.view().text, "今日はいい天気あです");
+}
+
+/// 削除だけした後: 待ち時間の内なら挿入、過ぎたら全文を確定して次の文
+#[test]
+fn reconvert_delete_then_wait() {
+    let mut r = reconv_rig(60_000);
+    r.key(Key::Backspace);
+    assert_eq!(r.view().text, "今日はいい天気で");
+    r.typ("a");
+    assert_eq!(r.out, "");
+    assert_eq!(r.view().text, "今日はいい天気であ");
+
+    let mut r = reconv_rig(0);
+    r.key(Key::Backspace);
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    r.typ("a");
+    assert_eq!(r.out, "今日はいい天気で");
+    assert_eq!(r.view().text, "あ");
+}
+
+
+

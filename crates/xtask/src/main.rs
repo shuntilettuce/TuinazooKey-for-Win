@@ -838,8 +838,11 @@ fn package() -> R {
     copy(&r.join("crates/tsf/data/NOTICE.txt"), &out.join("NOTICE-KanjiVG.txt"))?;
     copy(&r.join("crates/tsf/data/NOTICE-dictionaries.txt"), &out.join("NOTICE-dictionaries.txt"))?;
     copy(&r.join("crates/tsf/data/NOTICE-third-party.txt"), &out.join("NOTICE-third-party.txt"))?;
+    copy(&r.join("crates/tsf/data/NOTICE-gousei.txt"), &out.join("NOTICE-gousei.txt"))?;
     copy(&r.join("NOTICE.md"), &out.join("NOTICE.md"))?;
     copy(&r.join("crates/kkc/engine/LICENSE"), &out.join("LICENSE-shuntelligence-engine.txt"))?;
+    // Windows版のMIT。NOTICE.mdが参照する (MITは写しに著作権表示と許諾文を含める事を求める)
+    copy(&r.join("LICENSE"), &out.join("LICENSE"))?;
     let mut total = 0u64;
     let mut stack = vec![out.clone()];
     while let Some(d) = stack.pop() {
@@ -888,6 +891,10 @@ fn manifest(args: &[String]) -> R {
     if let Some(p) = args.first() {
         let body = std::fs::read_to_string(p).map_err(e)?;
         for line in body.trim_start_matches('\u{feff}').lines() {
+            // 隠した変更の段落 (更新の確認で出す方) から先は表の注記に入れない
+            if line.trim_start().starts_with("<!--") {
+                break;
+            }
             let l = line.trim_start_matches('#').trim();
             let l = l.trim_start_matches('-').trim();
             if l.is_empty() || l.starts_with("##") {

@@ -50,6 +50,8 @@ pub struct Config {
     /// 矢印キーで文節の伸縮、Shift+矢印で文節の移動 (ATOK式)
     pub atok_keys: bool,
     pub page_size: usize,
+    /// 再変換した文の途中で削除だけした後、打った字を挿入とみなす時間 (ミリ秒)。過ぎてから打つと全文を確定する (本家2.797、既定1.0秒)
+    pub reconvert_wait_ms: u32,
     pub show_emoji: bool,
     pub show_kaomoji: bool,
     pub show_genre: bool,
@@ -101,6 +103,7 @@ impl Default for Config {
             punct: 0,
             atok_keys: false,
             page_size: 9,
+            reconvert_wait_ms: 1000,
             show_emoji: true,
             show_kaomoji: true,
             show_genre: true,
@@ -412,6 +415,19 @@ pub struct Composer {
     typed: String,
     /// この入力で押したキーの数 (巻物の「打鍵」)
     strokes: usize,
+    /// 再変換した文を編集している時の状態 (本家2.797の再変換の動き)
+    reconv: Option<ReconvEdit>,
+}
+
+/// 再変換した文の上での直前の操作。
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum ReconvEdit {
+    /// 変換し直した直後 (候補を選んでいる)
+    Fresh,
+    /// 矢印・修飾キーで動いた後。打った字は文中に挿入する
+    Moved,
+    /// 削除だけした後。待ち時間の内なら挿入、過ぎたら全文を確定して次の文へ
+    Deleted(std::time::Instant),
 }
 
 fn push_unique(v: &mut Vec<Cand>, c: Cand) {
@@ -470,6 +486,9 @@ impl Composer {
     pub fn reconvert(&mut self, reading: &str, svc: &mut Services) {
         self.set_reading(reading);
         self.start_convert(svc);
+        if self.conv.is_some() {
+            self.reconv = Some(ReconvEdit::Fresh);
+        }
     }
 
     /// 読み変換を通さず、そのままの表記を未確定の文として入れる (音声入力など)。
@@ -601,6 +620,9 @@ impl Composer {
     /// キーを処理する。使わないキーならfalse (アプリに渡す)。
     pub fn key(&mut self, key: Key, m: Mods, svc: &mut Services) -> bool {
         self.foot.clear();
+        if self.is_empty() {
+            self.reconv = None;
+        }
         // 巻物に出すローマ字と打鍵の数 (新しい入力の始まりで数え直す)
         if self.is_empty() {
             self.typed.clear();
@@ -616,6 +638,14 @@ impl Composer {
             // 打ち間違いの直しは「もしかして」の印を付けて出す (提案の口から受けて候補に戻す)。
             // エンジンの誤字訂正は、候補の一覧を作る時だけ入れる (clause_cands_raw)。
             e.set_suggest(true);
+        }
+        if self.reconv.is_some() {
+            if let Some(r) = self.reconv_key(key, m, svc) {
+                if self.is_empty() {
+                    self.reconv = None;
+                }
+                return r;
+            }
         }
         if self.conv.is_some() {
             let r = self.key_conv(key, m, svc);
@@ -685,6 +715,10 @@ impl Composer {
 
     fn update_live(&mut self, svc: &mut Services) {
         let prev = self.live.take().map(|t| (t, std::mem::take(&mut self.live_kana)));
+        // 再変換した文を表記のまま直している間は、ライブ変換で書き換えない
+        if matches!(self.reconv, Some(ReconvEdit::Moved | ReconvEdit::Deleted(_))) {
+            return;
+        }
         if !svc.cfg.live || !self.tail.is_empty() {
             return;
         }
@@ -880,6 +914,85 @@ impl Composer {
         Some((self.head.keys.chars().take(n).collect(), self.head.span_ends()))
     }
 
+
+    /// 再変換した文の上のキー (本家2.797)。候補を選んだ後の普通のキーは全文を確定して次の文へ進む (いつもの動き)。
+    /// 矢印・修飾キーで動いたり削除したりすると、変換し直した表記のまま文中を直せる。削除だけした後は、待ち時間の内に
+    /// 打てば挿入、過ぎてから打てば全文を確定して次の文を始める。Noneならいつもの処理に任せる
+    fn reconv_key(&mut self, key: Key, m: Mods, svc: &mut Services) -> Option<bool> {
+        let state = self.reconv?;
+        if let Some(conv) = &self.conv {
+            if conv.predict {
+                return None;
+            }
+            let into_edit = !m.ctrl && !m.shift && matches!(key, Key::Left | Key::Right | Key::Backspace | Key::Delete);
+            if !into_edit {
+                if matches!(key, Key::Char(_)) || key == Key::Escape {
+                    self.reconv = None;
+                }
+                return None;
+            }
+            // 表記のまま、キャレットを末尾に置いて直す状態へ
+            let text = surfaces(&conv.clauses);
+            self.conv = None;
+            self.head = Default::default();
+            self.tail.clear();
+            self.live = None;
+            self.live_kana.clear();
+            self.live_segs.clear();
+            self.live_fix = None;
+            for ch in text.chars() {
+                self.head.units.push(Unit { ch, keys_end: 0 });
+            }
+            self.reconv = Some(match key {
+                Key::Left => {
+                    if let Some(u) = self.head.units.pop() {
+                        self.tail.insert(0, u);
+                    }
+                    ReconvEdit::Moved
+                }
+                Key::Right => ReconvEdit::Moved,
+                Key::Backspace => {
+                    self.head.backspace();
+                    ReconvEdit::Deleted(std::time::Instant::now())
+                }
+                _ => ReconvEdit::Deleted(std::time::Instant::now()),
+            });
+            return Some(true);
+        }
+        match key {
+            Key::Char(c) if !m.ctrl => {
+                let late = matches!(state, ReconvEdit::Deleted(t) if t.elapsed().as_millis() > svc.cfg.reconvert_wait_ms as u128);
+                if !late {
+                    return None;
+                }
+                // 待ち時間を過ぎた: 直した文を確定し、打った字から次の文を始める
+                self.head.flush(svc.table);
+                let mut text: String = self.head.units.iter().map(|u| u.ch).collect();
+                text.extend(self.tail.iter().map(|u| u.ch));
+                self.reset();
+                self.commit = Some(text);
+                self.commit_reading.clear();
+                self.type_char(c, m.shift, svc);
+                Some(true)
+            }
+            Key::Backspace | Key::Delete if !m.ctrl => {
+                if state != ReconvEdit::Moved {
+                    self.reconv = Some(ReconvEdit::Deleted(std::time::Instant::now()));
+                }
+                None
+            }
+            Key::Left | Key::Right | Key::Home | Key::End => {
+                self.reconv = Some(ReconvEdit::Moved);
+                None
+            }
+            _ => {
+                if m.ctrl || m.shift {
+                    self.reconv = Some(ReconvEdit::Moved);
+                }
+                None
+            }
+        }
+    }
     fn key_input(&mut self, key: Key, m: Mods, svc: &mut Services) -> bool {
         match key {
             Key::Char(c) => {
