@@ -101,15 +101,19 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().collect()
 }
 
-unsafe fn selection(ctx: &ITfContext, ec: u32) -> Option<ITfRange> {
+unsafe fn selection_with_style(ctx: &ITfContext, ec: u32) -> Option<(ITfRange, TfActiveSelEnd)> {
     let mut sel = [TF_SELECTION::default()];
     let mut n = 0u32;
     ctx.GetSelection(ec, TF_DEFAULT_SELECTION, &mut sel, &mut n).ok()?;
     if n == 0 {
         return None;
     }
-    let r = std::mem::ManuallyDrop::into_inner(sel[0].range.clone());
-    r
+    let r = std::mem::ManuallyDrop::into_inner(sel[0].range.clone())?;
+    Some((r, sel[0].style.ase))
+}
+
+unsafe fn selection(ctx: &ITfContext, ec: u32) -> Option<ITfRange> {
+    selection_with_style(ctx, ec).map(|(r, _)| r)
 }
 
 /// 縦書きか。アプリが縦書きの属性 (TSATTRID_Text_VerticalWriting) を返せばそれ、返さなければ文字の矩形が縦長か。
@@ -200,6 +204,81 @@ unsafe fn around(ctx: &ITfContext, ec: u32) -> (String, String, bool) {
     (left, right, readable)
 }
 
+/// 確定済みの文の中を、前後の単語・文節の境目まで動く。selectなら選択を伸ばす。
+const MOVE_WIN: usize = 80;
+
+unsafe fn move_in_document(ctx: &ITfContext, ec: u32, next: bool, select: bool, recent: &[(String, String)]) {
+    let Some((r, ase)) = selection_with_style(ctx, ec) else { return };
+    let sel_text = range_text(ec, &r, 4096);
+    let Some(sc) = r.Clone().ok() else { return };
+    let _ = sc.Collapse(ec, TF_ANCHOR_START);
+    let ws = sc.clone();
+    let mut moved_l = 0;
+    let _ = ws.ShiftStart(ec, -(MOVE_WIN as i32), &mut moved_l, std::ptr::null());
+    let left_text = if moved_l != 0 { range_text(ec, &ws, MOVE_WIN + 16) } else { String::new() };
+    let right_text = {
+        let Some(ec2) = r.Clone().ok() else { return };
+        let _ = ec2.Collapse(ec, TF_ANCHOR_END);
+        let mut moved = 0;
+        if ec2.ShiftEnd(ec, MOVE_WIN as i32, &mut moved, std::ptr::null()).is_ok() && moved != 0 {
+            range_text(ec, &ec2, MOVE_WIN + 16)
+        } else {
+            String::new()
+        }
+    };
+    let window = format!("{left_text}{sel_text}{right_text}");
+    let left_u16 = left_text.encode_utf16().count();
+    let sel_u16 = sel_text.encode_utf16().count();
+    let active_u16 = if ase == TF_AE_START { left_u16 } else { left_u16 + sel_u16 };
+    let anchor_u16 = if ase == TF_AE_START { left_u16 + sel_u16 } else { left_u16 };
+    let mut offs = vec![0usize];
+    let mut acc = 0usize;
+    for c in window.chars() {
+        acc += c.len_utf16();
+        offs.push(acc);
+    }
+    let char_at = |u: usize| offs.iter().position(|&x| x >= u).unwrap_or(offs.len().saturating_sub(1));
+    let active = char_at(active_u16);
+    let anchor = char_at(anchor_u16);
+    let reading = recent.iter().rev().find(|(s, r)| !r.is_empty() && s == &window).map(|(_, r)| r.clone());
+    let bounds = shared::with_engine(|e| tzk_core::compose::clause_bounds(e, "", &window, reading.as_deref()));
+    let target = if next {
+        bounds.iter().copied().filter(|&b| b > active).min()
+    } else {
+        bounds.iter().copied().filter(|&b| b < active).max()
+    };
+    let Some(target) = target else { return };
+    let target_u16 = offs[target];
+    let anchor_u16 = offs[anchor];
+    let (start_u16, end_u16, style) = if select {
+        if target_u16 == anchor_u16 {
+            (target_u16, target_u16, TF_AE_NONE)
+        } else if target_u16 > anchor_u16 {
+            (anchor_u16, target_u16, TF_AE_END)
+        } else {
+            (target_u16, anchor_u16, TF_AE_START)
+        }
+    } else {
+        (target_u16, target_u16, TF_AE_NONE)
+    };
+    let base = ws.clone();
+    let _ = base.Collapse(ec, TF_ANCHOR_START);
+    let range = base;
+    if end_u16 > 0 {
+        let mut moved = 0;
+        let _ = range.ShiftEnd(ec, end_u16 as i32, &mut moved, std::ptr::null());
+    }
+    if start_u16 > 0 {
+        let mut moved = 0;
+        let _ = range.ShiftStart(ec, start_u16 as i32, &mut moved, std::ptr::null());
+    }
+    let sel = [TF_SELECTION {
+        range: std::mem::ManuallyDrop::new(Some(range)),
+        style: TF_SELECTIONSTYLE { ase: style, fInterimChar: FALSE },
+    }];
+    let _ = ctx.SetSelection(ec, &sel);
+}
+
 // ------------------------------------------------------------------ キー
 
 #[derive(Clone, Copy, PartialEq)]
@@ -219,8 +298,13 @@ enum Action {
     Panel(u32),
     /// 打っている時のCtrl+S: いい感じ変換 (外部API)
     AiConvert,
+    /// 確定済みの文の中で、前後の単語・文節へ移動・選択する
+    ClauseMove { next: bool, select: bool },
     /// 押しっぱなしの繰り返し。何もせずに受け取る (ウィンドウの開け閉めが往復しないように)
     Eat,
+    VoiceStart,
+    VoiceStop,
+    VoiceCancel,
 }
 
 fn down(vk: VIRTUAL_KEY) -> bool {
@@ -246,6 +330,39 @@ fn char_of(vk: u32, lp: LPARAM) -> Option<char> {
             None
         }
     }
+}
+
+/// 打っている間のCtrl+字を、打鍵の操作に読み替える (azooKey-DesktopのUserAction.swiftと同じ)。
+/// ; と : はキー配列で位置が違うので、Ctrlを外した字で見る。
+fn ctrl_letter_key(vk: u32, lp: LPARAM) -> Option<Key> {
+    // 設定「Ctrl+U・I・O・P・TをMS-IMEの割り当てにする」: F6〜F10 (Pは候補の上より先)
+    if crate::settings::bool_of("ctrl_msime", false) {
+        let f = match vk {
+            0x55 => Some(6),  // U
+            0x49 => Some(7),  // I
+            0x4F => Some(8),  // O
+            0x50 => Some(9),  // P
+            0x54 => Some(10), // T
+            _ => None,
+        };
+        if let Some(n) = f {
+            return Some(Key::F(n));
+        }
+    }
+    Some(match vk {
+        0x48 => Key::Backspace, // H
+        0x4D => Key::Enter,     // M
+        0x50 => Key::Up,        // P
+        0x4E => Key::Down,      // N
+        0x46 => Key::Right,     // F
+        0x4A => Key::F(6),      // J
+        0x4C => Key::F(9),      // L
+        _ => match char_of(vk, lp)? {
+            ';' => Key::F(8),
+            ':' | '\'' => Key::F(10),
+            _ => return None,
+        },
+    })
 }
 
 /// 入力に使う字: かな入力ならキーの位置の仮名、Dvorakの読み替えがオンならDvorakの字、それ以外はいまのキー配列の字。
@@ -296,7 +413,32 @@ impl TextService {
         if vk == VK_PACKET.0 as u32 {
             return Action::Pass;
         }
+        if crate::voice::is_active() {
+            if vk == VK_ESCAPE.0 as u32 && !repeat {
+                return Action::VoiceCancel;
+            }
+            if !repeat && crate::voice::shortcut_matches(&crate::voice::shortcut_spec(), vk, ctrl, alt, shift) {
+                return Action::VoiceStop;
+            }
+            return Action::Pass;
+        }
+        if !repeat && self.is_open() {
+            let spec = crate::voice::shortcut_spec();
+            if !spec.is_empty() && crate::voice::shortcut_matches(&spec, vk, ctrl, alt, shift) {
+                return Action::VoiceStart;
+            }
+        }
         let vkk = VIRTUAL_KEY(vk as u16);
+        // 文字コードの付箋が出ている間だけ、Escでそれを消す
+        if !alt && vkk == VK_ESCAPE && crate::panel::is_char_visible() {
+            crate::panel::hide_char();
+            return Action::Eat;
+        }
+        // 確定済みの文 (未確定文字なし) で、Ctrl+Alt+←→は単語・文節の移動、Ctrl+Alt+Shift+←→は選択 (設定clause_moveの時だけ。
+        // Ctrl+Shift+←→はどのソフトでも単語の選択なので使わない)
+        if self.is_open() && self.st.borrow().composer.is_empty() && ctrl && alt && matches!(vkk, VK_LEFT | VK_RIGHT) && crate::settings::bool_of("clause_move", false) {
+            return Action::ClauseMove { next: vkk == VK_RIGHT, select: shift };
+        }
         if alt {
             // 入力メニューに書いたCtrl+Alt+Shift+5 (続きを書く)
             if ctrl && shift && vk == b'5' as u32 && self.is_open() {
@@ -364,6 +506,13 @@ impl TextService {
         // 文字種の変換: カタカナはCtrl+K (Mac版) とCtrl+I (WindowsのIME)。
         if ctrl && !shift && !empty && matches!(vk, 0x4B | 0x49) {
             return Action::Compose(Key::F(7), Mods { shift: false, ctrl: false });
+        }
+        // 打っている間のCtrl+字 (azooKey-Desktopと同じ割り当て): H 後退、M 確定、P・N 候補の上下、F 右、
+        // J・;・L・: (と ') でF6・F8・F9・F10。Ctrl+Iはカタカナ (WindowsのIME) のままにする
+        if ctrl && !shift && !alt && !empty {
+            if let Some(k) = ctrl_letter_key(vk, lp) {
+                return Action::Compose(k, Mods { shift: false, ctrl: false });
+            }
         }
         if tools {
             return match vkk {
@@ -571,11 +720,10 @@ impl TextService {
         let n = {
             let st = this.st.borrow();
             let v = st.composer.view(&shared::config());
-            v.cands.map(|c| c.top)
+            v.cands.and_then(|c| c.row_number(i))
         };
-        let Some(top) = n else { return };
-        let k = i as isize - top as isize;
-        if (0..9).contains(&k) {
+        let Some(k) = n else { return };
+        if k < 9 {
             let _ = Self::compose(this, ctx, Key::Char((b'1' + k as u8) as char), Mods::default());
         }
     }
@@ -831,6 +979,8 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
 
     fn Deactivate(&self) -> Result<()> {
         log("deactivate start");
+        crate::voice::shutdown();
+        crate::maki::monitor(&View::default());
         let me = self.to_object();
         TextService::end_composition(&me, true);
         let (tm, tid, tmc, oc, lb) = {
@@ -1076,6 +1226,18 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 return Ok(TRUE);
             }
             Action::Eat => return Ok(TRUE),
+            Action::VoiceStart => {
+                voice_start();
+                return Ok(TRUE);
+            }
+            Action::VoiceStop => {
+                crate::voice::request_stop();
+                return Ok(TRUE);
+            }
+            Action::VoiceCancel => {
+                voice_cancel();
+                return Ok(TRUE);
+            }
             _ => {}
         }
         let Some(ctx) = pic else { return Ok(FALSE) };
@@ -1086,6 +1248,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 }
             }
             Action::Reconvert => TextService::reconvert(&me, ctx),
+            Action::ClauseMove { next, select } => TextService::move_clause(&me, ctx, next, select),
             Action::Extra(english) => {
                 let found = me.services_run(|c, l, r| c.extra(english, l, r));
                 if !found {
@@ -1183,6 +1346,17 @@ impl TextService {
             }
         }
         st.ctrl_tap = Some(now);
+    }
+
+    /// 確定済みの文の中で、前後の単語・文節へキャレットを動かす (selectなら選択を伸ばす)。
+    fn move_clause(this: &ComObject<TextService>, ctx: &ITfContext, next: bool, select: bool) {
+        let tid = this.st.borrow().tid;
+        let recent = this.st.borrow().recent.clone();
+        let c2 = ctx.clone();
+        let _ = edit(ctx, tid, true, move |ec| {
+            unsafe { move_in_document(&c2, ec, next, select, &recent) };
+            Ok(())
+        });
     }
 
     /// 選んでいる文 (無ければ直前に確定した文) を変換し直す。
@@ -1528,6 +1702,97 @@ pub fn commit_replacing(text: &str) -> bool {
     unsafe { ctx.RequestEditSession(tid, &s, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE).map(|hr| hr.is_ok()).unwrap_or(false) }
 }
 
+/// 音声入力を始める。
+pub fn voice_start() {
+    if crate::voice::is_active() {
+        return;
+    }
+    crate::voice::start();
+    if crate::voice::is_active() {
+        voice_show("聞き取り中");
+    }
+}
+
+/// 入力メニューの「音声入力」: 聞き取り中なら止め、そうでなければ始める。
+pub fn voice_toggle_now() {
+    if crate::voice::is_active() {
+        crate::voice::request_stop();
+    } else {
+        voice_start();
+    }
+}
+
+/// Escで音声入力を取り消す。聞き取った文は入れず、取り消したことを知らせる。
+pub fn voice_cancel() {
+    if !crate::voice::is_active() {
+        return;
+    }
+    crate::voice::request_cancel();
+    crate::maki::monitor(&View::default());
+    crate::maki::say("開始を取り消しました");
+}
+
+fn voice_show(text: &str) {
+    let mut v = View::default();
+    v.text = text.to_string();
+    let len = v.text.encode_utf16().count();
+    v.spans.push(tzk_core::Span { start: 0, len, kind: SpanKind::Input });
+    v.caret = len;
+    crate::maki::monitor(&v);
+}
+
+/// 音声入力のタイマーから呼ぶ (TSFのスレッド)。
+pub fn voice_tick() {
+    for a in crate::voice::poll() {
+        match a {
+            crate::voice::Ui::Update(t) => voice_show(&t),
+            crate::voice::Ui::Accept(t) => {
+                crate::maki::monitor(&View::default());
+                if !t.is_empty() {
+                    voice_insert(&t);
+                }
+            }
+            crate::voice::Ui::Cancel => {
+                crate::maki::monitor(&View::default());
+            }
+            crate::voice::Ui::Error(msg) => {
+                crate::maki::monitor(&View::default());
+                crate::maki::say(msg);
+            }
+        }
+    }
+}
+
+fn voice_insert(text: &str) {
+    let Some(me) = CURRENT.with(|c| c.borrow().clone()) else {
+        crate::maki::say("入力先の欄が見つかりません。文書の欄をクリックしてから押してください");
+        return;
+    };
+    let (tm, tid) = {
+        let st = me.st.borrow();
+        (st.tm.clone(), st.tid)
+    };
+    let Some(ctx) = tm.and_then(|tm| unsafe { tm.GetFocus().ok().and_then(|d| d.GetTop().ok()) }) else {
+        crate::maki::say("入力先の欄が見つかりません。文書の欄をクリックしてから押してください");
+        return;
+    };
+    if me.st.borrow().composer.is_empty() {
+        let me2 = me.clone();
+        let c2 = ctx.clone();
+        let _ = edit(&ctx, tid, false, move |ec| {
+            let (l, r, readable) = unsafe { around(&c2, ec) };
+            let mut st = me2.st.borrow_mut();
+            st.left = if !readable && l.is_empty() { st.history.clone() } else { l };
+            st.right = r;
+            Ok(())
+        });
+    }
+    me.services_run(|c, l, r| c.insert_text(text, l, r));
+    if let Err(e) = TextService::flush(&me, &ctx) {
+        log(&format!("voice insert error {e:?}"));
+    }
+}
+
 /// ショートカットや入力メニューから「道具の一覧」を開く。入力先が無ければ知らせる。
 pub fn open_tools_now() -> bool {
     let Some(me) = CURRENT.with(|c| c.borrow().clone()) else {
@@ -1736,13 +2001,13 @@ impl TextService {
                 crate::diag(&format!("CHARCOUNT count={n}"));
                 crate::maki::say(&format!("文字数：{n}字（原稿用紙 約{:.1}枚／400字詰め）", n as f32 / 400.0));
             }
-            // 選んだ文の先頭1文字の符号位置・符号化・画数・辞書の説明を出す (Mac版2.681と同じ)
+            // 選んだ文の字の符号位置・符号化・表示できるフォントを出す (Mac版2.797と同じ)
             "文字コード" => {
-                let Some(ch) = text.chars().find(|c| !c.is_whitespace() && *c != '\r' && *c != '\n') else {
-                    crate::maki::say("文字を選んでから押してね");
+                if tzk_core::charcode::selected_chars(&text).is_empty() {
+                    crate::maki::say(tzk_core::charcode::NO_SELECTION);
                     return;
-                };
-                crate::charinfo::show(ch, rect);
+                }
+                crate::charinfo::show(&text, rect);
             }
             // 打っていない時は、選んだ文から英語・類語を引く (道具の一覧と同じ並び)
             "英語変換" | "シソーラス" => {
@@ -1907,3 +2172,4 @@ pub fn test_kill_host() {
 pub fn test_local_engine() -> bool {
     crate::shared::engine_loaded()
 }
+

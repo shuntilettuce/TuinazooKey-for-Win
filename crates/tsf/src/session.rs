@@ -202,6 +202,19 @@ impl Session {
         }
     }
 
+    pub fn insert_text(&mut self, text: &str, left: &str, right: &str) {
+        let left = &shared::with_profile(left);
+        self.connect();
+        if self.remote_on() {
+            let mut w = Writer::default();
+            w.u8(req::INSERT_TEXT).str(text).str(left).str(right);
+            if self.ask_retry(w).is_some() {
+                return;
+            }
+        }
+        self.run_local(left, right, |c, svc| c.insert_text(text, svc))
+    }
+
     pub fn is_empty(&self) -> bool {
         if self.remote_on() {
             // empty の印だけでなく、実際に未確定の文が無いことも見る

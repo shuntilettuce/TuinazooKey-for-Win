@@ -10,11 +10,10 @@ key ENTER
 expect 端
 clear
 # 順位を上げると、次の変換で最初に出る
-# 異体字 (漢字の旧字体) が漢字のすぐ後ろに入るので、幹事は 4 番目
+# 幹事は3番目 (漢字の互換漢字の旧字体は候補に出さない)
 type kanji
 key SPACE
 key SPACE
-key DOWN
 key DOWN
 key ctrl+shift+UP
 key ctrl+shift+UP

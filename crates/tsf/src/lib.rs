@@ -44,6 +44,7 @@ mod toranomaki;
 mod host;
 mod ipc;
 mod session;
+mod voice;
 mod update;
 
 /// 常駐の本体 (tuinazookey-host.exe) の入口。

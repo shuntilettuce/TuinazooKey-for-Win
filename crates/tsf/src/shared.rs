@@ -299,11 +299,12 @@ pub fn config() -> Config {
     c.punct_commit = bool_of("punct_commit", false);
     c.punct_commit_comma = bool_of("punct_commit_comma", true);
     c.punct_commit_marks = bool_of("punct_commit_marks", true);
-    c.punct_commit_leaders = bool_of("punct_commit_leaders", true);
+    c.punct_commit_leaders = bool_of("punct_commit_leaders", false);
     c.half_space = bool_of("half_space", false);
     c.demote_emoji = bool_of("demote_emoji", true);
     c.show_english = bool_of("show_english", false);
     c.show_synonyms = bool_of("show_synonyms", false);
+    c.group_cands = bool_of("group_cands", false);
     c.space2 = c.punct_commit && bool_of("space2", false);
     // 配信モード: 学習せず、学習した候補と予測を出さない
     if bool_of("stream_mode", false) {
@@ -324,30 +325,57 @@ pub fn table_name() -> String {
     crate::settings::get("input_table").filter(|s| !s.is_empty()).unwrap_or_else(|| "standard".into())
 }
 
-/// いまの打鍵方式の表。設定が変わるまで作り直さない (1000行の表を毎打鍵つくらない)。
-pub fn table() -> Arc<Table> {
-    static CACHE: Mutex<Option<(String, Arc<Table>)>> = Mutex::new(None);
-    let mut name = table_name();
-    // カスタムの表は、書き換えたら読み直す
-    if name == "custom" {
-        let t = std::fs::metadata(custom_table_path()).and_then(|m| m.modified()).ok();
-        name = format!("custom{t:?}");
-    }
-    let mut c = CACHE.lock().unwrap_or_else(|p| p.into_inner());
-    if let Some((n, t)) = c.as_ref() {
-        if *n == name {
-            return t.clone();
-        }
-    }
-    let t = Arc::new(match name.as_str() {
+fn make_base_table(name: &str) -> Table {
+    match name {
         "standard" => Table::standard(),
         "kana_jis" | "kana_us" => Table::from_pairs(&tzk_core::keymap::kana_table()),
         "custom" => Table::from_pairs(&custom_pairs()),
         n if n.starts_with("custom") => Table::from_pairs(&custom_pairs()),
         n => bundled_tables().iter().find(|(x, _)| x == n).map(|(_, p)| Table::from_pairs(p)).unwrap_or_else(Table::standard),
-    });
-    *c = Some((name, t.clone()));
+    }
+}
+
+/// いまの打鍵方式の表。設定が変わるまで作り直さない (1000行の表を毎打鍵つくらない)。
+pub fn table() -> Arc<Table> {
+    static CACHE: Mutex<Option<(String, Arc<Table>)>> = Mutex::new(None);
+    let raw = table_name();
+    let mut name = raw.clone();
+    // カスタムの表は、書き換えたら読み直す
+    if raw == "custom" {
+        let t = std::fs::metadata(custom_table_path()).and_then(|m| m.modified()).ok();
+        name = format!("custom{t:?}");
+    }
+    let pack = crate::settings::bool_of("tuinazik_pack", false) && tzk_core::romaji::tuinazik_pack_applies(&raw);
+    let key = if pack { format!("{name}|pack") } else { name };
+    let mut c = CACHE.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some((n, t)) = c.as_ref() {
+        if *n == key {
+            return t.clone();
+        }
+    }
+    let mut base = make_base_table(&raw);
+    if pack {
+        base.add_tuinazik_pack();
+    }
+    let t = Arc::new(base);
+    *c = Some((key, t.clone()));
     t
+}
+
+/// 今の打鍵方式に TUINAZIK入門パックで足される綴りと仮名。
+pub fn tuinazik_pack_pairs() -> Vec<(String, String)> {
+    let name = table_name();
+    if !tzk_core::romaji::tuinazik_pack_applies(&name) {
+        return Vec::new();
+    }
+    let base = make_base_table(&name);
+    let pack = tzk_core::romaji::tuinazik_pack();
+    let conflicts: Vec<bool> = pack.iter().map(|(k, _)| base.conflicts(k)).collect();
+    pack.iter()
+        .zip(conflicts)
+        .filter(|(_, bad)| !*bad)
+        .map(|((k, v), _)| (k.clone(), v.clone()))
+        .collect()
 }
 
 /// かな入力のキーボード (かな入力でなければNone)。

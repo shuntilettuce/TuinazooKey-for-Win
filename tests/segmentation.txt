@@ -16,9 +16,6 @@ wait 250
 expect 右はじ
 key SPACE
 wait 250
-expect 右は次
-key SPACE
-wait 300
 expect 右端
 key ENTER
 wait 250

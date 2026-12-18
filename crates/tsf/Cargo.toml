@@ -1,6 +1,6 @@
 ﻿[package]
 name = "tzk-tsf"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2021"
 description = "Tuinazookey for Windows: TSF text service (Japanese input)"
 
@@ -17,7 +17,11 @@ tzk-install = { path = "../install" }
 version = "0.58"
 features = [
     "implement",
+    "Foundation",
+    "Foundation_Collections",
     "Foundation_Numerics",
+    "Globalization",
+    "Media_SpeechRecognition",
     "Win32_Foundation",
     "Win32_Security",
     "Win32_System_Com",

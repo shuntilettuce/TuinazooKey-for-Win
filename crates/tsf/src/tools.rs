@@ -1,7 +1,7 @@
 //! 選んだ文の道具: 計算・単位換算・郵便番号・英語・類語・文字の種類・加工。候補ウィンドウに一覧で出し、選んだ形に置き換える。
 
 use tzk_core::text::{full_width, half_width, to_hiragana, to_katakana};
-use tzk_core::{Cand, CandView, Key};
+use tzk_core::{Cand, CandKind, CandView, Key};
 
 pub enum Step {
     Stay,
@@ -74,7 +74,7 @@ impl ToolList {
         let mut v: Vec<Cand> = Vec::new();
         let mut add = |t: String, note: &str| {
             if !t.is_empty() && t != text && !v.iter().any(|c| c.text == t) {
-                v.push(Cand { text: t, note: note.into(), learned: false, rank: 0 });
+                v.push(Cand { text: t, note: note.into(), learned: false, rank: 0, kind: CandKind::Normal, children: Vec::new() });
             }
         };
         let trimmed = text.trim();
@@ -129,7 +129,7 @@ impl ToolList {
 
     /// 文を選んでいない時: 道具のウィンドウの一覧。
     pub fn launcher() -> ToolList {
-        let items = LAUNCH.iter().map(|(name, note)| Cand { text: name.to_string(), note: note.to_string(), learned: false, rank: 0 }).collect();
+        let items = LAUNCH.iter().map(|(name, note)| Cand { text: name.to_string(), note: note.to_string(), learned: false, rank: 0, kind: CandKind::Normal, children: Vec::new() }).collect();
         ToolList { items, sel: 0, title: "道具（文を選ぶと加工の一覧）".into(), launcher: true }
     }
 
@@ -137,9 +137,9 @@ impl ToolList {
         let items = self
             .items
             .iter()
-            .map(|c| Cand { text: c.text.replace('\n', " ⏎ ").chars().take(40).collect(), note: c.note.clone(), learned: false, rank: 0 })
+            .map(|c| Cand { text: c.text.replace('\n', " ⏎ ").chars().take(40).collect(), note: c.note.clone(), learned: false, rank: 0, kind: CandKind::Normal, children: Vec::new() })
             .collect();
-        CandView { items, sel: self.sel, top: self.sel / 9 * 9, page_size: 9, title: self.title.clone(), foot: String::new() }
+        CandView { items, sel: self.sel, top: self.sel / 9 * 9, page_size: 9, title: self.title.clone(), foot: String::new(), grouped: false }
     }
 
     pub fn key(&mut self, k: Key) -> Step {

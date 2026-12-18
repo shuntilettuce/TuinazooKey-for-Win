@@ -70,3 +70,47 @@ pub fn is_kana(c: char) -> bool {
 pub fn u16len(s: &str) -> usize {
     s.encode_utf16().count()
 }
+
+fn char_kind(c: char) -> u8 {
+    if c.is_whitespace() {
+        return 0;
+    }
+    if matches!(c, '。' | '、' | '，' | '．' | '！' | '？' | '!' | '?' | '…' | '‥' | '・' | '「' | '」' | '『' | '』' | '（' | '）' | '(' | ')' | '[' | ']' | '｛' | '｝' | '{' | '}' | '【' | '】' | '〈' | '〉' | '《' | '》' | '—' | '〜' | '～' | ':' | '；' | ';' | ',' | '.') {
+        return 1;
+    }
+    if matches!(c, '\u{3041}'..='\u{309f}') || c == 'ー' {
+        return 2;
+    }
+    if matches!(c, '\u{30a0}'..='\u{30ff}' | '\u{ff66}'..='\u{ff9f}') {
+        return 3;
+    }
+    if matches!(c, '\u{4e00}'..='\u{9fff}' | '\u{3400}'..='\u{4dbf}' | '々' | '〆' | '〇') {
+        return 4;
+    }
+    if c.is_ascii_alphanumeric() || matches!(c, 'Ａ'..='Ｚ' | 'ａ'..='ｚ' | '０'..='９') {
+        return 5;
+    }
+    6
+}
+
+/// 字種の境目で文を区切ったときの境目 (文字の位置)。先頭の0と末尾の文字数を含む。
+/// 句読点は前のまとまりに付ける。
+pub fn class_bounds(s: &str) -> Vec<usize> {
+    let chars: Vec<char> = s.chars().collect();
+    let mut out = vec![0usize];
+    if chars.is_empty() {
+        return out;
+    }
+    for i in 1..chars.len() {
+        let a = char_kind(chars[i - 1]);
+        let b = char_kind(chars[i]);
+        if a == b || b == 1 {
+            continue;
+        }
+        out.push(i);
+    }
+    if *out.last().unwrap() != chars.len() {
+        out.push(chars.len());
+    }
+    out
+}

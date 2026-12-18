@@ -1,27 +1,47 @@
 # 同梱物のライセンス
 
-このリポジトリのソースコードはMIT License (`LICENSE`)です。
-Tuinazookey for Windowsは、azooKey-Desktop (MIT License)の非公式フォークTuinazooKeyの非公式Windows版です。azooKey-Desktopの許諾表記は`NOTICE-third-party.txt`にあります。
+Tuinazookey for Windowsは、macOSの日本語入力TuinazooKeyの非公式Windows版です。表記は本家の使用許諾 (https://kisaragi-an.com/license.html) に合わせています。
 
-配布物には、このファイルと`NOTICE-KanjiVG.txt`・`NOTICE-dictionaries.txt`・`NOTICE-third-party.txt`を入れます。
+配布物には、このファイルと`LICENSE-shuntelligence-engine.txt`・`NOTICE-KanjiVG.txt`・`NOTICE-dictionaries.txt`・`NOTICE-third-party.txt`を入れます。
+
+## 本体
+
+- Windows版のソースコード: MIT License (`LICENSE`、Copyright (c) 2026 shuntilettuce)。本家のソースは使わず、本家の動きに合わせて書いたものです
+- 本家TuinazooKey: azooKey-Desktop・AzooKeyKanaKanjiConverter (MIT License、Copyright (c) 2025 Miwa Keita) を【鬼っ子ハンターついなちゃん】プロジェクトが改変したものです。TuinazooKeyプロジェクトによる変更部分はMIT License、作者は如月ついな（with 大辺璃 紗季）です。許諾表記の全文は`NOTICE-third-party.txt`にあります
+- 本家の変換モデルzenzは同梱しません。変換にはshuntelligenceを使います
+
+## キャラクター・マーク
+
+「ついなちゃん」は合同会社如月庵の登録商標 (登録第6656086号) です。キャラクターとマーク (アプリと入力モードのアイコン、巻物の絵、こつの文言など) は【鬼っ子ハンターついなちゃん】プロジェクト (合同会社如月庵) の著作物で、MIT Licenseの対象外です。Windows版では作者の許可を得て使っています。許可なく利用・改変・再配布することはできません。
 
 ## ソースに含むもの
 
 | 物 | 出どころ | ライセンス |
 |-|-|-|
 | `crates/kkc/engine` (shuntelligenceエンジン) | shuntilettuce | MIT (`crates/kkc/engine/LICENSE`) |
-| `crates/tsf/data/kanjivg.tsv` (手書きの字形) | KanjiVG、Ulrich Apelほか | CC BY-SA 3.0 (`NOTICE-KanjiVG.txt`) |
-| `data/tuinazookey_english.tsv` (英語の意味) | JMdict (EDRDG)・Princeton WordNet 3.0 | CC BY-SA 4.0・WordNet License (`NOTICE-dictionaries.txt`) |
-| `data/tuinazookey_meanings.tsv` (意味パネルの語義) | Wiktionary日本語版 (Wiktextractで抽出)・Wikipedia日本語版の記事冒頭 (Kiwixのmini版) | CC BY-SA 4.0 (`NOTICE-dictionaries.txt`) |
-| `data/tuinazookey_synonyms.tsv` (類語) | 日本語WordNet (NICT、Francis Bondほか) | 日本語WordNetライセンス (`NOTICE-dictionaries.txt`) |
-| `data/tuinazookey_emoji*.tsv` (絵文字) | Unicodeの絵文字データ・CLDRの注釈 | Unicode License V3 (`NOTICE-third-party.txt`) |
+| `crates/tsf/data/kanjivg.tsv` (手書きの字形) | KanjiVG、Copyright (c) Ulrich Apel | CC BY-SA 3.0。このファイルもCC BY-SA 3.0で配ります (`NOTICE-KanjiVG.txt`) |
+| `data/tuinazookey_english.tsv` (英語の意味) | 本家TuinazooKeyより。元はJMdict (EDRDG)・Princeton WordNet 3.0 (Copyright (c) Princeton University) | CC BY-SA 4.0・WordNet License (`NOTICE-dictionaries.txt`) |
+| `data/tuinazookey_meanings.tsv` (意味パネルの語義) | ウィクショナリー日本語版 (Wiktextractで抽出)・ウィキペディア日本語版の記事冒頭 (Kiwixのmini版) | CC BY-SA 4.0。このファイルもCC BY-SA 4.0で配ります。意味パネルには「出典：ウィクショナリー日本語版（CC BY-SA 4.0）」と出します (`NOTICE-dictionaries.txt`) |
+| `data/tuinazookey_synonyms.tsv` (類語) | 本家TuinazooKeyより。元は日本語WordNet (NICT、Francis Bondほか) | 日本語WordNetライセンス (`NOTICE-dictionaries.txt`)。広告や宣伝にNICTの名を使いません |
+| `data/tuinazookey_emoji*.tsv` (絵文字) | 本家TuinazooKeyより。元はUnicodeの絵文字データ (emoji-test.txt)・CLDRの日本語注釈 | Unicode License V3 (`NOTICE-third-party.txt`) |
+| `data/tuinazookey_literature.tsv` (ジャンル辞書の文学) | 本家TuinazooKeyの作者から受け取ったもの。元は青空文庫「公開中 作家別作品一覧：全て 拡張版」書誌CSV (https://www.aozora.gr.jp/) | CC BY 4.0 |
+| `data/tuinazookey_postal.tsv` (郵便番号) | 本家TuinazooKeyより。元は日本郵便の郵便番号データ (https://www.post.japanpost.jp/zipcode/download.html) | 日本郵便は郵便番号データの著作権を主張しないとしています |
+| `crates/core/data/romaji_tables.tsv`・`data/tuinazookey_tips*.txt`・`data/tuinazookey_kaomoji.tsv`・`data/tuinazookey_letters.tsv`・`data/tuinazookey_proofread.tsv`・`data/tuinazookey_variants.tsv`・`crates/tsf/res` (ローマ字の表・こつ・顔文字・英字・校正・異体字の表・アイコンと絵) | 本家TuinazooKey (作者の許可を得て使用) | TuinazooKeyプロジェクトの変更部分としてMIT License。キャラクター・マークは上のとおりMITの対象外 |
 | Rustのクレート`windows`ほか (windows-rs) | Microsoft | MIT (`NOTICE-third-party.txt`) |
-| `data/tuinazookey_postal.tsv` (郵便番号) | 日本郵便の郵便番号データ | 日本郵便は著作権を主張しない |
-| `crates/core/data/romaji_tables.tsv`・`data/tuinazookey_*`・`crates/tsf/res` (ローマ字の表・ジャンル辞書・こつ・アイコンなど) | 本家TuinazooKey | 本家TuinazooKeyの配布物より |
+
+本家のジャンル辞書のうち、文学のほかの辞書 (妖怪・民俗学・合成音声・方相氏・文化人類学・ついなちゃん) は、本家の作者が各機関に確認を取るまで配布物に入れていません。0.2.1までの配布物には入っていました。出典は次のとおりです。
+
+- 妖怪辞書: 出典の一つは国際日本文化研究センター「怪異・妖怪伝承データベース」。本家TuinazooKeyが同センターから収録の許可を得たもの
+- 民俗学辞書の神名: 出典の一つは國學院大學『古典文化学』事業 神名データベース (読みは『古事記』に基づくもの)。本家TuinazooKeyが同大学から収録の許可を得たもの
+- 合成音声辞書: 単語データはCC BY 4.0、合成音声辞書プロジェクト、©【鬼っ子ハンターついなちゃん】プロジェクト。Special thanks：Apple-cat 様
 
 ## Releaseに添付するもの (リポジトリには入れない)
 
 | 物 | ライセンス |
 |-|-|
 | 変換モデル`shuntelligence-open-*.bin` | MIT |
-| 辞書`kkc_lex_clean.bin`・`kkc_variants_clean.tsv` | 独自部はMIT。mozc由来の部分はBSD-3-Clause・IPAdicライセンス・パブリックドメイン (添付の`LICENSE.txt`) |
+| 辞書`kkc_lex_clean.bin`・`kkc_variants_clean.tsv` | 独自部はMIT。mozc由来の部分はBSD-3-Clause・IPAdicライセンス・パブリックドメイン (添付の`assets\LICENSE.txt`) |
+
+## 無保証
+
+本家の使用許諾と同じく、Tuinazookey for Windowsは無保証です。使ったことで生じた損害 (データの消失を含む) について、法律が許す範囲で責任を負いません。こまめに保存してください。

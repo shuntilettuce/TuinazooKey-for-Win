@@ -1,0 +1,17 @@
+# TUINAZIK入門パック (本家2.797): 標準の表のままで特殊拡張が打てる
+wait 1200
+set live 0
+set tuinazik_pack 1
+type h;
+wait 300
+expect はん
+key ESC
+key ESC
+clear
+set tuinazik_pack 0
+type h;
+wait 300
+expect h;
+key ESC
+key ESC
+clear

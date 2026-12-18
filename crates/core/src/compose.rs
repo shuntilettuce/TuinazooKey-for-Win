@@ -88,6 +88,8 @@ pub struct Config {
     pub latin: bool,
     /// キーをDvorakとして読み替えている (打ち間違いの隣のキーを物理キーで見る)
     pub dvorak: bool,
+    /// 変換中の候補で、ジャンル辞書を見出し行つきにまとめ、絵文字・顔文字をフォルダにまとめる
+    pub group_cands: bool,
 }
 
 impl Default for Config {
@@ -114,7 +116,7 @@ impl Default for Config {
             punct_commit: false,
             punct_commit_comma: false,
             punct_commit_marks: false,
-            punct_commit_leaders: true,
+            punct_commit_leaders: false,
             half_space: false,
             hide_learned: false,
             demote_emoji: true,
@@ -123,6 +125,7 @@ impl Default for Config {
             space2: false,
             latin: false,
             dvorak: false,
+            group_cands: false,
         }
     }
 }
@@ -158,6 +161,21 @@ pub const VARIANT_NOTE: &str = "異体字・旧字体";
 pub const ENGLISH_NOTE: &str = "英語 · 半角";
 /// Ctrl+Shift+Aで足したシソーラスの候補の印 (Mac版は朱の字で出す)
 pub const THESAURUS_NOTE: &str = "シソーラス ▶";
+/// 開いた絵文字・顔文字フォルダの中で、元の候補に戻る行の文言
+pub const CLOSE_FOLDER: &str = "フォルダを閉じる";
+
+/// 候補の行の種類。見出し行は選べず、フォルダ項目は中身を開ける。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CandKind {
+    #[default]
+    Normal,
+    /// ジャンル辞書の見出し行 (選べない行、辞書名)
+    Header,
+    /// 絵文字・顔文字をまとめたフォルダ項目
+    Folder,
+    /// 開いたフォルダの中の「フォルダを閉じる」行
+    CloseFolder,
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Cand {
@@ -167,14 +185,21 @@ pub struct Cand {
     pub learned: bool,
     /// 順位の段 (Ctrl+Shift+↑↓。正で上げる)
     pub rank: i32,
+    /// 行の種類
+    pub kind: CandKind,
+    /// フォルダ項目の中身 (kind が Folder の時だけ使う)
+    pub children: Vec<Cand>,
 }
 
 impl Cand {
     fn plain(t: impl Into<String>) -> Cand {
-        Cand { text: t.into(), note: String::new(), learned: false, rank: 0 }
+        Cand { text: t.into(), note: String::new(), learned: false, rank: 0, kind: CandKind::Normal, children: Vec::new() }
     }
     fn with(t: impl Into<String>, note: impl Into<String>) -> Cand {
-        Cand { text: t.into(), note: note.into(), learned: false, rank: 0 }
+        Cand { text: t.into(), note: note.into(), learned: false, rank: 0, kind: CandKind::Normal, children: Vec::new() }
+    }
+    fn special(t: impl Into<String>, kind: CandKind) -> Cand {
+        Cand { text: t.into(), note: String::new(), learned: false, rank: 0, kind, children: Vec::new() }
     }
 }
 
@@ -206,6 +231,67 @@ pub struct CandView {
     pub title: String,
     /// 下の帯に出す知らせ (順位を変えた時など。空なら案内)
     pub foot: String,
+    /// 辞書名の見出し・絵文字フォルダ・注釈のチップを出す (設定group_candsの変換中の候補)
+    pub grouped: bool,
+}
+
+impl CandView {
+    /// 先頭から数えて k 番目 (0始まり) の選べる候補の、items の中の位置。
+    pub fn digit_item(&self, k: usize) -> Option<usize> {
+        digit_item(&self.items, self.top, self.page_size.max(1), k)
+    }
+
+    /// items の i 番目が、先頭から数えて何番目 (0始まり) の選べる候補か。
+    pub fn row_number(&self, i: usize) -> Option<usize> {
+        row_number(&self.items, self.top, self.page_size.max(1), i)
+    }
+}
+
+/// 見出し行以外は選べる。
+fn selectable(c: &Cand) -> bool {
+    c.kind != CandKind::Header
+}
+
+/// 見えている頁の中で、先頭から数えて k 番目 (0始まり) の選べる候補の位置。
+fn digit_item(items: &[Cand], top: usize, page: usize, k: usize) -> Option<usize> {
+    let end = top.checked_add(page)?.min(items.len());
+    if top >= end {
+        return None;
+    }
+    items[top..end].iter().enumerate().filter(|(_, c)| selectable(c)).nth(k).map(|(n, _)| top + n)
+}
+
+/// items の i 番目が、見えている頁の中で先頭から数えて何番目 (0始まり) の選べる候補か。
+fn row_number(items: &[Cand], top: usize, page: usize, i: usize) -> Option<usize> {
+    let end = top.checked_add(page)?.min(items.len());
+    if i < top || i >= end || !selectable(items.get(i)?) {
+        return None;
+    }
+    Some(items[top..i].iter().filter(|c| selectable(c)).count())
+}
+
+/// 選べる次の行へ動かす (見出し行は飛ばす)。dir は +1 か -1。
+fn move_sel(items: &[Cand], from: usize, dir: isize) -> usize {
+    let n = items.len();
+    if n == 0 {
+        return from;
+    }
+    for k in 1..=n {
+        let i = (from as isize + dir * k as isize).rem_euclid(n as isize) as usize;
+        if selectable(&items[i]) {
+            return i;
+        }
+    }
+    from
+}
+
+/// いま選んでいるのが見出し行なら、そのまま次の選べる行へずらす。
+fn snap_sel(items: &[Cand], sel: usize) -> usize {
+    if items.get(sel).map(selectable).unwrap_or(true) {
+        sel
+    } else {
+        move_sel(items, sel, 1)
+    }
 }
 
 /// 表示する未確定文字列。位置はUTF-16。
@@ -249,6 +335,15 @@ struct Clause {
     cands: Option<Vec<Cand>>,
     sel: usize,
     /// 候補ウィンドウに見えている先頭 (Mac版と同じく、選んだ行が見えるように1行ずつずらす)
+    top: usize,
+    /// フォルダを開いている時に、閉じる前の候補と選択位置
+    folder: Option<FolderSaved>,
+}
+
+#[derive(Clone, Debug)]
+struct FolderSaved {
+    items: Vec<Cand>,
+    sel: usize,
     top: usize,
 }
 
@@ -299,6 +394,12 @@ pub struct Composer {
     live_fix: Option<Fix>,
     /// liveを作った時の読み (ライブ変換の安定化に使う)
     live_kana: String,
+    /// liveの語の区切り (読み, 表記)。長く打った時に前の方を変換し直さずに使い回す
+    live_segs: Vec<(String, String)>,
+    /// live_segsを作った時の左の文脈
+    live_left: String,
+    /// live が打ちかけの字まで含む (英単語のカタカナ語)
+    live_whole: bool,
     /// 候補ウィンドウの下の帯に出す知らせ (次のキーで消す)
     foot: String,
     conv: Option<Conv>,
@@ -371,10 +472,36 @@ impl Composer {
         self.start_convert(svc);
     }
 
+    /// 読み変換を通さず、そのままの表記を未確定の文として入れる (音声入力など)。
+    pub fn insert_text(&mut self, text: &str, svc: &mut Services) {
+        if text.is_empty() {
+            return;
+        }
+        if self.conv.is_some() {
+            self.reset();
+        }
+        self.head.flush(svc.table);
+        self.live = None;
+        self.live_kana.clear();
+        self.live_segs.clear();
+        self.live_fix = None;
+        self.live_whole = false;
+        self.head.keys.clear();
+        for ch in text.chars() {
+            self.head.units.push(Unit { ch, keys_end: 0 });
+        }
+        self.typed.clear();
+    }
+
     pub fn reset(&mut self) {
         let r = std::mem::take(&mut self.commit_reading);
         *self = Composer::default();
         self.commit_reading = r;
+    }
+
+    /// いま打っている読みの字数 (計測用)。
+    pub fn last_reading_len(&self) -> usize {
+        self.reading().chars().count()
     }
 
     fn reading(&self) -> String {
@@ -421,8 +548,8 @@ impl Composer {
             let mut v = View::default();
             let mut at = 0;
             for (i, cl) in c.clauses.iter().enumerate() {
-                let s = cl.cands.as_ref().and_then(|x| x.get(cl.sel)).map(|x| x.text.as_str()).unwrap_or(&cl.surface);
-                let len = u16len(s);
+                let s = selected_text(cl);
+                let len = u16len(&s);
                 if i == c.focus {
                     v.anchor = at;
                 }
@@ -434,7 +561,7 @@ impl Composer {
                 if c.clauses.len() == 1 {
                     v.spans[0].kind = SpanKind::Focus;
                 }
-                v.text.push_str(s);
+                v.text.push_str(&s);
                 at += len;
                 v.reading.push_str(&cl.reading);
             }
@@ -449,6 +576,7 @@ impl Composer {
                         page_size: cfg.page_size.max(1),
                         title: if c.predict { "予測".into() } else { cl.reading.clone() },
                         foot: self.foot.clone(),
+                        grouped: cfg.group_cands && !c.predict,
                     });
                 }
             }
@@ -458,7 +586,7 @@ impl Composer {
         let tail: String = self.tail.iter().map(|u| u.ch).collect();
         let mut v = View::default();
         if let (Some(live), true) = (&self.live, self.tail.is_empty()) {
-            v.text = format!("{}{}", live, self.head.shown_pending());
+            v.text = if self.live_whole { live.clone() } else { format!("{}{}", live, self.head.shown_pending()) };
         } else {
             v.text = format!("{}{}{}", head, self.head.shown_pending(), tail);
         }
@@ -564,6 +692,17 @@ impl Composer {
         if kana.is_empty() {
             return;
         }
+        // 英単語のつもりで打って読み切れなかった時 (top → とp) は、そのカタカナ語にする (本家2.797のtop→トップ)
+        self.live_whole = false;
+        let shown = format!("{kana}{}", self.head.shown_pending());
+        if let Some(k) = english_katakana(svc.data, &self.head.keys, &shown) {
+            self.live = Some(k);
+            self.live_kana = kana;
+            self.live_segs.clear();
+            // カタカナ語が打ちかけの字まで含むので、表示で打ちかけの字を足さない
+            self.live_whole = true;
+            return;
+        }
         // 安定化: 打ちかけのローマ字が増えただけなら、前の変換結果に打ちかけの字を足して見せる
         if svc.cfg.live_stable {
             if let Some((pt, pk)) = &prev {
@@ -578,7 +717,32 @@ impl Composer {
                 }
             }
         }
-        svc.typed = self.keys_for_live().map(|(keys, ends)| Typed { keys, ends, all: kana.clone() });
+        let full_typed = self.keys_for_live().map(|(keys, ends)| Typed { keys, ends, all: kana.clone() });
+        if svc.engine.is_some() && live_keep() == 0 {
+            calibrate(svc);
+        }
+        // 長く打つほど1打ごとに読み全体を変換し直して重くなる (130字で1打50ms)。shunti IMEと同じく、前の結果の語のうち
+        // 末尾から keep 字より前の分と、句読点までの分は使い回し、後ろだけを変換し直す (使い回した表記を左の文脈にして)。
+        // スペースで変換する時は全体を変換するので、変換の結果は変わらない
+        let (pre_n, pre_s, pre_segs) = self.reusable_prefix(&kana, svc.left);
+        let tail: String = kana.chars().skip(pre_n).collect();
+        let key_off = match (&full_typed, pre_n) {
+            (Some(t), n) if n > 0 && t.ends.len() == kana.chars().count() => t.ends[n - 1] as usize,
+            _ => 0,
+        };
+        svc.typed = match &full_typed {
+            Some(t) if pre_n == 0 => Some(t.clone()),
+            Some(t) if key_off > 0 => Some(Typed {
+                keys: t.keys.chars().skip(key_off).collect(),
+                ends: t.ends[pre_n..].iter().map(|e| e - key_off as i32).collect(),
+                all: tail.clone(),
+            }),
+            _ => None,
+        };
+        let left_own = format!("{}{}", svc.left, pre_s);
+        let left = left_own.as_str();
+        let kana_full = kana;
+        let kana = tail;
         // 打ち間違いの直しを「置換」にした時は、ライブ変換の結果も直した形にする
         let fix = svc.cfg.typo_fix == 2;
         prime_svc(svc, &kana, fix);
@@ -589,7 +753,11 @@ impl Composer {
         if fix {
             e.set_typo(true, 0.0);
         }
-        let top = e.convert(svc.left, &kana, 1).into_iter().next();
+        let top = e.convert(left, &kana, 1).into_iter().next();
+        let mut segs = pre_segs;
+        if let Some(t) = &top {
+            segs.extend(split_segments(&kana, t, &e.last_segments()));
+        }
         let spans = if fix { e.typo_spans() } else { Vec::new() };
         if fix {
             e.set_typo(false, 0.0);
@@ -597,7 +765,7 @@ impl Composer {
         self.live_fix = None;
         if let (Some(t), false) = (&top, spans.is_empty()) {
             // 直さなかった時の変換と違う時だけ、直したと見せる
-            let was = e.convert(svc.left, &kana, 1).into_iter().next().unwrap_or_default();
+            let was = e.convert(left, &kana, 1).into_iter().next().unwrap_or_default();
             if was != *t {
                 let k16: Vec<u16> = kana.encode_utf16().collect();
                 let ci = |u: usize| String::from_utf16_lossy(&k16[..u.min(k16.len())]).chars().count();
@@ -610,8 +778,13 @@ impl Composer {
                     let hira = crate::text::to_hiragana(t);
                     let exact: Vec<_> = all.iter().filter(|k| k.reading == hira).cloned().collect();
                     let pick = if !exact.is_empty() { exact } else { all.into_iter().take(24).collect() };
+                    let fix_t0 = std::time::Instant::now();
                     for kf in pick {
-                        if kf.reading == hira || e.convert(svc.left, &kf.reading, 1).into_iter().next().as_deref() == Some(t.as_str()) {
+                        // 印のためだけに変換を何十回もしない (32字の読みで1回12ms、24回で300ms近く打鍵が止まった)
+                        if kf.reading != hira && fix_t0.elapsed().as_millis() > FIX_BUDGET_MS {
+                            break;
+                        }
+                        if kf.reading == hira || e.convert(left, &kf.reading, 1).into_iter().next().as_deref() == Some(t.as_str()) {
                             fx.keys = ty.keys.clone();
                             fx.key_marks = kf.typed_marks;
                             fx.fixed_keys = kf.keys;
@@ -634,13 +807,63 @@ impl Composer {
                         }
                     }
                 }
+                // 使い回した前の方の分を足して、読み全体の位置にそろえる
+                if pre_n > 0 {
+                    let sh = |v: &mut Vec<(usize, usize)>, d: usize| v.iter_mut().for_each(|m| *m = (m.0 + d, m.1 + d));
+                    sh(&mut fx.marks, pre_n);
+                    fx.typed = kana_full.clone();
+                    fx.was = format!("{pre_s}{}", fx.was);
+                    fx.now = format!("{pre_s}{}", fx.now);
+                    if let Some(ft) = &full_typed {
+                        let head: String = ft.keys.chars().take(key_off).collect();
+                        if !fx.keys.is_empty() {
+                            fx.keys = ft.keys.clone();
+                            sh(&mut fx.key_marks, key_off);
+                        }
+                        if !fx.fixed_keys.is_empty() {
+                            fx.fixed_keys = format!("{head}{}", fx.fixed_keys);
+                            sh(&mut fx.fixed_key_marks, key_off);
+                        }
+                    }
+                }
                 self.live_fix = Some(fx);
             }
         }
         if let Some(top) = top {
-            self.live = Some(top);
-            self.live_kana = kana;
+            self.live = Some(format!("{pre_s}{top}"));
+            self.live_kana = kana_full;
+            self.live_segs = segs;
+            self.live_left = svc.left.to_string();
         }
+    }
+
+    /// 前のライブ変換の語のうち、変換し直さずに使い回せる前の方 (読みの字数, 表記, 語)。
+    /// 末尾から keep 字より前の語と、句読点の後ろの区切りまでの語。打った読みの頭が前の語の読みと同じ時だけ
+    fn reusable_prefix(&self, kana: &str, left: &str) -> (usize, String, Vec<(String, String)>) {
+        if self.live_left != left || NO_REUSE.load(std::sync::atomic::Ordering::Relaxed) {
+            return (0, String::new(), Vec::new());
+        }
+        let k: Vec<char> = kana.chars().collect();
+        let n = k.len();
+        let keep = live_keep().max(KEEP);
+        let punct = |c: char| matches!(c, '、' | '。' | '，' | '．' | '！' | '？' | '!' | '?');
+        let (mut r, mut best) = (0usize, 0usize);
+        for (i, (rd, _)) in self.live_segs.iter().enumerate() {
+            let m = rd.chars().count();
+            if m == 0 || r + m >= n || k[r..r + m].iter().copied().ne(rd.chars()) {
+                break;
+            }
+            r += m;
+            let by_len = n > keep * 2 && r + keep <= n;
+            let by_punct = punct(k[r - 1]) && !punct(k[r]);
+            if by_len || by_punct {
+                best = i + 1;
+            }
+        }
+        let segs: Vec<(String, String)> = self.live_segs[..best].to_vec();
+        let pre_n = segs.iter().map(|(r, _)| r.chars().count()).sum();
+        let pre_s = segs.iter().map(|(_, s)| s.as_str()).collect();
+        (pre_n, pre_s, segs)
     }
 
     /// 打ったキーと読み全体 (変換の前にServicesに入れる)。
@@ -761,7 +984,7 @@ impl Composer {
         let whole = (svc.cfg.show_calc && calc::evaluate(&reading).is_some())
             || (svc.cfg.show_postal && digits.len() == 7 && digits.chars().all(|c| c.is_ascii_digit()));
         let clauses = if whole {
-            let mut cl = Clause { reading: reading.clone(), surface: reading.clone(), cands: None, sel: 0, top: 0 };
+            let mut cl = Clause { reading: reading.clone(), surface: reading.clone(), cands: None, sel: 0, top: 0, folder: None };
             let items = clause_cands(svc, svc.left, svc.right, &reading, &reading, true);
             cl.surface = items[0].text.clone();
             cl.cands = Some(items);
@@ -940,7 +1163,7 @@ impl Composer {
             push_unique(&mut items, Cand::plain(l));
         }
         push_unique(&mut items, Cand::plain(reading.clone()));
-        let clause = Clause { reading, surface: items[0].text.clone(), cands: Some(items), sel: 0, top: 0 };
+        let clause = Clause { reading, surface: items[0].text.clone(), cands: Some(items), sel: 0, top: 0, folder: None };
         self.conv = Some(Conv { clauses: vec![clause], focus: 0, list_open: true, predict: true, whole: Vec::new(), whole_reading: String::new(), forks: Vec::new(), merge_backup: None, dive: Vec::new() });
         self.live = None;
     }
@@ -954,7 +1177,7 @@ impl Composer {
         }
         let forms = fkey_forms(&reading, if self.tail.is_empty() { &keys } else { "" });
         let idx = fkey_index(n, &mut self.fcycle, &forms);
-        let clause = Clause { reading, surface: forms[idx].text.clone(), cands: Some(forms), sel: idx, top: 0 };
+        let clause = Clause { reading, surface: forms[idx].text.clone(), cands: Some(forms), sel: idx, top: 0, folder: None };
         self.conv = Some(Conv { clauses: vec![clause], focus: 0, list_open: false, predict: false, whole: Vec::new(), whole_reading: String::new(), forks: Vec::new(), merge_backup: None, dive: Vec::new() });
         self.live = None;
     }
@@ -974,6 +1197,48 @@ impl Composer {
         }
     }
 
+    /// いま選んでいる候補の行の種類。
+    fn selected_kind(&self) -> Option<CandKind> {
+        let conv = self.conv.as_ref()?;
+        let cl = conv.clauses.get(conv.focus)?;
+        cl.cands.as_ref()?.get(cl.sel).map(|c| c.kind)
+    }
+
+    /// 選んでいるフォルダ項目を開いて、中身の一覧にする。
+    fn open_folder(&mut self) -> bool {
+        let Some(conv) = self.conv.as_mut() else { return false };
+        let cl = &mut conv.clauses[conv.focus];
+        if cl.folder.is_some() {
+            return false;
+        }
+        let Some(items) = cl.cands.as_ref() else { return false };
+        let Some(cand) = items.get(cl.sel) else { return false };
+        if cand.kind != CandKind::Folder || cand.children.is_empty() {
+            return false;
+        }
+        let mut contents = cand.children.clone();
+        contents.push(Cand::special(CLOSE_FOLDER, CandKind::CloseFolder));
+        let sel = cl.sel;
+        let top = cl.top;
+        let parent = std::mem::replace(&mut cl.cands, Some(contents)).unwrap_or_default();
+        cl.folder = Some(FolderSaved { items: parent, sel, top });
+        cl.sel = 0;
+        cl.top = 0;
+        conv.list_open = true;
+        true
+    }
+
+    /// 開いているフォルダを閉じて、元の候補と選択位置に戻す。
+    fn close_folder(&mut self) -> bool {
+        let Some(conv) = self.conv.as_mut() else { return false };
+        let cl = &mut conv.clauses[conv.focus];
+        let Some(saved) = cl.folder.take() else { return false };
+        cl.cands = Some(saved.items);
+        cl.sel = saved.sel;
+        cl.top = saved.top;
+        true
+    }
+
     fn key_conv(&mut self, key: Key, m: Mods, svc: &mut Services) -> bool {
         let page = svc.cfg.page_size.max(1);
         let atok = svc.cfg.atok_keys;
@@ -988,19 +1253,23 @@ impl Composer {
                     let mut picked = false;
                     let mut fork_pick = false;
                     let mut done = false;
+                    let mut open_folder = false;
+                    let mut close_folder = false;
                     {
                         let conv = self.conv.as_mut().unwrap();
                         let cl = &mut conv.clauses[conv.focus];
-                        let base = cl.top;
                         if let Some(items) = &cl.cands {
-                            if base + n < items.len() && n < page {
-                                cl.sel = base + n;
+                            if let Some(at) = digit_item(items, cl.top, page, n) {
+                                cl.sel = at;
                                 picked = true;
-                                fork_pick = items.get(cl.sel).map(|x| x.note == SEG_NOTE).unwrap_or(false);
+                                let kind = items[at].kind;
+                                fork_pick = kind == CandKind::Normal && items[at].note == SEG_NOTE;
+                                open_folder = kind == CandKind::Folder;
+                                close_folder = kind == CandKind::CloseFolder;
                                 done = conv.predict || conv.clauses.len() == 1;
                             }
                         }
-                        if picked {
+                        if picked && !open_folder && !close_folder {
                             conv.list_open = false;
                             if done && !fork_pick {
                                 self.finish(svc);
@@ -1009,7 +1278,11 @@ impl Composer {
                             }
                         }
                     }
-                    if picked && fork_pick {
+                    if open_folder {
+                        self.open_folder();
+                    } else if close_folder {
+                        self.close_folder();
+                    } else if picked && fork_pick {
                         self.take_whole(svc);
                     }
                     return true;
@@ -1048,7 +1321,8 @@ impl Composer {
                     for c in items.iter_mut() {
                         c.rank = svc.hist.rank(&cl.reading, &c.text);
                     }
-                    cl.sel = items.iter().position(|c| c.text == cur).unwrap_or(0);
+                    let sel = items.iter().position(|c| selectable(c) && c.text == cur).unwrap_or(0);
+                    cl.sel = snap_sel(&items, sel);
                     let page = svc.cfg.page_size.max(1);
                     cl.top = cl.sel / page * page;
                     cl.cands = Some(items);
@@ -1064,20 +1338,27 @@ impl Composer {
             Key::Space | Key::Down | Key::Up => {
                 let back = key == Key::Up || (key == Key::Space && m.shift);
                 self.ensure_cands(svc);
+                // フォルダ項目を選んで下キーなら中を見る (Spaceの候補送りでは開かない)
+                if key == Key::Down
+                    && !m.ctrl
+                    && self.conv.as_ref().map(|c| !c.predict).unwrap_or(false)
+                    && self.selected_kind() == Some(CandKind::Folder)
+                {
+                    self.open_folder();
+                    return true;
+                }
                 let conv = self.conv.as_mut().unwrap();
                 let cl = &mut conv.clauses[conv.focus];
-                let n = cl.cands.as_ref().map(|c| c.len()).unwrap_or(1);
-                if !conv.list_open && !conv.predict {
+                let dir = if !conv.list_open && !conv.predict {
                     conv.list_open = true;
-                    if key == Key::Up {
-                        cl.sel = (cl.sel + n - 1) % n;
-                    } else if key == Key::Space || key == Key::Down {
-                        cl.sel = (cl.sel + 1) % n;
-                    }
+                    if key == Key::Up { -1 } else { 1 }
                 } else if back {
-                    cl.sel = (cl.sel + n - 1) % n;
+                    -1
                 } else {
-                    cl.sel = (cl.sel + 1) % n;
+                    1
+                };
+                if let Some(items) = cl.cands.as_deref() {
+                    cl.sel = move_sel(items, cl.sel, dir);
                 }
             }
             Key::PageDown | Key::PageUp => {
@@ -1102,8 +1383,21 @@ impl Composer {
                     cl.top = n.saturating_sub(page);
                     cl.sel = n - 1;
                 }
+                if let Some(items) = cl.cands.as_deref() {
+                    cl.sel = snap_sel(items, cl.sel);
+                }
             }
             Key::Left | Key::Right => {
+                if key == Key::Left && self.close_folder() {
+                    return true;
+                }
+                if key == Key::Right && self.selected_kind() == Some(CandKind::Folder) {
+                    self.open_folder();
+                    return true;
+                }
+                if key == Key::Right && self.conv.as_ref().map(|c| c.clauses[c.focus].folder.is_some()).unwrap_or(false) {
+                    return true;
+                }
                 let resize = if atok { !m.shift } else { m.shift };
                 if resize {
                     if self.conv.as_ref().map(|c| c.merge_backup.is_some()).unwrap_or(false) {
@@ -1129,9 +1423,20 @@ impl Composer {
                 conv.list_open = false;
                 conv.focus = if key == Key::Home { 0 } else { conv.clauses.len() - 1 };
             }
-            Key::Enter => self.finish(svc),
+            Key::Enter => match self.selected_kind() {
+                Some(CandKind::Folder) => {
+                    self.open_folder();
+                }
+                Some(CandKind::CloseFolder) => {
+                    self.close_folder();
+                }
+                _ => self.finish(svc),
+            },
             Key::Escape | Key::Backspace => {
                 if key == Key::Escape && self.back_from_dive() {
+                    return true;
+                }
+                if key == Key::Escape && self.close_folder() {
                     return true;
                 }
                 let conv = self.conv.as_mut().unwrap();
@@ -1173,6 +1478,7 @@ impl Composer {
                 cl.surface = forms[idx].text.clone();
                 cl.cands = Some(forms);
                 cl.sel = idx;
+                cl.folder = None;
                 conv.list_open = false;
             }
             _ => {}
@@ -1270,7 +1576,8 @@ impl Composer {
             items = out;
         }
         let cl = &mut conv.clauses[i];
-        cl.sel = items.iter().position(|c| c.text == cl.surface).unwrap_or(0);
+        let sel = items.iter().position(|c| selectable(c) && c.text == cl.surface).unwrap_or(0);
+        cl.sel = snap_sel(&items, sel);
         cl.cands = Some(items);
     }
 
@@ -1302,8 +1609,9 @@ impl Composer {
         let left = format!("{}{}", svc.left, surfaces(&clauses[..lo]));
         let right = format!("{}{}", surfaces(&clauses[hi..]), svc.right);
         let items = clause_cands(svc, &left, &right, &reading, &text, clauses.len() == hi - lo);
-        let mut cl = Clause { reading: reading.clone(), surface: text.clone(), cands: None, sel: 0, top: 0 };
-        cl.sel = items.iter().position(|c| c.text == text).unwrap_or(0);
+        let mut cl = Clause { reading: reading.clone(), surface: text.clone(), cands: None, sel: 0, top: 0, folder: None };
+        let sel = items.iter().position(|c| selectable(c) && c.text == text).unwrap_or(0);
+        cl.sel = snap_sel(&items, sel);
         cl.surface = items.get(cl.sel).map(|c| c.text.clone()).unwrap_or(text);
         cl.cands = Some(items);
         // 元に戻した時に、fork を選んだままの候補が残らないようにする (候補は next ensure_cands で作り直す)
@@ -1352,9 +1660,10 @@ impl Composer {
         if reading.is_empty() {
             return;
         }
-        let mut cl = Clause { reading: reading.clone(), surface: text.clone(), cands: None, sel: 0, top: 0 };
+        let mut cl = Clause { reading: reading.clone(), surface: text.clone(), cands: None, sel: 0, top: 0, folder: None };
         let items = clause_cands(svc, svc.left, svc.right, &reading, &text, true);
-        cl.sel = items.iter().position(|c| c.text == text).unwrap_or(0);
+        let sel = items.iter().position(|c| selectable(c) && c.text == text).unwrap_or(0);
+        cl.sel = snap_sel(&items, sel);
         cl.surface = items.get(cl.sel).map(|c| c.text.clone()).unwrap_or(text);
         cl.cands = Some(items);
         self.conv = Some(Conv { clauses: vec![cl], focus: 0, list_open: true, predict: false, whole: Vec::new(), whole_reading: reading, forks: Vec::new(), merge_backup: None, dive: Vec::new() });
@@ -1388,7 +1697,7 @@ impl Composer {
             None => head.clone(),
         };
         let mut clauses: Vec<Clause> = conv.clauses[..i].to_vec();
-        clauses.push(Clause { reading: head, surface: surface.clone(), cands: None, sel: 0, top: 0 });
+        clauses.push(Clause { reading: head, surface: surface.clone(), cands: None, sel: 0, top: 0, folder: None });
         if !rest.is_empty() {
             let ctx = format!("{left}{surface}");
             clauses.extend(split_clauses(svc, ctx, &rest, None, false));
@@ -1425,11 +1734,11 @@ impl Composer {
         let mut out = String::new();
         for cl in &conv.clauses {
             let picked = cl.cands.as_ref().and_then(|c| c.get(cl.sel));
-            let s = picked.map(|c| c.text.clone()).unwrap_or(cl.surface.clone());
+            let s = selected_text(cl);
             // 計算・住所・日付・Fキーの形などは学習しない
             // 計算・住所・日付・数字の形・打ち間違いの直しは、その時かぎりのものなので学習しない
             const ONCE: [&str; 7] = ["計算", "式と答え", "郵便番号", "日付", "時刻", "数字", "もしかして"];
-            let learnable = picked.map(|c| !ONCE.contains(&c.note.as_str())).unwrap_or(false);
+            let learnable = picked.map(|c| c.kind != CandKind::CloseFolder && !ONCE.contains(&c.note.as_str())).unwrap_or(false);
             if svc.cfg.learn && !conv.predict && learnable && s != cl.reading {
                 svc.hist.record(&cl.reading, &s);
             }
@@ -1442,9 +1751,16 @@ impl Composer {
 }
 
 fn surfaces(cl: &[Clause]) -> String {
-    cl.iter()
-        .map(|c| c.cands.as_ref().and_then(|x| x.get(c.sel)).map(|x| x.text.as_str()).unwrap_or(&c.surface))
-        .collect()
+    cl.iter().map(selected_text).collect()
+}
+
+/// いま選んでいる候補の表記。「フォルダを閉じる」行を選んでいる時は元の表記のまま。
+fn selected_text(cl: &Clause) -> String {
+    match cl.cands.as_ref().and_then(|x| x.get(cl.sel)) {
+        // フォルダ項目・見出し行・「フォルダを閉じる」は表記ではないので、前の表記のまま
+        Some(c) if c.kind == CandKind::Normal => c.text.clone(),
+        _ => cl.surface.clone(),
+    }
 }
 
 /// 読みを変換して文節に分ける。
@@ -1748,9 +2064,77 @@ fn latin_exact(typed: Option<&Typed>, hit: &str) -> bool {
     keys == bare && keys.chars().any(|c| c.is_ascii_uppercase())
 }
 
+/// 確定済みの文を文節に区切ったときの境目 (文字の位置)。先頭の0と末尾の文字数を含む。
+/// 読みが分かる時はエンジンで文節に区切り、分からない時は字種の境目で区切る。
+pub fn clause_bounds(engine: Option<&mut Engine>, left: &str, text: &str, reading: Option<&str>) -> Vec<usize> {
+    if text.is_empty() {
+        return vec![0];
+    }
+    if let (Some(e), Some(r)) = (engine, reading) {
+        if let Some(b) = bounds_with_engine(e, left, text, r) {
+            return b;
+        }
+    }
+    text::class_bounds(text)
+}
+
+fn bounds_with_engine(e: &mut Engine, left: &str, text: &str, reading: &str) -> Option<Vec<usize>> {
+    e.set_right_ctx("");
+    let top = e.convert(left, reading, 1).into_iter().next()?;
+    if top != text {
+        return None;
+    }
+    let segs = e.last_segments();
+    let pos = e.last_segment_pos();
+    let s16: Vec<u16> = text.encode_utf16().collect();
+    let r16: Vec<u16> = reading.encode_utf16().collect();
+    let total: usize = segs.iter().map(|s| s.surface_len).sum();
+    if segs.is_empty() || total != s16.len() || segs.last().map(|s| s.reading_end) != Some(r16.len()) {
+        return None;
+    }
+    let mut offs = vec![0usize];
+    let mut acc = 0usize;
+    for c in text.chars() {
+        acc += c.len_utf16();
+        offs.push(acc);
+    }
+    let char_at = |u: usize| offs.iter().position(|&x| x >= u).unwrap_or(offs.len().saturating_sub(1));
+    let mut starts = vec![0usize];
+    let mut ss = 0usize;
+    let mut in_tail = false;
+    for (i, sg) in segs.iter().enumerate() {
+        let s = String::from_utf16_lossy(&s16[ss..(ss + sg.surface_len).min(s16.len())]);
+        let (lid, _) = pos.get(i).copied().unwrap_or((0, 0));
+        let prev_rid = if i > 0 { pos.get(i - 1).map(|p| p.1).unwrap_or(0) } else { 0 };
+        let punct = !s.is_empty() && s.chars().all(|c| "。、．，！？!?・…「」『』（）()".contains(c));
+        let attach = i > 0 && (pos::class(lid) == b'1' || punct || (pos::class(lid) == b'4' && pos::class(prev_rid) == b'3'));
+        let head = i > 0 && !attach && pos::class(prev_rid) == b'2' && !in_tail;
+        if !(i > 0 && (attach || head)) {
+            if i > 0 {
+                let ci = char_at(ss);
+                if ci > 0 && *starts.last().unwrap() != ci {
+                    starts.push(ci);
+                }
+            }
+            in_tail = false;
+        } else if attach {
+            in_tail = true;
+        }
+        ss += sg.surface_len;
+    }
+    let n = text.chars().count();
+    if starts.last() != Some(&n) {
+        starts.push(n);
+    }
+    Some(starts)
+}
+
 fn split_clauses(svc: &mut Services, left: String, reading: &str, keys: Option<(String, Vec<i32>)>, learned: bool) -> Vec<Clause> {
-    let one = |s: String| vec![Clause { reading: reading.to_string(), surface: s, cands: None, sel: 0, top: 0 }];
+    let one = |s: String| vec![Clause { reading: reading.to_string(), surface: s, cands: None, sel: 0, top: 0, folder: None }];
     if let Some((k, ends)) = keys {
+        if let Some(kata) = english_katakana(svc.data, &k, reading) {
+            return one(kata);
+        }
         svc.typed = Some(Typed { keys: k, ends, all: reading.to_string() });
     }
     // 「置換」の時は、変換の結果も直した形にする。文節の読みは打った読みから切り出すので、
@@ -1803,7 +2187,7 @@ fn split_clauses(svc: &mut Services, left: String, reading: &str, keys: Option<(
                 in_tail = true;
             }
         } else {
-            out.push(Clause { reading: r, surface: s, cands: None, sel: 0, top: 0 });
+            out.push(Clause { reading: r, surface: s, cands: None, sel: 0, top: 0, folder: None });
             in_tail = false;
         }
     }
@@ -1873,7 +2257,72 @@ fn clause_cands(svc: &mut Services, left: &str, right: &str, reading: &str, curr
             v.insert(0, c);
         }
     }
+    if svc.cfg.group_cands {
+        v = group_candidates(v);
+    }
     v
+}
+
+/// 候補の注釈がジャンル辞書の名前で始まるなら、その辞書名。
+fn genre_of_note(note: &str) -> Option<&'static str> {
+    crate::data::GENRES.iter().map(|(_, g)| *g).find(|g| note.starts_with(g))
+}
+
+fn symbol_note(note: &str) -> bool {
+    matches!(note, "絵文字" | "顔文字")
+}
+
+/// 設定group_candsの並べ替え:
+/// ジャンル辞書の候補を辞書ごとにまとめ、最初に出た位置に辞書名の見出し行を置く。
+/// 連続した絵文字・顔文字の候補は1つのフォルダ項目にまとめる。
+fn group_candidates(v: Vec<Cand>) -> Vec<Cand> {
+    let mut grouped: Vec<Cand> = Vec::with_capacity(v.len());
+    let mut done: Vec<&'static str> = Vec::new();
+    for c in &v {
+        let Some(g) = genre_of_note(&c.note) else {
+            grouped.push(c.clone());
+            continue;
+        };
+        if done.contains(&g) {
+            continue;
+        }
+        done.push(g);
+        grouped.push(Cand::special(g, CandKind::Header));
+        for x in &v {
+            if genre_of_note(&x.note) == Some(g) {
+                grouped.push(x.clone());
+            }
+        }
+    }
+    let mut out: Vec<Cand> = Vec::with_capacity(grouped.len());
+    let mut i = 0;
+    while i < grouped.len() {
+        if symbol_note(&grouped[i].note) {
+            let mut j = i + 1;
+            while j < grouped.len() && symbol_note(&grouped[j].note) {
+                j += 1;
+            }
+            if j - i >= 2 {
+                let children: Vec<Cand> = grouped[i..j].to_vec();
+                let ty = if children.iter().all(|c| c.note == "絵文字") {
+                    "絵文字"
+                } else if children.iter().all(|c| c.note == "顔文字") {
+                    "顔文字"
+                } else {
+                    "絵文字・顔文字"
+                };
+                let label = format!("{}（{}）", ty, children.len());
+                out.push(Cand { text: label, note: String::new(), learned: false, rank: 0, kind: CandKind::Folder, children });
+            } else {
+                out.push(grouped[i].clone());
+            }
+            i = j;
+        } else {
+            out.push(grouped[i].clone());
+            i += 1;
+        }
+    }
+    out
 }
 
 fn clause_cands_raw(svc: &mut Services, left: &str, right: &str, reading: &str, current: &str, whole: bool) -> Vec<Cand> {
@@ -1915,10 +2364,20 @@ fn clause_cands_raw(svc: &mut Services, left: &str, right: &str, reading: &str, 
         // エンジンは直した語を印なしで普通の結果に混ぜて返す。そこで直しを切った結果と
         // 入れた結果を比べ、入れた時にだけ出た語を直しとみなす。
         prime(e, cfg, svc.table, svc.typed.as_ref(), reading, false);
-        let res = e.convert(left, reading, 40);
+        #[allow(unused_mut)]
+        let mut res = e.convert(left, reading, 40);
+        #[cfg(test)]
+        if let Some(x) = EXT_CANDS.with(|m| m.borrow().get(reading).cloned()) {
+            res = x;
+            if let (Some(c), Some(t)) = (v.iter_mut().find(|c| c.text == current), res.first()) {
+                c.text = t.clone();
+            }
+        }
         let latin_hit = if cfg.latin && whole { latin_hit(e, svc.typed.as_ref(), reading) } else { None };
         let sugg = e.last_suggest();
-        let fixes: Vec<String> = if cfg.typo && cfg.typo_fix >= 1 {
+        // 3字までの短い読みは隣のキーの打ち直しが別の普通の語になりやすく (ふね→増え・かっこ→過去)、
+        // 的外れな直しばかりになったので出さない。出すのも2個まで
+        let fixes: Vec<String> = if cfg.typo && cfg.typo_fix >= 1 && reading.chars().count() > 3 {
             e.set_typo(true, 0.0);
             prime(e, cfg, svc.table, svc.typed.as_ref(), reading, true);
             if !right.is_empty() {
@@ -1926,7 +2385,7 @@ fn clause_cands_raw(svc: &mut Services, left: &str, right: &str, reading: &str, 
             }
             let with = e.convert(left, reading, 12);
             e.set_typo(false, 0.0);
-            with.into_iter().filter(|s| !res.contains(s)).take(3).collect()
+            with.into_iter().filter(|s| !res.contains(s)).take(2).collect()
         } else {
             Vec::new()
         };
@@ -1943,6 +2402,7 @@ fn clause_cands_raw(svc: &mut Services, left: &str, right: &str, reading: &str, 
                 push_unique(&mut v, Cand::plain(s));
             }
         }
+        drop_mixed_junk(&mut v);
         // 提案の口に出たものを候補に戻す (日付・住所は自前で出すので入れない)
         for (k, s) in sugg {
             match k {
@@ -2171,3 +2631,140 @@ mod latin_helper_tests {
     }
 }
 
+
+/// ライブ変換で、変換し直す末尾の字数の最小 (遅いPC)。shunti IMEと同じ
+/// 打ち間違いを直した時に、どのキーを直したかを探す時間の上限 (ミリ秒)
+const FIX_BUDGET_MS: u128 = 30;
+const KEEP: usize = 8;
+/// 速いPCで変換し直す末尾の字数の上限 (モデルが学んだ読みの長さ)
+const KEEP_MAX: usize = 32;
+static LIVE_KEEP: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// 試験用: 前の語を使い回さない (直す前と比べる)
+pub(crate) static NO_REUSE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// ライブ変換で変換し直す末尾の字数 (まだ測っていなければ0)。
+fn live_keep() -> usize {
+    LIVE_KEEP.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// 変換の速さを測って、変換し直す末尾の字数を決める (最初の1回だけ)。1回の変換が40msに収まる長さを
+/// KEEP〜KEEP_MAXで (時間は読みの長さにほぼ比例する)。shunti IMEと同じ決め方
+fn calibrate(svc: &mut Services) {
+    let Some(e) = svc.engine.as_deref_mut() else { return };
+    const R: &str = "きょうはとてもいいてんきなのでこうえんまでさんぽにいってみようとおもいます";
+    const BUDGET_MS: f64 = 40.0;
+    let mut best = f64::MAX;
+    for i in 0..3 {
+        let t = std::time::Instant::now();
+        e.convert("", R, 1);
+        let ms = t.elapsed().as_secs_f64() * 1000.0;
+        if i > 0 {
+            best = best.min(ms); // 1回目は温まりを含むので数えない
+        }
+    }
+    let n = if best > 0.0 { (R.chars().count() as f64 * BUDGET_MS / best) as usize } else { KEEP_MAX };
+    LIVE_KEEP.store(n.clamp(KEEP, KEEP_MAX), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// エンジンの語の区切り (UTF-16の位置) を (読み, 表記) の並びに。表記をつないで top にならなければ全体を1語に
+fn split_segments(kana: &str, top: &str, segs: &[tzk_kkc::Segment]) -> Vec<(String, String)> {
+    let k: Vec<u16> = kana.encode_utf16().collect();
+    let t: Vec<u16> = top.encode_utf16().collect();
+    let (mut r, mut s, mut out) = (0usize, 0usize, Vec::new());
+    for g in segs {
+        if g.reading_end < r || g.reading_end > k.len() || s + g.surface_len > t.len() {
+            return vec![(kana.to_string(), top.to_string())];
+        }
+        out.push((String::from_utf16_lossy(&k[r..g.reading_end]), String::from_utf16_lossy(&t[s..s + g.surface_len])));
+        r = g.reading_end;
+        s += g.surface_len;
+    }
+    if r != k.len() || s != t.len() {
+        return vec![(kana.to_string(), top.to_string())];
+    }
+    out
+}
+
+#[cfg(test)]
+thread_local! {
+    /// 試験用: 読み → エンジンの候補の差し替え (zenzの候補にTuinazooKeyの候補の機能を重ねて、擬似的なMac版にする)
+    pub(crate) static EXT_CANDS: std::cell::RefCell<std::collections::HashMap<String, Vec<String>>> = Default::default();
+}
+
+fn is_hira(c: char) -> bool {
+    ('ぁ'..='ゖ').contains(&c)
+}
+fn is_kata(c: char) -> bool {
+    ('ァ'..='ヶ').contains(&c)
+}
+fn is_kanji(c: char) -> bool {
+    ('一'..='鿿').contains(&c) || ('々'..='〇').contains(&c)
+}
+
+/// エンジンが候補の一覧を埋めるために出す、混ぜ書きの崩れた形を落とす。上に正しい形がある時だけ。
+/// - 末尾の仮名を当て字の漢字にした形 (はじめ手・以降野・の奴派・アレだよ菜)
+/// - 平仮名に直すと上の候補と同じになる、末尾が半端なカタカナの形 (はジメテ・アレだよナ・たイプ)
+/// 擬似Mac版 (azooKey + zenz) との比べで、上位9個にこの形が多く入っていた (2026-12-17)
+fn drop_mixed_junk(v: &mut Vec<Cand>) {
+    let mut keep: Vec<Cand> = Vec::with_capacity(v.len());
+    for c in v.drain(..) {
+        // 上位3個は落とさない (日本ハムのような、短いカタカナで終わる語もある)
+        let junk = keep.len() >= 3 && c.note.is_empty() && is_mixed_junk(&c.text, &keep);
+        if !junk {
+            keep.push(c);
+        }
+    }
+    *v = keep;
+}
+
+fn is_mixed_junk(s: &str, above: &[Cand]) -> bool {
+    let ch: Vec<char> = s.chars().collect();
+    let n = ch.len();
+    if n < 2 {
+        return false;
+    }
+    // 末尾の1〜2字の漢字が、上の候補の末尾の仮名を1字ずつ置き換えただけの当て字 (右はじ→右は自)。
+    // 仮名2字を漢字1字にした形 (右はじ→右端) は本当の語のことが多いので落とさない (2026-12-18、右端が消えていた)
+    for k in 1..=2usize.min(n - 1) {
+        if !ch[n - k..].iter().all(|c| is_kanji(*c)) {
+            break;
+        }
+        let head: String = ch[..n - k].iter().collect();
+        if above.iter().any(|a| {
+            a.text.strip_prefix(head.as_str()).map(|t| {
+                let m = t.chars().count();
+                m == k && t.chars().all(is_hira)
+            }) == Some(true)
+        }) {
+            return true;
+        }
+    }
+    // 末尾のカタカナが平仮名の後に半端に付いた形
+    let tail_kata = ch.iter().rev().take_while(|c| is_kata(**c) || **c == 'ー').count();
+    // 漢字や平仮名の後に、1〜3字のカタカナが末尾に付いた形 (以降ノ・の奴ハ・派ジメテ)
+    if (1..=3).contains(&tail_kata) && tail_kata < n && !is_kata(ch[n - tail_kata - 1]) && ch[n - tail_kata - 1] != 'ー' {
+        return true;
+    }
+    let mixed_tail = tail_kata >= 1 && tail_kata < n && is_hira(ch[n - tail_kata - 1]);
+    let lone_kata = ch.windows(3).any(|w| is_hira(w[0]) && is_kata(w[1]) && is_hira(w[2]))
+        || (n >= 2 && is_kata(ch[0]) && is_hira(ch[1]) && ch.iter().filter(|c| is_kata(**c)).count() == 1);
+    if mixed_tail || lone_kata {
+        let norm = text::to_hiragana(s);
+        if above.iter().any(|a| text::to_hiragana(&a.text) == norm) {
+            return true;
+        }
+    }
+    false
+}
+
+/// 英単語のつもりで打ってローマ字として読み切れなかった時 (top → とp)、その英単語のカタカナ語 (トップ)。
+/// 打ったのが英小文字だけの3字以上で、読みの末尾に読み切れない英字が残っている時だけ (本家2.797の「top→トップ変換」)
+fn english_katakana(data: &Data, keys: &str, reading: &str) -> Option<String> {
+    if keys.chars().count() < 3 || !keys.chars().all(|c| c.is_ascii_lowercase()) {
+        return None;
+    }
+    if !reading.chars().last().map(|c| c.is_ascii_alphabetic()).unwrap_or(false) {
+        return None;
+    }
+    data.katakana_of_english(keys)
+}

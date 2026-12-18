@@ -1,65 +1,86 @@
-﻿//! 1文字の情報: 符号位置・UTF-8/UTF-16/Shift_JISのバイト列・表示できるフォント。
+﻿//! 選んだ字の情報: 符号位置・UTF-8/UTF-16/Shift_JISのバイト列・表示できるフォント。
 //!
-//! Mac版2.681の「文字コード取得」に当たる。テキスト加工のパネルから、選んでいる文の
-//! 先頭の1文字について、黄色い付箋 (panel::Sticky) で出す。
+//! Mac版2.797の「文字コード取得」に当たる。テキスト加工のパネルから、選んでいる文について、
+//! 黄色い付箋 (panel::Sticky) で出す。
 
 use windows::Win32::Foundation::RECT;
 
 use crate::panel::{self, Sticky};
 
-/// 文字の情報を、指定の矩形のそばに出す。
-pub fn show(ch: char, beside: RECT) {
-    panel::show_sticky(&build(ch), beside);
+/// 選んだ文の情報を、指定の矩形のそばに出す。
+pub fn show(text: &str, beside: RECT) {
+    let chars = tzk_core::charcode::selected_chars(text);
+    if chars.is_empty() {
+        return;
+    }
+    panel::show_sticky(&build(&chars), beside);
 }
 
-/// 試験用: 文字の情報を画面の決まった位置に出す。
+/// 試験用: 文の情報を画面の決まった位置に出す。
 pub fn test_show(text: String) {
     crate::diag(&format!("CHARINFO test text={text:?}"));
-    let Some(ch) = text.chars().next() else { return };
     let beside = crate::service::caret_anchor().unwrap_or(RECT { left: 200, top: 200, right: 400, bottom: 220 });
-    show(ch, beside);
+    show(&text, beside);
 }
 
-pub fn build(ch: char) -> Sticky {
-    let s = ch.to_string();
-    let units: Vec<u16> = s.encode_utf16().collect();
+pub fn build(chars: &[char]) -> Sticky {
+    let ch = chars.first().copied().unwrap_or('\0');
+    let text: String = chars.iter().collect();
+    let mut unique = chars.to_vec();
+    unique.sort_unstable();
+    unique.dedup();
+    let (fonts, display_has) = font_support(&unique, crate::ui::UI_FONT);
     Sticky {
         ch,
-        utf8: hex(s.as_bytes()),
-        utf16: hex_units(&units),
-        sjis: shift_jis(ch).map(|b| hex(&b)),
-        fonts: capable_fonts(ch),
+        text,
+        codes: tzk_core::charcode::Codes::of(ch, shift_jis(ch)),
+        fonts,
+        display_font: crate::ui::UI_FONT.to_string(),
+        font_fallback: !display_has,
     }
 }
 
 // ------------------------------------------------------------------ フォント
 
-/// この字を表示できるフォント (Mac版の「表示できるフォント」)。
-/// Mac版と同じく名前の順に並べ、札には先の3つと残りの数を出す。
-fn capable_fonts(ch: char) -> Vec<String> {
+/// すべての字を表示できるフォント (Mac版の「表示できるフォント」) と、
+/// 今の表示フォントがすべての字を持つか。
+fn font_support(chars: &[char], display_font: &str) -> (Vec<String>, bool) {
+    use windows::Win32::Foundation::BOOL;
     use windows::Win32::Graphics::DirectWrite::*;
-    let mut families: Vec<String> = Vec::new();
+    let mut families: Vec<(String, Vec<char>)> = Vec::new();
+    let mut display_has = false;
     if let Ok(dw) = unsafe { DWriteCreateFactory::<IDWriteFactory>(DWRITE_FACTORY_TYPE_SHARED) } {
         let mut coll: Option<IDWriteFontCollection> = None;
         if unsafe { dw.GetSystemFontCollection(&mut coll, false) }.is_ok() {
             if let Some(coll) = coll {
+                let name = windows::core::HSTRING::from(display_font);
+                let (mut index, mut exists) = (0u32, BOOL(0));
+                if unsafe { coll.FindFamilyName(&name, &mut index, &mut exists) }.is_ok() && exists.as_bool() {
+                    if let Ok(fam) = unsafe { coll.GetFontFamily(index) } {
+                        if let Ok(font) = unsafe { fam.GetFirstMatchingFont(DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL) } {
+                            display_has = chars.iter().all(|c| unsafe { font.HasCharacter(*c as u32) }.map(|b| b.as_bool()).unwrap_or(false));
+                        }
+                    }
+                }
                 let n = unsafe { coll.GetFontFamilyCount() };
                 for i in 0..n {
                     let Ok(fam) = (unsafe { coll.GetFontFamily(i) }) else { continue };
                     let Ok(font) = (unsafe { fam.GetFirstMatchingFont(DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL) }) else { continue };
-                    let has = unsafe { font.HasCharacter(ch as u32) }.map(|b| b.as_bool()).unwrap_or(false);
-                    if has {
+                    let supported: Vec<char> = chars
+                        .iter()
+                        .copied()
+                        .filter(|c| unsafe { font.HasCharacter(*c as u32) }.map(|b| b.as_bool()).unwrap_or(false))
+                        .collect();
+                    if supported.len() == chars.len() {
                         if let Some(name) = family_name(&fam) {
-                            families.push(name);
+                            families.push((name, supported));
                         }
                     }
                 }
             }
         }
     }
-    families.sort_by_key(|n| n.to_lowercase());
-    families.dedup();
-    families
+    (tzk_core::charcode::fonts_covering(chars, &families), display_has)
 }
 
 fn family_name(fam: &windows::Win32::Graphics::DirectWrite::IDWriteFontFamily) -> Option<String> {
@@ -84,14 +105,6 @@ fn family_name(fam: &windows::Win32::Graphics::DirectWrite::IDWriteFontFamily) -
     unsafe { names.GetString(index, &mut buf).ok()? };
     let end = buf.iter().position(|c| *c == 0).unwrap_or(buf.len());
     Some(String::from_utf16_lossy(&buf[..end]))
-}
-
-fn hex(b: &[u8]) -> String {
-    b.iter().map(|x| format!("{x:02X}")).collect::<Vec<_>>().join(" ")
-}
-
-fn hex_units(u: &[u16]) -> String {
-    u.iter().map(|x| format!("{x:04X}")).collect::<Vec<_>>().join(" ")
 }
 
 /// Shift_JIS (Windowsのコードページ932) のバイト列。表に無ければNone。

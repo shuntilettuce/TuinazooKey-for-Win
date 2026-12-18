@@ -83,6 +83,12 @@ fn install(quiet: bool) -> Result<(), String> {
     let src = here();
     for need in ["tuinazookey.dll", "x86/tuinazookey.dll", "tuinazookey-host.exe", "assets/kkc_lex_clean.bin", "data"] {
         if !src.join(need).exists() {
+            // 更新用のzip (0.2.1までの tuinazookey-update-<版>.zip) にもsetupが入っていて、展開してそこから開く人がいた (2026-12-17)
+            if src.join("tuinazookey.dll").exists() && !src.join("assets").exists() {
+                return Err(format!(
+                    "このフォルダは更新用の一式で、辞書が入っていません。\nReleaseの「tuinazookey-v{VERSION}-win64.zip」を展開したフォルダの中のtuinazookey-setup.exeを実行してください。"
+                ));
+            }
             return Err(format!("{}が見つかりません。配布の一式を展開したフォルダで実行してください。", src.join(need).display()));
         }
     }

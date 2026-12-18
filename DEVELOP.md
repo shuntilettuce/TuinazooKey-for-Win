@@ -94,7 +94,7 @@ cargo build -p tzk-tsf --release
 リリースは版ごとに1つだけ。添付は4つ。
 
 1. `tuinazookey-v<版>-win64.zip` … 人が入れる一式
-2. `tuinazookey-update-<版>.zip` … 更新が落とす差分 (前の版と違うファイルだけ)
+2. `tzk-delta-<版>.zip` … 0.1.0・0.1.1の更新が落とす差分。人が展開する物ではないので、紛らわしくない名前にしてある (前の版と違うファイルだけ)
 3. `latest.tsv` … 更新の表。`version`・`base`・`page`・`zip`・`zipsize`・`zipsha`・`note`・`file`の行
 4. `tuinazookey-update.exe` … 0.1.0のように自動更新を持たない版から移る道具。毎回添付する
 
@@ -102,11 +102,13 @@ cargo build -p tzk-tsf --release
 
 1. 6つの`Cargo.toml`と`crates/setup/setup.rc`・`crates/tsf/res/tuinazookey.rc`の版を上げる
 2. `cargo build --release` → `xtask package`
-3. `C:\Windows\System32\tar.exe -a -c -f dist\tuinazookey-v<版>-win64.zip -C dist\package .`
+3. `dist\package` に入って `C:\Windows\System32\tar.exe -a -c -f ..\tuinazookey-v<版>-win64.zip *`。`-C dist\package .` で作ると中の名前が `./` で始まり、エクスプローラーの展開が「無効です」と言って開けない (0.2.1で起きた)
    - Git Bashの`tar.exe`はGNU tarで、`-a`でもzipを作らずtarになる。必ずWindowsのtar.exeを使う
 4. `xtask manifest release-notes\<版>-loop.txt <zip> <前の版のフォルダ>`
+   - 添付する前に `xtask release-check dist\tuinazookey-v<版>-win64.zip` を通す。初めての人の手順そのまま (エクスプローラーの仕組みで展開→展開したフォルダのsetup→入った版で打って変換・確定) を試す。通らなければ出さない
    - 前の版のフォルダは`%LOCALAPPDATA%\TuinazooKey\app\<前の版>`。差分zipとlatest.tsvができる
 5. リリースに4つを添付する。Latestにする
+   - 添付した後に `xtask release-check v<版>-win` を通す。Releaseから実際に落として同じ手順を試す。終わったら `xtask deploy-dev` で開発中の版に戻す
 6. 本文は利用者が書く。勝手に書き換えない
 
 アプリは`releases/latest/download/latest.tsv`を読む。`TZK_UPDATE_URL`を付けると、その場所から読ませられる (試験用)。

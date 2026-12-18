@@ -825,15 +825,19 @@ pub fn mac_button(pen: &Pen, f: &IDWriteTextFormat, label: &str, r: D2D_RECT_F, 
     pen.text_center(label, f, r, rgba(0x242424, if enabled { 1.0 } else { 0.35 }));
 }
 
+/// 画面の既定の書体。
+pub const UI_FONT: &str = "Yu Gothic UI";
+
 /// Yu Gothic UIの1行の書式 (Mac版に合わせた大きさの字をウィンドウごとに作る)。
 pub fn text_format(dw: &IDWriteFactory, size: f32, bold: bool) -> Option<IDWriteTextFormat> {
-    text_format_face(dw, "Yu Gothic UI", size, bold)
+    text_format_face(dw, UI_FONT, size, bold)
 }
 
 /// 太さを細かく決めての1行の書式。
 pub fn text_format_weight(dw: &IDWriteFactory, size: f32, weight: DWRITE_FONT_WEIGHT) -> Option<IDWriteTextFormat> {
     unsafe {
-        let f = dw.CreateTextFormat(w!("Yu Gothic UI"), None, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!("ja-jp")).ok()?;
+        let name = windows::core::HSTRING::from(UI_FONT);
+        let f = dw.CreateTextFormat(&name, None, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!("ja-jp")).ok()?;
         let _ = f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
         Some(f)
     }

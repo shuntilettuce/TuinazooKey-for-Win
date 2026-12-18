@@ -1,10 +1,10 @@
 Third-party notices for TuinazooKey for Windows
 ===============================================
 
-1. azooKey-Desktop
-   TuinazooKey for Windows is an unofficial Windows port of TuinazooKey,
-   an unofficial fork of azooKey-Desktop. The romaji tables, genre
-   dictionaries, tips and other data taken from TuinazooKey come from it.
+1. azooKey-Desktop / AzooKeyKanaKanjiConverter
+   TuinazooKey for Windows is an unofficial Windows port of TuinazooKey.
+   TuinazooKey is azooKey-Desktop / AzooKeyKanaKanjiConverter modified by
+   【鬼っ子ハンターついなちゃん】プロジェクト.
    https://github.com/azooKey/azooKey-Desktop
 
    MIT License
@@ -28,6 +28,20 @@ Third-party notices for TuinazooKey for Windows
    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
    SOFTWARE.
+
+   TuinazooKey (changes by the TuinazooKey project)
+   Author: 如月ついな（with 大辺璃 紗季）
+   The changes made by the TuinazooKey project are licensed under the MIT
+   License (the same terms as above). The romaji tables, tips, kaomoji,
+   letters, proofreading and variant tables, icons and pictures in this
+   package come from TuinazooKey and are used with the author's permission.
+   https://kisaragi-an.com/license.html
+
+   "Tsuina-chan" (ついなちゃん) is a registered trademark of 合同会社如月庵
+   (Japan Trademark Registration No. 6656086). The character and marks are
+   works of the 【鬼っ子ハンターついなちゃん】 project (合同会社如月庵), are
+   NOT covered by the MIT License, and may not be used, modified or
+   redistributed without permission.
 
 2. windows-rs (crates windows, windows-core, windows-implement,
    windows-interface, windows-result, windows-strings, windows-targets)

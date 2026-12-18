@@ -70,6 +70,8 @@ enum Ctl {
     Dict,
     /// 右に灰色の箱でショートカットを出す
     Shortcut { text: &'static str },
+    /// 押したキーをショートカットとして割り当てる
+    Hotkey { key: &'static str },
     /// システムのユーザ辞書: 読み込んだファイルの名前と「読み込む」「リセット」
     SysDict,
     /// 住所データ: 「住所データをダウンロード／更新」と、いま使っているデータ
@@ -111,6 +113,9 @@ const fn api(label: &'static str, ctl: Ctl) -> Row {
 const fn note(label: &'static str) -> Row {
     Row { label, ctl: Ctl::Note, indent: false, dep: None, when: None }
 }
+const fn pack_note(label: &'static str, state: &'static str) -> Row {
+    Row { label, ctl: Ctl::Note, indent: false, dep: None, when: Some(("__pack_state", state)) }
+}
 
 struct Section {
     /// 見出しの印 (Segoe Fluent Iconsの字)
@@ -142,6 +147,7 @@ const A_SYSDICT_RESET: u32 = 11;
 const A_POSTAL: u32 = 12;
 const A_CUSTOM_TABLE: u32 = 13;
 const A_UPDATE: u32 = 14;
+const A_PACK_LIST: u32 = 15;
 
 // 言葉と並びはMac版の設定画面のまま (macOS 13の仮想マシンで撮った画面から写した)。
 // Mac版の「Zenzai」の所は、Windows版の変換エンジンshuntelligenceの設定に置き換えた。
@@ -206,7 +212,7 @@ const TABS: &[Tab] = &[
                     t("句読点で文を区切る（句読点変換）", "punct_commit", false),
                     td("「、」でも区切る", "punct_commit_comma", true, "punct_commit"),
                     td("「！」「？」でも区切る", "punct_commit_marks", true, "punct_commit"),
-                    td("「‥」「…」でも区切る", "punct_commit_leaders", true, "punct_commit"),
+                    td("「‥」「…」でも区切る", "punct_commit_leaders", false, "punct_commit"),
                     t("縦書きのとき、候補ウィンドウを本文の右側に出す", "vertical_cands_right", true),
                     t("ライブ変換で、続きを打っても変換結果がかなに戻らないようにする", "live_stable", true),
                     t("候補の選択色をTuinazooKeyの朱色にする", "cand_accent", true),
@@ -229,7 +235,8 @@ const TABS: &[Tab] = &[
                 rows: &[
                     Row { label: "言葉", ctl: Ctl::Sub, indent: false, dep: None, when: None },
                     t("異体字・旧字体の候補を表示する（國・學・神など）", "show_variants", true),
-                    t("ジャンル辞書の候補を表示する（方相氏・追儺式などの専門語）", "show_genre", true),
+                    t("ジャンル辞書の候補を表示する（文学）", "show_genre", true),
+                    note("文学辞書は、青空文庫「公開中 作家別作品一覧：全て 拡張版」書誌CSV（CC BY 4.0）から本家TuinazooKeyが作ったものです。ほかのジャンル辞書は、本家から受け渡されていないため入れていません。"),
                     t("シソーラス候補を表示する（日本語WordNet）", "show_synonyms", false),
                     t("英語変換候補を表示する（WordNet＋JMdict）", "show_english", false),
                     Row { label: "記号・数字", ctl: Ctl::Sub, indent: false, dep: None, when: None },
@@ -248,6 +255,7 @@ const TABS: &[Tab] = &[
                 icon: '\u{E890}',
                 name: "候補の見せ方",
                 rows: &[
+                    t("変換中、ジャンル辞書の候補を辞書名の見出しつきにまとめ、絵文字・顔文字をフォルダにまとめる", "group_cands", false),
                     t("候補の意味を辞書で表示する（TuinazooKeyの辞書と連携）", "show_meaning", true),
                     note("変換中に候補を選んで少し止まると、候補ウィンドウの横に意味を表示します。引く辞書は同梱の辞書で、端末の外へは送りません。"),
                     t("意味パネル表示中、→キーでもパネルへ移動する（オフにすると→は文節操作のまま）", "dict_arrow", true),
@@ -303,6 +311,13 @@ const TABS: &[Tab] = &[
                     Row { label: "カスタム入力テーブル", ctl: Ctl::Button { label: "編集", id: A_CUSTOM_TABLE }, indent: false, dep: None, when: Some(("input_table", "custom")) },
                     note("TuinazooKey専用の打鍵方式TUINAZIK（ついな式AZIK）が内蔵されています。標準ローマ字のまま打てる部分も多く、覚えると速く打てます。"),
                     r("", Ctl::Buttons { labels: &[("TUINAZIKに切り替える", A_TUINAZIK)] }),
+                    t("TUINAZIK入門パック", "tuinazik_pack", false),
+                    pack_note("特殊拡張346件を今の打鍵方式に追加", "normal"),
+                    pack_note("今の打鍵方式のまま、TUINAZIKの特殊拡張だけ追加で使えます。例：b'でばい、c'でかい、h;ではん。今の表の綴りとぶつかる物は自動で外します。", "normal"),
+                    pack_note("TUINAZIKには特殊拡張が元々全部入っているので、入門パックの追加はありません。", "tuinazik"),
+                    pack_note("この打鍵方式では入門パックは効きません", "off"),
+                    pack_note("ACTはDvorak前提で競合が多く、かな入力ではローマ字短縮の意味が無いため", "off"),
+                    r("", Ctl::Buttons { labels: &[("TUINAZIK入門パック 変換リスト一覧を見る", A_PACK_LIST)] }),
                 ],
             },
             Section {
@@ -377,6 +392,24 @@ const TABS: &[Tab] = &[
                 rows: &[
                     t("ソフトごとに日本語入力の入切を覚える（ゲームなど）", "app_open_memory", true),
                     t("初めて使うソフトでは日本語入力を入れる", "app_default_open", true),
+                ],
+            },
+            Section {
+                icon: '\u{E92E}',
+                name: "キー操作",
+                rows: &[
+                    t("打っている間のCtrl+U・I・O・P・TをMS-IMEの割り当てにする（ひらがな・カタカナ・半角カナ・全角英数・半角英数）", "ctrl_msime", false),
+                    note("オフの時はazooKey-Desktopと同じ割り当てです。Ctrl+Pは候補の上、Ctrl+Iはカタカナで、Ctrl+U・O・Tはアプリに渡します。"),
+                    t("確定済みの文でCtrl+Alt+←／→を前後の単語・文節への移動にする（Shiftも押すとそこまで選択）", "clause_move", false),
+                    note("未確定文字を打っている間は効きません。区切りは変換エンジンで決め、読みが分からない文は字の種類の境目で区切ります。"),
+                ],
+            },
+            Section {
+                icon: '\u{E720}',
+                name: "音声入力",
+                rows: &[
+                    r("音声入力のショートカット", Ctl::Hotkey { key: "voice_shortcut" }),
+                    note("Windowsの音声認識（日本語）で聞き取ります。入力メニューの「音声入力」からも始められます。もう一度押すかEscで止まり、Escで止めた時は何も入れずに取り消します。"),
                 ],
             },
         ],
@@ -474,6 +507,8 @@ struct Prefs {
     ai_test: String,
     /// 打っている欄 (EDIT, 設定の名前)
     editing: Option<(HWND, &'static str)>,
+    /// キーを待っているショートカットの設定名
+    capturing: Option<&'static str>,
 }
 
 thread_local! {
@@ -522,6 +557,7 @@ fn open() {
             status: String::new(),
             ai_test: String::new(),
             editing: None,
+            capturing: None,
         })
     });
     ui::show_frame(hwnd);
@@ -782,6 +818,15 @@ fn paint_with(st: &mut Prefs, f: &Fonts, pen: &Pen, vw: f32, vh: f32) {
                     pen.fill(b, 5.0, rgba(0xe1e1e1, 1.0));
                     pen.text_center(text, &f.label, b, rgba(INK, 1.0));
                 }
+                Ctl::Hotkey { key } => {
+                    pen.text(row.label, &f.label, tx, mid - 9.5, rx - tx - 190.0, ink);
+                    let b = rect(rx - 180.0, mid - 12.0, rx, mid + 12.0);
+                    pen.fill(b, 5.0, rgba(if st.capturing == Some(key) { 0xdcebff } else if hov(0) { 0xdedede } else { 0xe1e1e1 }, 1.0));
+                    let cur = crate::settings::get(key).unwrap_or_default();
+                    let text = if st.capturing == Some(key) { "キーを押してください…".to_string() } else if cur.is_empty() { "なし".to_string() } else { cur };
+                    pen.text_center(&text, &f.label, b, rgba(INK, 1.0));
+                    st.hits.add(b, Hit::Ctl(gsi, ri, 0));
+                }
                 Ctl::SysDict => {
                     pen.text(row.label, &f.label, tx, mid - 9.5, 300.0, ink);
                     let mut bx_ = rx;
@@ -934,6 +979,11 @@ fn menu(h: Hit, opts: &[(String, String)], cur: &str) -> Option<usize> {
 /// 押した。kは試験から選ぶ番号を直に渡す時に使う (メニューを出さない)。
 fn act(h: Hit, direct: Option<i32>) {
     finish_edit();
+    P.with(|p| {
+        if let Some(st) = p.borrow_mut().as_mut() {
+            st.capturing = None;
+        }
+    });
     match h {
         Hit::Tab(i) => {
             P.with(|p| {
@@ -1001,6 +1051,13 @@ fn act(h: Hit, direct: Option<i32>) {
                 Ctl::SysDict => action(if k == 0 { A_SYSDICT_LOAD } else { A_SYSDICT_RESET }),
                 Ctl::Postal => action(A_POSTAL),
                 Ctl::Shortcut { .. } => {}
+                Ctl::Hotkey { key } => {
+                    P.with(|p| {
+                        if let Some(st) = p.borrow_mut().as_mut() {
+                            st.capturing = Some(key);
+                        }
+                    });
+                }
                 Ctl::Field { key, def, secret, .. } => {
                     let area = P.with(|p| p.borrow().as_ref().and_then(|s| s.places.iter().find(|(k, _)| *k == h).map(|(_, r)| *r)));
                     if let Some(a) = area {
@@ -1087,6 +1144,24 @@ fn action(id: u32) {
         A_TUINAZIK => {
             crate::langbar::choose_table("tuinazik");
             status("TUINAZIKに切り替えました");
+        }
+        A_PACK_LIST => {
+            let pairs = crate::shared::tuinazik_pack_pairs();
+            if pairs.is_empty() {
+                status("この打鍵方式では入門パックは効きません");
+            } else {
+                let mut body = format!("# TUINAZIK入門パック 変換リスト（{}件）\n# 綴り\t仮名\n", pairs.len());
+                for (k, v) in &pairs {
+                    body.push_str(&format!("{k}\t{v}\n"));
+                }
+                let dir = crate::shared::user_dir();
+                let _ = std::fs::create_dir_all(&dir);
+                let p = dir.join("tuinazik_pack_list.txt");
+                match std::fs::write(&p, body) {
+                    Ok(_) => open_path(&p),
+                    Err(_) => status("変換リストを書き出せませんでした"),
+                }
+            }
         }
         A_CLEAR_LEARN => {
             let was = P.with(|p| p.borrow().as_ref().map(armed).unwrap_or(false));
@@ -1230,8 +1305,14 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             scroll_by(-delta / 120.0 * 60.0);
             LRESULT(0)
         }
-        WM_KEYDOWN => {
+        WM_KEYDOWN | WM_SYSKEYDOWN => {
             let vk = wp.0 as u16;
+            if capture_shortcut_key(vk as u32) {
+                return LRESULT(0);
+            }
+            if msg == WM_SYSKEYDOWN {
+                return DefWindowProcW(hwnd, msg, wp, lp);
+            }
             match windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY(vk) {
                 VK_ESCAPE => {
                     let _ = DestroyWindow(hwnd);
@@ -1315,10 +1396,27 @@ fn pick_file() -> Option<std::path::PathBuf> {
     Some(std::path::PathBuf::from(String::from_utf16_lossy(&buf[..n])))
 }
 
+/// 入門パックの注記をどれにするか (今の打鍵方式で決める)。
+fn pack_state() -> &'static str {
+    match crate::shared::table_name().as_str() {
+        "tuinazik" => "tuinazik",
+        "act" => "act",
+        "kana_jis" | "kana_us" => "kana",
+        _ => "normal",
+    }
+}
+
 /// この行を出すか (いい感じ変換で外部APIを選んだ時だけの行など)。
 fn shown(row: &Row) -> bool {
     row.when
         .map(|(k, v)| {
+            if k == "__pack_state" {
+                let cur = pack_state();
+                return match v {
+                    "off" => cur == "act" || cur == "kana",
+                    _ => cur == v,
+                };
+            }
             let cur = crate::settings::get(k).unwrap_or_else(|| "off".into());
             match v.strip_prefix('!') {
                 Some(not) => cur != not,
@@ -1326,6 +1424,58 @@ fn shown(row: &Row) -> bool {
             }
         })
         .unwrap_or(true)
+}
+
+/// ショートカットのキー待ち中なら、そのキーを割り当てる。待っていなければfalse。
+fn capture_shortcut_key(vk: u32) -> bool {
+    let Some(key) = P.with(|p| p.borrow().as_ref().and_then(|s| s.capturing)) else { return false };
+    if vk == 0x1B {
+        P.with(|p| {
+            if let Some(st) = p.borrow_mut().as_mut() {
+                st.capturing = None;
+            }
+        });
+        invalidate();
+        return true;
+    }
+    if vk == 0x08 || vk == 0x2E {
+        crate::settings::set(key, "");
+        P.with(|p| {
+            if let Some(st) = p.borrow_mut().as_mut() {
+                st.capturing = None;
+            }
+        });
+        status("音声入力のショートカットを外しました");
+        invalidate();
+        return true;
+    }
+    if crate::voice::is_modifier(vk) {
+        return true;
+    }
+    let (ctrl, alt, shift) = unsafe {
+        (
+            GetKeyState(VK_CONTROL.0 as i32) < 0,
+            GetKeyState(windows::Win32::UI::Input::KeyboardAndMouse::VK_MENU.0 as i32) < 0,
+            GetKeyState(VK_SHIFT.0 as i32) < 0,
+        )
+    };
+    match crate::voice::format_shortcut(vk, ctrl, alt, shift) {
+        Some(s) => {
+            crate::settings::set(key, &s);
+            P.with(|p| {
+                if let Some(st) = p.borrow_mut().as_mut() {
+                    st.capturing = None;
+                }
+            });
+            status(&format!("音声入力のショートカットを{s}にしました"));
+            invalidate();
+        }
+        None => {
+            status("CtrlかAltと一緒に押してください");
+            invalidate();
+        }
+    }
+    true
 }
 
 const FIELD_ID: usize = 900;

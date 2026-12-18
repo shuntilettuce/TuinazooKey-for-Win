@@ -2,6 +2,7 @@
 
 pub mod wire;
 pub mod calc;
+pub mod charcode;
 pub mod compose;
 pub mod conjugate;
 pub mod data;
@@ -17,7 +18,7 @@ pub mod store;
 pub mod text;
 pub mod typo_alts;
 
-pub use compose::{Cand, CandView, Composer, Config, Key, Mods, Services, Span, SpanKind, View};
+pub use compose::{clause_bounds, Cand, CandKind, CandView, Composer, Config, Key, Mods, Services, Span, SpanKind, View};
 pub use tzk_kkc::Engine;
 
 #[cfg(test)]

@@ -1,0 +1,14 @@
+wait 1000
+set tool! charcode 漢
+wait 600
+set tool! charcode 𠮷野家
+wait 600
+set tool! charcode 🥷
+wait 600
+key ESC
+wait 300
+set tool! vis charinfo
+wait 200
+type kyouha
+key ENTER
+expect 今日は

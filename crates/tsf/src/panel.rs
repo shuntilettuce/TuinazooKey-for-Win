@@ -26,43 +26,46 @@ pub struct Card {
     pub rows: Vec<(String, String)>,
 }
 
-/// 文字コードの付箋の中身 (Mac版2.681の「文字コード取得」の札)。
+/// 文字コードの付箋の中身 (Mac版2.797の「文字コード取得」の札)。
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Sticky {
+    /// 先頭の字 (符号位置とバイト列)
     pub ch: char,
-    /// "E9 AC BC"
-    pub utf8: String,
-    /// "9B3C"
-    pub utf16: String,
-    /// "8B 53"。Shift_JIS に無ければ None
-    pub sjis: Option<String>,
-    /// この字を表示できるフォント (すべて)
+    /// 選んだ字 (すべて)
+    pub text: String,
+    pub codes: tzk_core::charcode::Codes,
+    /// すべての字を表示できるフォント (すべて)
     pub fonts: Vec<String>,
+    /// 今の表示フォント
+    pub display_font: String,
+    /// 今の表示フォントに字が無い (代替表示になる)
+    pub font_fallback: bool,
 }
 
 impl Sticky {
     /// "U+9B3C"
     pub fn code(&self) -> String {
-        format!("U+{:04X}", self.ch as u32)
+        tzk_core::charcode::code(self.ch)
     }
 
-    /// "U+9B3C (10進数 39740)"
+    /// "U+9B3C（10進数 39740）"
     pub fn head(&self) -> String {
         format!("{}（10進数 {}）", self.code(), self.ch as u32)
     }
 
     /// "UTF-8: E9 AC BC / UTF-16: 9B3C / Shift_JIS: 8B 53"
     fn encodings(&self) -> String {
-        let sjis = self.sjis.clone().unwrap_or_else(|| "なし".into());
-        format!("UTF-8: {} / UTF-16: {} / Shift_JIS: {}", self.utf8, self.utf16, sjis)
+        self.codes.encodings()
+    }
+
+    /// コピーのボタンでクリップボードへ入れる文。
+    pub fn copy_text(&self) -> String {
+        self.codes.copy_text(self.ch)
     }
 
     /// 大付箋へ貼る時の文。
     pub fn summary(&self) -> String {
-        let mut s = format!("{} {}", self.ch, self.head());
-        s.push('\n');
-        s.push_str(&self.encodings());
-        s
+        self.codes.summary(&self.text, self.ch)
     }
 }
 
@@ -160,7 +163,23 @@ fn wrapped(gfx: &Gfx, s: &str, f: &IDWriteTextFormat, width: f32) -> Option<(IDW
 
 /// 意味パネル (Mac版と同じ形): 見出しと中身を1つの段落に流し、下に説明を1行置く。
 fn draw_meaning(c: &Card, place: impl FnOnce(i32, i32, f32) -> (i32, i32)) {
-    draw(c, Kind::Meaning, "クリックして出典のページで続きを読む", place);
+    draw(c, Kind::Meaning, &meaning_foot(c), place);
+}
+
+/// 意味パネルの下の1行。本家の使用許諾どおり、ウィクショナリー由来の語義には「出典：ウィクショナリー日本語版（CC BY-SA 4.0）」を出す
+fn meaning_foot(c: &Card) -> String {
+    let has = |h: &str| c.rows.iter().any(|(x, _)| x == h);
+    let mut src = Vec::new();
+    if has("意味（Wiktionary）") {
+        src.push("出典：ウィクショナリー日本語版（CC BY-SA 4.0）");
+    }
+    if has("意味（Wikipedia）") {
+        src.push("出典：ウィキペディア日本語版（CC BY-SA 4.0）");
+    }
+    if src.is_empty() {
+        return "クリックして出典のページで続きを読む".into();
+    }
+    format!("{}。クリックで続きを読む", src.join("／"))
 }
 
 /// 札を描いて出す。footは下の1行。
@@ -231,8 +250,8 @@ fn draw(c: &Card, kind: Kind, foot: &str, place: impl FnOnce(i32, i32, f32) -> (
 
 // ------------------------------------------------------------------ 文字コードの付箋
 
-/// Mac版2.681の「文字コード取得」の札。黄色い付箋に、字・符号位置・バイト列・
-/// 表示できるフォント・2つのボタンを、撮ったままの寸法で並べる。
+/// Mac版2.797の「文字コード取得」の札。黄色い付箋に、字・符号位置・バイト列・
+/// いまの表示フォント・表示できるフォント・2つのボタンを、撮ったままの寸法で並べる。
 const STICKY_W: f32 = 428.0;
 const STICKY_M: f32 = 20.0;
 
@@ -308,8 +327,10 @@ fn draw_sticky(s: &Sticky, place: impl FnOnce(i32, i32, f32) -> (i32, i32)) {
         p.sticky = Some(s.clone());
         let gfx = &p.gfx;
         let (mono_name, mono_size) = mono_face(&gfx.dw);
-        let (Some(title_f), Some(sub_f), Some(mono_f), Some(head_f), Some(list_f), Some(btn_f)) = (
-            crate::ui::text_format_weight(&gfx.dw, 44.0, DWRITE_FONT_WEIGHT_SEMI_BOLD),
+        let shown_text = if s.text.is_empty() { s.ch.to_string() } else { s.text.clone() };
+        let glyph_size = (300.0 / shown_text.chars().count().max(1) as f32).min(44.0).max(12.0);
+        let Some(title_f) = crate::ui::text_format_weight(&gfx.dw, glyph_size, DWRITE_FONT_WEIGHT_SEMI_BOLD) else { return };
+        let (Some(sub_f), Some(mono_f), Some(head_f), Some(list_f), Some(btn_f)) = (
             crate::ui::text_format(&gfx.dw, 14.0, false),
             crate::ui::text_format_face(&gfx.dw, mono_name, mono_size, false),
             crate::ui::text_format(&gfx.dw, 12.0, false),
@@ -318,9 +339,31 @@ fn draw_sticky(s: &Sticky, place: impl FnOnce(i32, i32, f32) -> (i32, i32)) {
         ) else {
             return;
         };
+        let (shown_fonts, more_fonts) = tzk_core::charcode::split_fonts(&s.fonts, tzk_core::charcode::FONT_LIMIT);
+        let mut base_y = 137.0f32;
+        let display_y = base_y;
+        let mut fallback_y = None;
+        if s.font_fallback {
+            base_y += 20.83;
+            fallback_y = Some(base_y);
+        }
+        let mut heading_y = None;
+        let mut item_ys = Vec::new();
+        let mut more_y = None;
+        if !s.fonts.is_empty() {
+            base_y += 20.83;
+            heading_y = Some(base_y);
+            for _ in 0..shown_fonts.len() {
+                base_y += 20.83;
+                item_ys.push(base_y);
+            }
+            if more_fonts > 0 {
+                base_y += 20.83;
+                more_y = Some(base_y);
+            }
+        }
         // フォントの行数で高さが変わる (Mac版も一覧の下にボタンが付く)
-        let lines = if s.fonts.is_empty() { 0 } else { s.fonts.len().min(3) + usize::from(s.fonts.len() > 3) };
-        let btn_top = if lines == 0 { 132.5 } else { 158.0 + 20.83 * (lines as f32 - 1.0) + 16.5 };
+        let btn_top = base_y + 16.5;
         let h = btn_top + 25.0 + 9.5;
         let (cw, ch) = (STICKY_W + STICKY_M * 2.0, h + STICKY_M * 2.0);
         let dpi = unsafe { GetDpiForWindow(p.hwnd).max(96) } as f32 / 96.0;
@@ -334,14 +377,24 @@ fn draw_sticky(s: &Sticky, place: impl FnOnce(i32, i32, f32) -> (i32, i32)) {
         p.btn_notes = [STICKY_M + 111.0, STICKY_M + btn_top, STICKY_M + 234.5, STICKY_M + btn_top + 25.0];
         let sub = s.head();
         let enc = s.encodings();
-        let glyph = s.ch.to_string();
         let ink = rgba(0x352913, 1.0);
         let (bc, bn) = (p.btn_copy, p.btn_notes);
         present(p.hwnd, gfx, x, y, pw, ph, |rt, _| {
             let (l, t) = (STICKY_M, STICKY_M);
             sticky_paper(rt, l, t, h);
-            text_on_baseline(rt, gfx, &glyph, &title_f, l + 20.0, t + 56.5, ink);
-            text_on_baseline_tracked(rt, gfx, &sub, &sub_f, l + 92.0, t + 48.5, 1.18, ink);
+            text_on_baseline(rt, gfx, &shown_text, &title_f, l + 20.0, t + 56.5, ink);
+            // 字が多いと大きな字が符号位置の行に重なるので、字の幅の右に置く
+            let title_w = unsafe {
+                let v: Vec<u16> = shown_text.encode_utf16().collect();
+                gfx.dw.CreateTextLayout(&v, &title_f, 1000.0, 200.0).ok().map(|lay| {
+                    let mut m = DWRITE_TEXT_METRICS::default();
+                    let _ = lay.GetMetrics(&mut m);
+                    m.widthIncludingTrailingWhitespace
+                })
+            }
+            .unwrap_or(0.0);
+            let sub_x = (l + 20.0 + title_w + 14.0).max(l + 92.0);
+            text_on_baseline_tracked(rt, gfx, &sub, &sub_f, sub_x, t + 48.5, 1.18, ink);
             if let Some(br) = brush(rt, rgba(0xDAD1A6, 1.0)) {
                 unsafe { rt.FillRectangle(&crate::ui::rect(l + 17.0, t + 82.0, l + 411.0, t + 83.0), &br) };
             }
@@ -355,14 +408,18 @@ fn draw_sticky(s: &Sticky, place: impl FnOnce(i32, i32, f32) -> (i32, i32)) {
                 }
                 text(rt, &lay, l + 20.0, t + 100.3 - b, ink);
             }
-            if !s.fonts.is_empty() {
-                text_on_baseline(rt, gfx, "表示できるフォント：", &head_f, l + 20.0, t + 137.0, rgba(0x8A7A2E, 1.0));
-                for (i, name) in s.fonts.iter().take(3).enumerate() {
-                    text_on_baseline(rt, gfx, &format!("・{name}"), &list_f, l + 20.0, t + 158.0 + 20.83 * i as f32, ink);
+            let label = rgba(0x8A7A2E, 1.0);
+            text_on_baseline(rt, gfx, &tzk_core::charcode::display_font_line(&s.display_font), &head_f, l + 20.0, t + display_y, label);
+            if let Some(fy) = fallback_y {
+                text_on_baseline(rt, gfx, &tzk_core::charcode::fallback_note(&s.display_font), &head_f, l + 20.0, t + fy, rgba(0x8A4B2E, 1.0));
+            }
+            if let Some(hy) = heading_y {
+                text_on_baseline(rt, gfx, &tzk_core::charcode::fonts_heading(&shown_text), &head_f, l + 20.0, t + hy, label);
+                for (i, name) in shown_fonts.iter().enumerate() {
+                    text_on_baseline(rt, gfx, &format!("・{name}"), &list_f, l + 20.0, t + item_ys[i], ink);
                 }
-                if s.fonts.len() > 3 {
-                    let more = format!("・ほか{}フォント", s.fonts.len() - 3);
-                    text_on_baseline(rt, gfx, &more, &list_f, l + 20.0, t + 158.0 + 20.83 * 3.0, rgba(0x807863, 1.0));
+                if let Some(my) = more_y {
+                    text_on_baseline(rt, gfx, &tzk_core::charcode::more_line(more_fonts), &list_f, l + 20.0, t + my, rgba(0x807863, 1.0));
                 }
             }
             for (r, label) in [(bc, "コピー"), (bn, "大付箋へ貼る")] {
@@ -432,6 +489,16 @@ pub fn show_sticky(s: &Sticky, beside: RECT) {
 pub fn hide_char() {
     hide(Kind::Char);
 }
+
+/// 文字コードの付箋が出ているか。
+pub fn is_char_visible() -> bool {
+    CHAR.with(|s| {
+        s.borrow()
+            .as_ref()
+            .map(|p| unsafe { IsWindowVisible(p.hwnd).as_bool() } && !crate::ui::is_float_hidden(p.hwnd))
+            .unwrap_or(false)
+    })
+}
 fn hide(k: Kind) {
     slot(k).with(|s| {
         if let Some(p) = s.borrow().as_ref() {
@@ -484,8 +551,8 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                 if hit(bn) {
                     crate::notes::append(&st.summary());
                 } else if hit(bc) {
-                    crate::ui::copy_text(&st.head());
-                    crate::toast::show("文字コードをコピーしました");
+                    crate::ui::copy_text(&st.copy_text());
+                    crate::toast::show(tzk_core::charcode::COPIED);
                 }
             }
             crate::ui::hide_float(hwnd);

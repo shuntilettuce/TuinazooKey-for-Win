@@ -1,7 +1,7 @@
 //! 更新用のファイルを落として、新しい版を組み立てる。setup・更新の道具・アプリの中の更新から使う。
 //!
 //! 配布のzipは2つ。人が入れる一式 (tuinazookey-vX-win64.zip) と、更新が落とす
-//! 変わったファイルだけのzip (tuinazookey-update-X.zip)。表が後者を指す。
+//! 変わったファイルだけのzip (tzk-delta-X.zip、0.2.1までは tuinazookey-update-X.zip)。表が後者を指す。
 //! 前の版と同じファイルはハードリンクで済ませ、落とす量を増やさない。
 
 use crate::manifest::Manifest;

@@ -1,0 +1,46 @@
+# 打っている間のCtrl+字 (azooKey-Desktopと同じ割り当て)
+wait 1000
+set live 0
+# Ctrl+H で1字消す
+type kyouu
+key ctrl+H
+expect きょう
+# Ctrl+M で確定
+key ctrl+M
+expect きょう
+clear
+# Ctrl+L でF9 (全角英数)
+type abc
+key ctrl+L
+expect ａｂｃ
+key ctrl+M
+clear
+# Ctrl+J でF6 (ひらがな)
+type kana
+key F7
+key ctrl+J
+expect かな
+key ctrl+M
+clear
+# 変換してCtrl+N で次の候補へ、Ctrl+P で戻る
+type kyou
+key SPACE
+key ctrl+N
+key ctrl+P
+key ctrl+M
+expect 今日
+clear
+# MS-IMEの割り当て: Ctrl+P で全角英数、Ctrl+U でひらがな
+set ctrl_msime 1
+type abc
+key ctrl+P
+expect ａｂｃ
+key ctrl+M
+clear
+type kana
+key F7
+key ctrl+U
+expect かな
+key ctrl+M
+clear
+set ctrl_msime 0

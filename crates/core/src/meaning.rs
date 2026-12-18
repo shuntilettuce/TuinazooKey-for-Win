@@ -58,7 +58,7 @@ pub fn lookup(data: &Data, word: &str, reading: &str, note: &str, strokes: &dyn 
         let n = if note.is_empty() { String::new() } else { format!(" ({note})") };
         m.sections.push(("注意".into(), format!("{bad} → {good}{n}")));
     }
-    let vars = data.variant_forms(word);
+    let vars = data.variant_forms_with_compat(word);
     if !vars.is_empty() {
         // 互換漢字 (U+F900〜FAFF) は見た目が同じことが多いので、符号位置を添える
         let shown: Vec<String> = vars
@@ -128,12 +128,12 @@ mod genre_gate {
 
     #[test]
     fn genre_only_from_genre_candidate() {
-        // 普通の変換で出た「赤子」には妖怪の説明を出さず、妖怪辞書から出た「赤子」には出どころ付きで出す
+        // 普通の変換で出た「夏目漱石」には文学辞書の説明を出さず、文学辞書から出た「夏目漱石」には出どころ付きで出す
         let d = Data::load(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data"));
-        let plain = lookup(&d, "赤子", "あかご", "", &|_| None);
+        let plain = lookup(&d, "夏目漱石", "なつめそうせき", "", &|_| None);
         assert!(!plain.sections.iter().any(|(h, _)| h.starts_with("ジャンル辞書")), "{plain:?}");
-        let g = lookup(&d, "赤子", "あかご", "妖怪・長野県に伝わる妖怪", &|_| None);
-        assert!(g.sections.iter().any(|(h, b)| h == "ジャンル辞書（妖怪）" && b.contains("長野県")), "{g:?}");
+        let g = lookup(&d, "夏目漱石", "なつめそうせき", "文学・青空文庫収録作家", &|_| None);
+        assert!(g.sections.iter().any(|(h, b)| h == "ジャンル辞書（文学）" && b.contains("青空文庫")), "{g:?}");
     }
 }
 

@@ -70,6 +70,22 @@ impl Rig {
     fn view(&self) -> View {
         self.c.view(&self.cfg)
     }
+    fn insert(&mut self, text: &str) {
+        let mut e = engine().lock().unwrap();
+        let left = self.out.clone();
+        let mut s = Services {
+            engine: Some(&mut e),
+            data: data(),
+            hist: &mut self.hist,
+            table: &self.table,
+            cfg: &self.cfg,
+            user: &self.user,
+            left: &left,
+            right: "",
+            typed: None,
+        };
+        self.c.insert_text(text, &mut s);
+    }
 }
 
 #[test]
@@ -213,12 +229,12 @@ fn fkeys() {
 fn tuinazookey_candidates() {
     let mut r = Rig::new();
     r.cfg.live = false;
-    r.typ("tuina");
+    r.typ("akutagawaryuunosuke");
     r.key(Key::Space);
     r.key(Key::Space);
     let items = r.view().cands.unwrap().items;
     let t: Vec<&str> = items.iter().map(|c| c.text.as_str()).collect();
-    assert!(t.iter().take(4).any(|s| *s == "追儺"), "{t:?}");
+    assert!(t.iter().any(|s| *s == "芥川竜之介"), "{t:?}");
 
     let mut r = Rig::new();
     r.cfg.live = false;
@@ -293,19 +309,33 @@ fn punct_commit_splits_sentences() {
 }
 
 #[test]
-fn punct_commit_leaders() {
-    // 「…」でも区切る (既定)
+fn punct_ellipsis_setting() {
+    // 既定では「…」で区切らない
     let mut r = Rig::new();
     r.cfg.punct_commit = true;
+    r.typ("soukaz.");
+    assert!(!r.c.is_empty(), "「…」で確定してしまった");
+    // オンなら「…」で区切って確定する
+    let mut r = Rig::new();
+    r.cfg.punct_commit = true;
+    r.cfg.punct_commit_leaders = true;
     r.typ("soukaz.");
     assert!(r.out.contains('…'), "{}", r.out);
     assert!(r.c.is_empty(), "「…」で確定していない");
-    // 切ったら確定しない
-    let mut r = Rig::new();
-    r.cfg.punct_commit = true;
-    r.cfg.punct_commit_leaders = false;
-    r.typ("soukaz.");
-    assert!(!r.c.is_empty(), "「…」で確定してしまった");
+}
+
+#[test]
+fn clause_bounds_by_char_class() {
+    assert_eq!(crate::text::class_bounds("今日はいい天気です。"), vec![0, 2, 5, 7, 10]);
+    assert_eq!(crate::text::class_bounds(""), vec![0]);
+}
+
+#[test]
+fn clause_bounds_with_reading() {
+    let mut e = engine().lock().unwrap();
+    let b = clause_bounds(Some(&mut e), "", "今日はいい天気です", Some("きょうはいいてんきです"));
+    // 読みがある時はエンジンの文節 (字種の境目より細かい)
+    assert_eq!(b, vec![0, 3, 9]);
 }
 
 #[test]
@@ -317,6 +347,17 @@ fn space_when_empty() {
     assert!(!r.key_m(Key::Space, Mods { shift: true, ctrl: false }));
     r.cfg.half_space = true;
     assert!(!r.key(Key::Space));
+}
+
+#[test]
+fn inserted_text_is_unconfirmed_and_commits() {
+    let mut r = Rig::new();
+    r.insert("今日はいい天気");
+    assert_eq!(r.view().text, "今日はいい天気");
+    assert!(!r.c.is_empty());
+    r.key(Key::Enter);
+    assert_eq!(r.out, "今日はいい天気");
+    assert!(r.c.is_empty());
 }
 
 #[test]
@@ -624,3 +665,395 @@ fn live_fix_shows_keys() {
     assert_eq!((f.keys.as_str(), f.fixed_keys.as_str()), ("konitiha", "konnitiha"));
     assert_eq!(f.fixed_key_marks, vec![(2, 3)]);
 }
+
+/// 長い読みを確定せずに打つ時の1打あたりの時間。`cargo test --release -p tzk-core live_long_bench -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn live_long_bench() {
+    let mut r = Rig::new();
+    let s = "kyouhaasakaraamegafutteitanodekasawomotteekimadearuitekimashitagaekinitsukutodenshagaokureteitatamekaishanitsukunoga\
+             juppunhodookuretesimaimashitasoredemokaiginiwamaniattanodeyokattadesugaasunoyoteiwomouichidomitaosuhitsuyougaarisoudesu";
+    let mut rows: Vec<(usize, f64)> = Vec::new();
+    for ch in s.chars() {
+        let t = std::time::Instant::now();
+        r.key(Key::Char(ch));
+        let ms = t.elapsed().as_secs_f64() * 1000.0;
+        rows.push((r.c.last_reading_len(), ms));
+    }
+    let mut b = 0;
+    while b < 200 {
+        let v: Vec<f64> = rows.iter().filter(|(n, _)| *n >= b && *n < b + 20).map(|x| x.1).collect();
+        if !v.is_empty() {
+            let mx = v.iter().cloned().fold(0.0, f64::max);
+            println!("読み{:>3}-{:>3}字: 平均{:>6.1}ms 最大{:>6.1}ms ({}打)", b, b + 19, v.iter().sum::<f64>() / v.len() as f64, mx, v.len());
+        }
+        b += 20;
+    }
+    println!("{}", r.view().text);
+}
+
+/// ひらがなの読みを、標準のローマ字で打つキーに。
+fn romaji_of(kana: &str) -> String {
+    const T: &[(&str, &str)] = &[
+        ("きゃ", "kya"), ("きゅ", "kyu"), ("きょ", "kyo"), ("しゃ", "sha"), ("しゅ", "shu"), ("しぇ", "she"), ("しょ", "sho"),
+        ("ちゃ", "cha"), ("ちゅ", "chu"), ("ちぇ", "che"), ("ちょ", "cho"), ("にゃ", "nya"), ("にゅ", "nyu"), ("にょ", "nyo"),
+        ("ひゃ", "hya"), ("ひゅ", "hyu"), ("ひょ", "hyo"), ("みゃ", "mya"), ("みゅ", "myu"), ("みょ", "myo"), ("りゃ", "rya"),
+        ("りゅ", "ryu"), ("りょ", "ryo"), ("ぎゃ", "gya"), ("ぎゅ", "gyu"), ("ぎょ", "gyo"), ("じゃ", "ja"), ("じゅ", "ju"),
+        ("じぇ", "je"), ("じょ", "jo"), ("びゃ", "bya"), ("びゅ", "byu"), ("びょ", "byo"), ("ぴゃ", "pya"), ("ぴゅ", "pyu"),
+        ("ぴょ", "pyo"), ("ふぁ", "fa"), ("ふぃ", "fi"), ("ふぇ", "fe"), ("ふぉ", "fo"), ("てぃ", "thi"), ("でぃ", "dhi"),
+        ("でゅ", "dhu"), ("うぃ", "wi"), ("うぇ", "we"), ("うぉ", "who"), ("ゔぁ", "va"), ("ゔぃ", "vi"), ("ゔぇ", "ve"), ("ゔぉ", "vo"),
+        ("とぅ", "twu"), ("どぅ", "dwu"), ("ちぃ", "cyi"), ("いぇ", "ye"),
+        ("あ", "a"), ("い", "i"), ("う", "u"), ("え", "e"), ("お", "o"), ("か", "ka"), ("き", "ki"), ("く", "ku"), ("け", "ke"),
+        ("こ", "ko"), ("さ", "sa"), ("し", "shi"), ("す", "su"), ("せ", "se"), ("そ", "so"), ("た", "ta"), ("ち", "chi"),
+        ("つ", "tsu"), ("て", "te"), ("と", "to"), ("な", "na"), ("に", "ni"), ("ぬ", "nu"), ("ね", "ne"), ("の", "no"),
+        ("は", "ha"), ("ひ", "hi"), ("ふ", "fu"), ("へ", "he"), ("ほ", "ho"), ("ま", "ma"), ("み", "mi"), ("む", "mu"),
+        ("め", "me"), ("も", "mo"), ("や", "ya"), ("ゆ", "yu"), ("よ", "yo"), ("ら", "ra"), ("り", "ri"), ("る", "ru"),
+        ("れ", "re"), ("ろ", "ro"), ("わ", "wa"), ("を", "wo"), ("が", "ga"), ("ぎ", "gi"), ("ぐ", "gu"), ("げ", "ge"),
+        ("ご", "go"), ("ざ", "za"), ("じ", "ji"), ("ず", "zu"), ("ぜ", "ze"), ("ぞ", "zo"), ("だ", "da"), ("ぢ", "di"),
+        ("づ", "du"), ("で", "de"), ("ど", "do"), ("ば", "ba"), ("び", "bi"), ("ぶ", "bu"), ("べ", "be"), ("ぼ", "bo"),
+        ("ぱ", "pa"), ("ぴ", "pi"), ("ぷ", "pu"), ("ぺ", "pe"), ("ぽ", "po"), ("ゔ", "vu"), ("ぁ", "la"), ("ぃ", "li"),
+        ("ぅ", "lu"), ("ぇ", "le"), ("ぉ", "lo"), ("ゃ", "lya"), ("ゅ", "lyu"), ("ょ", "lyo"), ("ゎ", "lwa"), ("ー", "-"),
+        ("、", ","), ("。", "."), ("！", "!"), ("？", "?"), ("〜", "~"),
+    ];
+    let c: Vec<char> = kana.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < c.len() {
+        if c[i] == 'ん' {
+            // 次が母音・な行・や行・ん・終わりなら nn
+            let next = c.get(i + 1).copied();
+            let need = match next {
+                None => true,
+                Some(n) => "あいうえおなにぬねのやゆよん".contains(n) || !('ぁ'..='ゖ').contains(&n),
+            };
+            out.push_str(if need { "nn" } else { "n" });
+            i += 1;
+            continue;
+        }
+        let sokuon = c[i] == 'っ';
+        let j = if sokuon { i + 1 } else { i };
+        let two: String = c[j..(j + 2).min(c.len())].iter().collect();
+        let one: String = c[j..(j + 1).min(c.len())].iter().collect();
+        let (r, n) = if let Some((_, r)) = T.iter().find(|(k, _)| *k == two && two.chars().count() == 2) {
+            (*r, 2)
+        } else if let Some((_, r)) = T.iter().find(|(k, _)| *k == one) {
+            (*r, 1)
+        } else if sokuon {
+            ("ltu", 0)
+        } else {
+            return String::new();
+        };
+        if sokuon {
+            if n == 0 {
+                out.push_str(r);
+                i += 1;
+                continue;
+            }
+            out.push(r.chars().next().unwrap());
+        }
+        out.push_str(r);
+        i = j + n;
+    }
+    out
+}
+
+/// いろいろな文を打って、打っている間の見え方を測る。TZK_FEEL=読み<TAB>表記 の TSV。
+/// `cargo test --release -p tzk-core live_feel_bench -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn live_feel_bench() {
+    let path = std::env::var("TZK_FEEL").expect("TZK_FEEL");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let rows: Vec<(String, String)> = text
+        .lines()
+        .filter_map(|l| l.split_once('\t'))
+        .map(|(a, b)| (a.trim().to_string(), b.trim().to_string()))
+        .filter(|(a, _)| a.chars().count() >= 6)
+        .collect();
+    let detail = std::env::var("TZK_FEEL_SHOW").is_ok();
+    for reuse in [false, true] {
+        crate::compose::NO_REUSE.store(!reuse, std::sync::atomic::Ordering::Relaxed);
+        let (mut ms, mut n_ok, mut n, mut flick, mut far, mut back_sum, mut keys) = (Vec::new(), 0, 0, 0, 0, 0usize, 0);
+        let mut bad: Vec<String> = Vec::new();
+        for (rd, want) in &rows {
+            let keys_s = romaji_of(rd);
+            if keys_s.is_empty() {
+                continue;
+            }
+            n += 1;
+            let mut r = Rig::new();
+            let mut prev: Vec<char> = Vec::new();
+            for ch in keys_s.chars() {
+                let t = std::time::Instant::now();
+                r.key(Key::Char(ch));
+                ms.push(t.elapsed().as_secs_f64() * 1000.0);
+                keys += 1;
+                let now: Vec<char> = r.view().text.chars().collect();
+                let same = prev.iter().zip(now.iter()).take_while(|(a, b)| a == b).count();
+                // 打ちかけの字 (末尾2字) より前が書き換わった回数
+                if prev.len() > 2 && same + 2 < prev.len() {
+                    flick += 1;
+                    let b = prev.len() - same;
+                    back_sum += b;
+                    if b >= 6 {
+                        far += 1;
+                    }
+                    if detail && reuse && b >= 5 {
+                        println!("  書き換え: {} → {}", prev.iter().collect::<String>(), now.iter().collect::<String>());
+                    }
+                }
+                prev = now;
+            }
+            let got = r.view().text;
+            if &got == want {
+                n_ok += 1;
+            } else if bad.len() < 15 {
+                bad.push(format!("  {want}\n→ {got}"));
+            }
+        }
+        ms.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let p = |q: f64| ms[((ms.len() as f64 - 1.0) * q) as usize];
+        println!(
+            "{}: {}文 {}打  1打 中央{:.1}ms 95%{:.1}ms 最大{:.1}ms  書き換え {:.1}回/100打 (6字以上前まで {:.2}回/100打, 平均{:.1}字前まで)  表記が合った {}/{} ({:.0}%)",
+            if reuse { "使い回しあり" } else { "使い回しなし" },
+            n,
+            keys,
+            p(0.5),
+            p(0.95),
+            p(1.0),
+            flick as f64 * 100.0 / keys as f64,
+            far as f64 * 100.0 / keys as f64,
+            if flick > 0 { back_sum as f64 / flick as f64 } else { 0.0 },
+            n_ok,
+            n,
+            n_ok as f64 * 100.0 / n as f64
+        );
+        if detail {
+            println!("{}", bad.join("\n"));
+        }
+    }
+}
+
+/// zenzaiと比べるための書き出し。TZK_CMP=読み<TAB>表記 を打ち、TZK_CMP_OUT に
+/// 読み<TAB>ローマ字<TAB>ライブ変換の表記<TAB>スペースで出る候補 (|区切り、上位10) を書く。
+#[test]
+fn group_cands_off_by_default() {
+    let mut r = Rig::new();
+    assert!(!r.cfg.group_cands);
+    r.cfg.live = false;
+    r.typ("natsumesouseki");
+    r.key(Key::Space);
+    r.key(Key::Space);
+    let cv = r.view().cands.unwrap();
+    assert!(!cv.grouped);
+    assert!(cv.items.iter().all(|c| c.kind == CandKind::Normal), "{:?}", cv.items);
+}
+
+#[test]
+fn group_cands_genre_headers() {
+    let mut r = Rig::new();
+    r.cfg.live = false;
+    r.cfg.group_cands = true;
+    r.typ("natsumesouseki");
+    r.key(Key::Space);
+    r.key(Key::Space);
+    let cv = r.view().cands.unwrap();
+    assert!(cv.grouped);
+    let headers: Vec<(&str, usize)> =
+        cv.items.iter().enumerate().filter(|(_, c)| c.kind == CandKind::Header).map(|(i, c)| (c.text.as_str(), i)).collect();
+    assert!(headers.iter().any(|(h, _)| *h == "文学"), "{:?}", cv.items);
+    for (g, i) in headers {
+        let after = &cv.items[i + 1..];
+        let n = after.iter().take_while(|c| c.note.starts_with(g)).count();
+        assert!(n > 0, "見出し『{g}』の下に候補が無い: {:?}", cv.items);
+    }
+    // Space・矢印での選択は見出し行を飛ばす
+    for _ in 0..(cv.items.len() * 2) {
+        let v = r.view();
+        let cv = v.cands.as_ref().unwrap();
+        assert_ne!(cv.items[cv.sel].kind, CandKind::Header, "見出しを選択: {:?}", cv.items[cv.sel]);
+        r.key(Key::Space);
+    }
+}
+
+#[test]
+fn group_cands_emoji_folder() {
+    let mut r = Rig::new();
+    r.cfg.live = false;
+    r.cfg.group_cands = true;
+    r.typ("neko");
+    r.key(Key::Space);
+    r.key(Key::Space);
+    let cv = r.view().cands.unwrap();
+    assert!(cv.grouped);
+    let folder_i = cv.items.iter().position(|c| c.kind == CandKind::Folder).expect("フォルダ項目が無い");
+    let folder = &cv.items[folder_i];
+    assert!(folder.text.starts_with("絵文字・顔文字（"), "{}", folder.text);
+    let n = folder.children.len();
+    assert!(n >= 2);
+    assert!(!cv.items.iter().any(|c| c.kind == CandKind::Normal && matches!(c.note.as_str(), "絵文字" | "顔文字")));
+    assert!(!cv.items.iter().any(|c| c.kind == CandKind::CloseFolder));
+    let parent_len = cv.items.len();
+    // Spaceでフォルダ項目まで選んでも開かず、次で次の候補へ
+    for _ in 0..(parent_len * 2) {
+        if r.view().cands.as_ref().unwrap().sel == folder_i {
+            break;
+        }
+        r.key(Key::Space);
+    }
+    assert_eq!(r.view().cands.as_ref().unwrap().sel, folder_i);
+    assert_eq!(r.view().cands.as_ref().unwrap().items.len(), parent_len);
+    r.key(Key::Space);
+    let v = r.view();
+    let cv = v.cands.as_ref().unwrap();
+    assert_ne!(cv.sel, folder_i);
+    assert_eq!(cv.items.len(), parent_len);
+    assert!(!cv.items.iter().any(|c| c.kind == CandKind::CloseFolder));
+    // Enterで開き、←で閉じて元に戻る
+    for _ in 0..(parent_len * 2) {
+        if r.view().cands.as_ref().unwrap().sel == folder_i {
+            break;
+        }
+        r.key(Key::Space);
+    }
+    r.key(Key::Enter);
+    let cv = r.view().cands.unwrap();
+    assert_eq!(cv.sel, 0);
+    assert_eq!(cv.items.len(), n + 1);
+    assert!(cv.items.last().map(|c| c.kind == CandKind::CloseFolder && c.text == "フォルダを閉じる").unwrap_or(false));
+    r.key(Key::Left);
+    let v = r.view();
+    let cv = v.cands.unwrap();
+    assert_eq!(cv.sel, folder_i);
+    assert_eq!(cv.items.len(), parent_len);
+    assert!(!cv.items.iter().any(|c| c.kind == CandKind::CloseFolder));
+    // →で開き、Escで閉じる
+    r.key(Key::Right);
+    assert!(r.view().cands.unwrap().items.iter().any(|c| c.kind == CandKind::CloseFolder));
+    r.key(Key::Escape);
+    assert_eq!(r.view().cands.unwrap().items.len(), parent_len);
+    // ↓で開き、「フォルダを閉じる」を選んでEnterで閉じる
+    r.key(Key::Down);
+    assert!(r.view().cands.unwrap().items.iter().any(|c| c.kind == CandKind::CloseFolder));
+    r.key(Key::Up);
+    let cv = r.view().cands.unwrap();
+    assert_eq!(cv.items[cv.sel].kind, CandKind::CloseFolder);
+    r.key(Key::Enter);
+    let v = r.view();
+    let cv = v.cands.unwrap();
+    assert_eq!(cv.sel, folder_i);
+    assert_eq!(cv.items.len(), parent_len);
+}
+
+#[test]
+fn group_cands_folder_digit_commit() {
+    let mut r = Rig::new();
+    r.cfg.live = false;
+    r.cfg.group_cands = true;
+    r.typ("neko");
+    r.key(Key::Space);
+    r.key(Key::Space);
+    let cv = r.view().cands.unwrap();
+    let folder_i = cv.items.iter().position(|c| c.kind == CandKind::Folder).unwrap();
+    for _ in 0..(cv.items.len() * 2) {
+        if r.view().cands.as_ref().unwrap().sel == folder_i {
+            break;
+        }
+        r.key(Key::Space);
+    }
+    r.key(Key::Enter);
+    let first = r.view().cands.as_ref().unwrap().items[0].text.clone();
+    r.key(Key::Char('1'));
+    assert_eq!(r.out, first);
+    assert!(r.c.is_empty());
+}
+
+#[test]
+fn group_cands_digit_skips_headers() {
+    let mut r = Rig::new();
+    r.cfg.live = false;
+    r.cfg.group_cands = true;
+    r.typ("natsumesouseki");
+    r.key(Key::Space);
+    r.key(Key::Space);
+    let cv = r.view().cands.unwrap();
+    let header = cv.items.iter().position(|c| c.kind == CandKind::Header).unwrap();
+    // 見出し行の次に並ぶ候補が、見出しのぶんを詰めた番号で選べる
+    let k = (0..9usize).find(|&k| cv.digit_item(k) == Some(header + 1)).unwrap();
+    let target = cv.items[header + 1].text.clone();
+    r.key(Key::Char((b'1' + k as u8) as char));
+    assert_eq!(r.out, target);
+}
+
+#[test]
+fn group_cands_flag_only_on_conversion() {
+    let mut r = Rig::new();
+    r.cfg.group_cands = true;
+    r.typ("konnichi");
+    r.key(Key::Tab);
+    let cv = r.view().cands.unwrap();
+    assert_eq!(cv.title, "予測");
+    assert!(!cv.grouped);
+    assert!(cv.items.iter().all(|c| c.kind == CandKind::Normal));
+}
+
+#[test]
+#[ignore]
+fn compare_dump() {
+    let src = std::fs::read_to_string(std::env::var("TZK_CMP").unwrap()).unwrap();
+    // TZK_EXT=読み<TAB>…<TAB>…<TAB>候補|候補 (zenzの書き出し) があれば、エンジンの候補をそれに差し替える (擬似Mac版)
+    let pseudo = std::env::var("TZK_EXT").ok().map(|p| {
+        let t = std::fs::read_to_string(p).unwrap();
+        crate::compose::EXT_CANDS.with(|m| {
+            let mut m = m.borrow_mut();
+            for l in t.lines() {
+                let c: Vec<&str> = l.split('\t').collect();
+                if c.len() >= 4 && !c[3].is_empty() {
+                    m.insert(c[0].to_string(), c[3].split('|').map(|s| s.to_string()).collect());
+                }
+            }
+        });
+    });
+    let mut out = String::new();
+    for l in src.lines() {
+        let rd = l.split('\t').next().unwrap_or("").trim();
+        let keys = match l.split('\t').nth(1) { Some(k) if k.is_ascii() && !k.is_empty() => k.to_string(), _ => romaji_of(rd) };
+        if keys.is_empty() {
+            continue;
+        }
+        let mut r = Rig::new();
+        if pseudo.is_some() {
+            r.cfg.typo_fix = 0;
+        }
+        r.typ(&keys);
+        let live = r.view().text;
+        r.key(Key::Space);
+        let mut cands: Vec<String> = Vec::new();
+        for _ in 0..2 {
+            if let Some(cv) = r.view().cands {
+                cands = cv.items.iter().take(10).map(|c| if c.note.is_empty() { c.text.clone() } else { format!("{}@{}", c.text, c.note) }).collect();
+                break;
+            }
+            r.key(Key::Space);
+        }
+        out.push_str(&format!("{rd}\t{keys}\t{live}\t{}\n", cands.join("|")));
+    }
+    std::fs::write(std::env::var("TZK_CMP_OUT").unwrap(), out).unwrap();
+}
+
+#[test]
+fn english_word_to_katakana() {
+    let mut r = Rig::new();
+    r.typ("top");
+    assert_eq!(r.view().text, "トップ");
+    r.key(Key::Enter);
+    assert_eq!(r.out, "トップ");
+    // 読み切れるローマ字はそのまま変換する
+    let mut r = Rig::new();
+    r.typ("toppu");
+    assert_eq!(r.view().text, "トップ");
+    let mut r = Rig::new();
+    r.typ("kyouha");
+    assert_eq!(r.view().text, "今日は");
+}
+

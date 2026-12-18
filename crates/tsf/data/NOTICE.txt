@@ -2,11 +2,14 @@ KanjiVG-derived stroke data
 ===========================
 
 `kanjivg.tsv` is derived from KanjiVG (https://kanjivg.tagaini.net/),
-Copyright (C) 2009-2024 Ulrich Apel and contributors.
+Copyright (c) Ulrich Apel (KanjiVG 2009-2024, Ulrich Apel and contributors).
 
 KanjiVG is distributed under the Creative Commons Attribution-ShareAlike 3.0
 Unported license (CC BY-SA 3.0):
 https://creativecommons.org/licenses/by-sa/3.0/
+
+`kanjivg.tsv` is a work derived from KanjiVG and is distributed under the
+same license (CC BY-SA 3.0).
 
 The file stores each character's reference strokes as points in a 0..100 box,
 one character per line, in the form `character<TAB>stroke/stroke/...`, where

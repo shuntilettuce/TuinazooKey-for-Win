@@ -75,6 +75,7 @@ pub fn run(name: &str) {
         "道具の一覧" => {
             crate::service::open_tools_now();
         }
+        "音声入力" => crate::service::voice_toggle_now(),
         "再変換" | "シソーラス" | "英語変換" | "加工を戻す" | "文字数" | "付箋に送る" | "付箋へ移動" | "意味" => {
             crate::service::maki_action(match name {
                 "再変換" => "再変換",

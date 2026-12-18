@@ -139,6 +139,11 @@ fn handle(comp: &mut Composer, msg: &[u8]) -> Option<Vec<u8>> {
             comp.reset();
             true
         }
+        req::INSERT_TEXT => {
+            let (text, left, right) = (r.str()?, r.str()?, r.str()?);
+            with_svc(comp, &left, &right, |c, svc| c.insert_text(&text, svc));
+            true
+        }
         _ => return None,
     };
     let cfg = shared::config();

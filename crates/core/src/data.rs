@@ -34,6 +34,7 @@ pub struct Data {
     /// 同梱の表の代わりに使う住所の表 (設定でダウンロードした物)
     pub postal_file: std::sync::Mutex<Option<PathBuf>>,
     english: OnceLock<HashMap<String, Vec<String>>>,
+    katakana_en: OnceLock<HashMap<String, String>>,
     synonyms: OnceLock<HashMap<String, Vec<String>>>,
     /// 語義の表 (tuinazookey_meanings.tsv) の中身と各行の始まり。見出しのバイト順に並んでいるので二分探索で引く
     meanings_tab: OnceLock<(String, Vec<u32>)>,
@@ -51,12 +52,14 @@ fn lines(path: &Path) -> Vec<String> {
     }
 }
 
-pub const GENRES: [(&str, &str); 5] = [
+pub const GENRES: [(&str, &str); 7] = [
     ("tuinazookey_tuina.tsv", "ついなちゃん"),
     ("tuinazookey_housoushi.tsv", "方相氏・追儺"),
     ("tuinazookey_yokai.tsv", "妖怪"),
     ("tuinazookey_folklore.tsv", "民俗学"),
     ("tuinazookey_anthropology.tsv", "文化人類学"),
+    ("tuinazookey_gousei.tsv", "合成音声"),
+    ("tuinazookey_literature.tsv", "文学"),
 ];
 
 impl Data {
@@ -204,6 +207,31 @@ impl Data {
         v
     }
 
+    /// 英単語 → そのカタカナ語 (top → トップ)。英語の表を逆に引く。その英単語を最初に挙げているカタカナ語を先に、短い物を先に。
+    pub fn katakana_of_english(&self, word: &str) -> Option<String> {
+        let map = self.katakana_en.get_or_init(|| {
+            let mut m: HashMap<String, (usize, String)> = HashMap::new();
+            for l in lines(&self.dir.join("tuinazookey_english.tsv")) {
+                let f: Vec<&str> = l.split('\t').collect();
+                if f.len() < 3 || f[0].is_empty() || !f[0].chars().all(|c| ('ァ'..='ヶ').contains(&c) || c == 'ー') {
+                    continue;
+                }
+                for (i, w) in f[2..].iter().enumerate() {
+                    if w.is_empty() || !w.chars().all(|c| c.is_ascii_lowercase()) {
+                        continue;
+                    }
+                    let rank = i * 100 + f[0].chars().count();
+                    let e = m.entry(w.to_string()).or_insert((usize::MAX, String::new()));
+                    if rank < e.0 {
+                        *e = (rank, f[0].to_string());
+                    }
+                }
+            }
+            m.into_iter().map(|(k, (_, v))| (k, v)).collect()
+        });
+        map.get(word).cloned()
+    }
+
     /// 読みか表記 → 類語 (表記)。
     pub fn synonyms(&self, key: &str) -> Vec<String> {
         let map = self.synonyms.get_or_init(|| {
@@ -235,12 +263,25 @@ impl Data {
 
     /// 表記の中の字を異体字・旧字体にしたもの (1字ずつ替えた形と、全部替えた形)。
     pub fn variant_forms(&self, surface: &str) -> Vec<String> {
+        self.variant_forms_of(surface, false)
+    }
+
+    /// 互換漢字も含めた異体字・旧字体 (意味の欄の説明用)。
+    pub fn variant_forms_with_compat(&self, surface: &str) -> Vec<String> {
+        self.variant_forms_of(surface, true)
+    }
+
+    fn variant_forms_of(&self, surface: &str, compat: bool) -> Vec<String> {
         let chars: Vec<char> = surface.chars().collect();
         let mut out = Vec::new();
         let mut all = chars.clone();
         let mut hits = 0;
         for (i, c) in chars.iter().enumerate() {
-            if let Some(vs) = self.variants.get(c) {
+            // 互換漢字 (館→U+FA2C など) は元の字と同じ字とされ、Windowsの字体では見た目も同じになる。
+            // 同じ形が候補に2つ並ぶだけなので候補には出さない (意味の欄では説明に使う。﨑 などの別の字12字は出す)
+            let vs: Vec<char> = self.variants.get(c).map(|v| v.iter().copied().filter(|x| compat || !same_as_base(*x)).collect()).unwrap_or_default();
+            if !vs.is_empty() {
+                let vs = &vs;
                 hits += 1;
                 all[i] = vs[0];
                 for v in vs {
@@ -260,4 +301,11 @@ impl Data {
     pub fn proofread_hits(&self, text: &str) -> Vec<(String, String, String)> {
         self.proofread.iter().filter(|(w, _, _)| text.contains(w.as_str())).cloned().collect()
     }
+}
+
+/// 互換漢字のうち、元の字と同じ字とされる物 (正規分解を持つ物)。U+FA0E〜FA29 の12字 (﨑 など) は統合漢字の扱いで別の字。
+fn same_as_base(c: char) -> bool {
+    const UNIFIED: [u32; 12] = [0xFA0E, 0xFA0F, 0xFA11, 0xFA13, 0xFA14, 0xFA1F, 0xFA21, 0xFA23, 0xFA24, 0xFA27, 0xFA28, 0xFA29];
+    let u = c as u32;
+    ((0xF900..=0xFAFF).contains(&u) || (0x2F800..=0x2FA1F).contains(&u)) && !UNIFIED.contains(&u)
 }

@@ -10,3 +10,4 @@
 # 画面の日本語の書き出し (xtask ui-text)
 /ui-text.txt
 /.ui-text.orig.tsv
+withheld/

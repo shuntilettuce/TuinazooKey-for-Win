@@ -15,7 +15,7 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use tzk_core::CandView;
+use tzk_core::{CandKind, CandView};
 
 // ------------------------------------------------------------------ 色
 
@@ -408,6 +408,9 @@ fn show_meaning_now() {
             return None;
         }
         let it = win.view.items.get(win.view.sel)?;
+        if it.kind != CandKind::Normal {
+            return None;
+        }
         // 見出しが読み (かな) の時だけ読みとして使う
         let reading = if win.view.title.chars().all(tzk_core::text::is_kana) { win.view.title.clone() } else { String::new() };
         Some((it.text.clone(), reading, it.note.clone(), win.screen))
@@ -451,13 +454,23 @@ fn redraw() {
             if !visible && i >= 100 {
                 continue;
             }
-            let t = gfx.layout(&it.text, &gfx.text);
-            let n = if it.learned || it.rank != 0 { gfx.layout(&badge_label(it), &gfx.small) } else if it.note.is_empty() { None } else { gfx.layout(&it.note, &gfx.small) };
+            let header = it.kind == CandKind::Header;
+            let t = if header { gfx.layout(&it.text, &gfx.small) } else { gfx.layout(&it.text, &gfx.text) };
+            let plain_note = !header && !it.note.is_empty() && !it.learned && it.rank == 0 && it.note != "もしかして";
+            let n = if header {
+                None
+            } else if it.learned || it.rank != 0 {
+                gfx.layout(&badge_label(it), &gfx.small)
+            } else if it.note.is_empty() {
+                None
+            } else {
+                gfx.layout(&it.note, &gfx.small)
+            };
             if let Some((_, tw, _)) = &t {
                 text_w = text_w.max(*tw);
             }
             if let Some((_, nw, _)) = &n {
-                note_w = note_w.max(nw.min(220.0));
+                note_w = note_w.max(nw.min(220.0) + if v.grouped && plain_note { 10.0 } else { 0.0 });
             }
             if visible {
                 rows.push((i, t, n));
@@ -466,6 +479,8 @@ fn redraw() {
         // 学習した語を選んでいる時は、消し方の案内 (Mac版と同じ)
         let foot = match v.items.get(v.sel) {
             _ if !v.foot.is_empty() => v.foot.clone(),
+            Some(c) if c.kind == CandKind::Folder => "Enter・→・↓：中を見る".into(),
+            Some(c) if c.kind == CandKind::CloseFolder => "Enter：フォルダを閉じる".into(),
             Some(c) if c.rank != 0 => format!("Ctrl+Shift+↑↓：順位を調整（現在{}）", tzk_core::compose::rank_mark(c.rank)),
             Some(c) if c.learned => FOOT_LEARNED.into(),
             _ => FOOT_HINT.into(),
@@ -527,6 +542,16 @@ fn redraw() {
             let variants = &crate::shared::data().variant_chars;
             for (k, (i, tl, nl)) in rows.iter().enumerate() {
                 let y0 = rows_top + ROW * k as f32;
+                let item = &v.items[*i];
+                let white = rgba(0xffffff, 1.0);
+                if item.kind == CandKind::Header {
+                    // 選べない見出し行: 辞書名を小さく出す
+                    if let Some((hl, _, hh)) = tl {
+                        let ty = y0 + (ROW - *hh) / 2.0;
+                        text(rt, hl, l + 15.0, ty, rgba(MAC_SECONDARY, 1.0));
+                    }
+                    continue;
+                }
                 let selected = *i == sel;
                 if selected {
                     if let Some(br) = brush(rt, rgba(select_color(&th), 1.0)) {
@@ -537,14 +562,12 @@ fn redraw() {
                         rt.FillRoundedRectangle(&rrect(sel_l, y0 + 1.0, sel_r, y0 + ROW - 1.0, 6.0), &br);
                     }
                 }
-                let white = rgba(0xffffff, 1.0);
                 // 候補の字。下の線 (baseline) を行の中ほどにそろえ、番号も同じ線に乗せる
                 let mut base = y0 + ROW / 2.0 + 6.0;
                 if let Some((tl, _, _)) = tl {
                     let asc = first_baseline(tl);
                     let ty = y0 + ROW / 2.0 + 5.5 - asc;
                     base = ty + asc;
-                    let item = &v.items[*i];
                     if item.note == tzk_core::compose::VARIANT_NOTE && !selected {
                         // 替えた字を青く (Mac版と同じ)
                         if let Some(blue) = brush(rt, rgba(MAC_VARIANT, 1.0)) {
@@ -560,13 +583,15 @@ fn redraw() {
                     }
                     text(rt, tl, l + 23.0, ty, if selected { white } else if item.note == tzk_core::compose::THESAURUS_NOTE { rgba(MAC_THESAURUS, 1.0) } else { rgba(MAC_INK, 1.0) });
                 }
-                if let Some((nl, _, _)) = gfx.layout(&format!("{}.", k + 1), &gfx.num) {
+                // 番号は見出し行を数えず、選べる候補だけに振る
+                let num = v.items[start..*i].iter().filter(|c| c.kind != CandKind::Header).count() + 1;
+                if let Some((nl, _, _)) = gfx.layout(&format!("{}.", num), &gfx.num) {
                     let asc = first_baseline(&nl);
                     text(rt, &nl, l + 9.0, base - asc - 1.0, if selected { rgba(0xffffff, 0.9) } else { rgba(MAC_SECONDARY, 1.0) });
                 }
-                if v.items[*i].learned || v.items[*i].rank != 0 || v.items[*i].note == "もしかして" {
+                if item.learned || item.rank != 0 || item.note == "もしかして" {
                     // Mac版: 学習・順位・打ち間違いの直しは、朱の薄い地に朱の字の札
-                    let label = if v.items[*i].note == "もしかして" { v.items[*i].note.clone() } else { badge_label(&v.items[*i]) };
+                    let label = if item.note == "もしかして" { item.note.clone() } else { badge_label(item) };
                     if let Some((bl, bw, bh)) = gfx.layout(&label, &gfx.num) {
                         let (br_, cy) = (sel_r - 6.0, y0 + ROW / 2.0 - 0.5);
                         let pill = D2D_RECT_F { left: br_ - bw - 8.0, top: cy - 6.5, right: br_, bottom: cy + 6.5 };
@@ -575,12 +600,27 @@ fn redraw() {
                         }
                         text(rt, &bl, pill.left + 4.0, cy - bh / 2.0, if selected { white } else { rgba(select_color(&th), 1.0) });
                     }
-                } else if let Some((nl, nw, _)) = nl {
-                    let nx = sel_r - 4.0 - nw.min(220.0);
-                    let asc = first_baseline(nl);
-                    rt.PushAxisAlignedClip(&D2D_RECT_F { left: nx, top: y0, right: sel_r - 2.0, bottom: y0 + ROW }, D2D1_ANTIALIAS_MODE_ALIASED);
-                    text(rt, nl, nx, base - asc - 1.0, if selected { white } else { rgba(MAC_NOTE, 1.0) });
-                    rt.PopAxisAlignedClip();
+                } else if let Some((nl, nw, nh)) = nl {
+                    if v.grouped {
+                        // 注釈は角丸の背景つきの小さな札 (チップ) で出す
+                        let pad = 10.0;
+                        let bw = nw.min(220.0) + pad;
+                        let nx = sel_r - 6.0 - bw;
+                        let cy = y0 + ROW / 2.0 - 0.5;
+                        let bh = 15.0;
+                        if let Some(b) = brush(rt, if selected { rgba(0xffffff, 0.22) } else { rgba(0x000000, 0.07) }) {
+                            rt.FillRoundedRectangle(&rrect(nx, cy - bh / 2.0, nx + bw, cy + bh / 2.0, 5.0), &b);
+                        }
+                        rt.PushAxisAlignedClip(&D2D_RECT_F { left: nx, top: y0, right: sel_r - 2.0, bottom: y0 + ROW }, D2D1_ANTIALIAS_MODE_ALIASED);
+                        text(rt, nl, nx + pad / 2.0, cy - nh / 2.0, if selected { white } else { rgba(0x5f5f63, 1.0) });
+                        rt.PopAxisAlignedClip();
+                    } else {
+                        let nx = sel_r - 4.0 - nw.min(220.0);
+                        let asc = first_baseline(nl);
+                        rt.PushAxisAlignedClip(&D2D_RECT_F { left: nx, top: y0, right: sel_r - 2.0, bottom: y0 + ROW }, D2D1_ANTIALIAS_MODE_ALIASED);
+                        text(rt, nl, nx, base - asc - 1.0, if selected { white } else { rgba(MAC_NOTE, 1.0) });
+                        rt.PopAxisAlignedClip();
+                    }
                 }
             }
             if scroll {
@@ -634,7 +674,10 @@ fn row_at(lp: LPARAM) -> Option<usize> {
         }
         let (start, end) = page_of(&win.view);
         let i = start + k as usize;
-        (i < end).then_some(i)
+        if !(i < end) || win.view.items.get(i).map(|c| c.kind == CandKind::Header).unwrap_or(true) {
+            return None;
+        }
+        Some(i)
     })
 }
 

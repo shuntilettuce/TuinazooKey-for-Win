@@ -39,6 +39,7 @@ fn main() {
         Some("manifest") => manifest(&args[1..]),
         Some("geturl") => geturl(&args[1..]),
         Some("test-ui") => test_ui(&args[1..]),
+        Some("release-check") => release_check(&args[1..]),
         Some("png") => args[1..].iter().try_for_each(|a| bmp_to_png(Path::new(a))),
         Some("strings") => strings(&args[1..]),
         Some("ui-text") => ui_text(&args[1..]),
@@ -942,7 +943,9 @@ fn manifest(args: &[String]) -> R {
             changed.push(&e.path);
         }
     }
-    let delta = r.join("dist").join(format!("tuinazookey-update-{ver}.zip"));
+    // 名前は人が手に取らない物にする (前は tuinazookey-update-<版>.zip で、初めての人が展開してsetupを開いていた。
+    // 古い版の更新は latest.tsv に書いた名前で取りに来るので、名前を変えても壊れない)
+    let delta = r.join("dist").join(format!("tzk-delta-{ver}.zip"));
     let _ = std::fs::remove_file(&delta);
     let mut delta_asset = None;
     let mut delta_size = 0u64;
@@ -1492,4 +1495,95 @@ fn ui_text_import(r: &Path, txt: &Path, orig: &Path) -> R {
         return Err(format!("取り込めなかったもの:\n{}", errors.join("\n")));
     }
     Ok(())
+}
+
+// ------------------------------------------------------------------ 配布物の確認
+
+/// 初めての人の手順そのままに、配布のzipを確かめる (0.2.1でエクスプローラーが展開できないzipを出した反省、2026-12-17)。
+/// 1. 落とす: 引数がタグ (v0.2.2-win) ならReleaseから実際に落とす。zipのパスならそれを使う
+/// 2. 展開: エクスプローラーの「すべて展開」と同じ仕組み (Shell.Application) で展開する
+/// 3. 入れる: 展開したフォルダの tuinazookey-setup.exe --quiet
+/// 4. 起動・入力: 入った版のDLLで、試験の入力欄に打って変換・確定できるか (tests/basic.txt)
+/// どれかで失敗したら止める。入れた版がそのまま使っている版になる。
+fn release_check(args: &[String]) -> R {
+    let what = args.first().ok_or("タグ (v0.2.2-win) か配布のzipのパスを指定する")?;
+    let r = root();
+    let work = std::env::temp_dir().join("tzk-release-check");
+    let _ = std::fs::remove_dir_all(&work);
+    std::fs::create_dir_all(&work).map_err(e)?;
+    let zip = if what.ends_with(".zip") {
+        PathBuf::from(what)
+    } else {
+        let ver = what.strip_prefix('v').and_then(|v| v.strip_suffix("-win")).ok_or("タグは v<版>-win の形で")?;
+        let name = format!("tuinazookey-v{ver}-win64.zip");
+        println!("[1/4] 落とす: {what} の {name}");
+        let st = std::process::Command::new("gh")
+            .args(["release", "download", what, "-R", "shuntilettuce/TuinazooKey-for-Win", "-p", &name, "-D"])
+            .arg(&work)
+            .status()
+            .map_err(e)?;
+        if !st.success() {
+            return Err("Releaseから落とせませんでした".into());
+        }
+        work.join(name)
+    };
+    if !zip.exists() {
+        return Err(format!("{} がありません", zip.display()));
+    }
+    println!("[2/4] エクスプローラーと同じ仕組みで展開: {}", zip.display());
+    let out = work.join("展開");
+    std::fs::create_dir_all(&out).map_err(e)?;
+    let ps = format!(
+        "$ErrorActionPreference='Stop'; $sh=New-Object -ComObject Shell.Application; $z=$sh.NameSpace('{z}'); if ($z -eq $null) {{ 'NOZIP'; exit 2 }}; $n=$z.Items().Count; \"items=$n\"; if ($n -eq 0) {{ exit 3 }}; $sh.NameSpace('{o}').CopyHere($z.Items(), 4+16+1024); \
+         for ($i=0; $i -lt 300; $i++) {{ if (Test-Path '{o}\\tuinazookey-setup.exe') {{ if (Test-Path '{o}\\assets\\kkc_lex_clean.bin') {{ break }} }}; Start-Sleep -Milliseconds 500 }}",
+        z = plain(&zip).replace('\'', "''"),
+        o = plain(&out).replace('\'', "''")
+    );
+    let o = std::process::Command::new("powershell").args(["-NoProfile", "-NonInteractive", "-Command", &ps]).output().map_err(e)?;
+    print!("{}", String::from_utf8_lossy(&o.stdout));
+    if !o.status.success() {
+        return Err("エクスプローラーの仕組みでzipを開けない (中身が0件)。配布できない".into());
+    }
+    // 展開が書き終わるのを待つ (CopyHereは裏で写す): ファイル数が2回続けて同じになるまで
+    let count = |d: &Path| walk_count(d);
+    let mut last = usize::MAX;
+    for _ in 0..120 {
+        let n = count(&out);
+        if n == last && n > 0 {
+            break;
+        }
+        last = n;
+        std::thread::sleep(std::time::Duration::from_millis(1000));
+    }
+    for need in ["tuinazookey-setup.exe", "tuinazookey.dll", "tuinazookey-host.exe", "x86/tuinazookey.dll", "assets/kkc_lex_clean.bin", "data"] {
+        if !out.join(need).exists() {
+            return Err(format!("展開したフォルダに {need} がない"));
+        }
+    }
+    println!("展開: {last} ファイル");
+    println!("[3/4] 入れる: 展開したフォルダの tuinazookey-setup.exe --quiet");
+    let st = std::process::Command::new(out.join("tuinazookey-setup.exe")).arg("--quiet").current_dir(&out).status().map_err(e)?;
+    if !st.success() {
+        return Err(format!("setupが失敗した ({st})"));
+    }
+    let dll = tzk_install::current_bundle().map(|d| d.join("tuinazookey.dll")).filter(|d| d.exists()).ok_or("入れた後のDLLが見つからない")?;
+    println!("入った: {}", dll.display());
+    println!("[4/4] 起動・入力: 入ったDLLで打って変換・確定する");
+    std::env::set_var("TZK_DLL", plain(&dll));
+    let res = test_ui(&[plain(&r.join("tests").join("basic.txt"))]);
+    std::env::remove_var("TZK_DLL");
+    res?;
+    println!("OK: 落とす・展開・入れる・起動・入力まで通った");
+    Ok(())
+}
+
+fn walk_count(d: &Path) -> usize {
+    let mut n = 0;
+    if let Ok(rd) = std::fs::read_dir(d) {
+        for x in rd.flatten() {
+            let p = x.path();
+            n += if p.is_dir() { walk_count(&p) } else { 1 };
+        }
+    }
+    n
 }

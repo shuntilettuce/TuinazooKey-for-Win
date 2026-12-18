@@ -3,10 +3,10 @@
 //! 1通 = 長さ (u32 LE) + 中身。中身は先頭1バイトが種類で、あとは下のWriterで詰めた値。
 //! 依存を増やさないため、決まった型だけを手で詰める。
 
-use crate::compose::{Cand, CandView, Key, Mods, Span, SpanKind, View};
+use crate::compose::{Cand, CandKind, CandView, Key, Mods, Span, SpanKind, View};
 
 /// やりとりの版。DLLと本体で違えば、DLLは自分の中で変換する (古い本体が残っていても壊れない)。
-pub const PROTO: u32 = 2;
+pub const PROTO: u32 = 4;
 
 #[derive(Default)]
 pub struct Writer(pub Vec<u8>);
@@ -62,7 +62,18 @@ impl Writer {
         self.u8(m.shift as u8 | (m.ctrl as u8) << 1)
     }
     fn cand(&mut self, c: &Cand) -> &mut Self {
-        self.str(&c.text).str(&c.note).bool(c.learned).i32(c.rank)
+        self.str(&c.text).str(&c.note).bool(c.learned).i32(c.rank);
+        let kind = match c.kind {
+            CandKind::Normal => 0,
+            CandKind::Header => 1,
+            CandKind::Folder => 2,
+            CandKind::CloseFolder => 3,
+        };
+        self.u8(kind).u32(c.children.len() as u32);
+        for ch in &c.children {
+            self.cand(ch);
+        }
+        self
     }
     pub fn view(&mut self, v: &View) -> &mut Self {
         self.str(&v.text).u32(v.spans.len() as u32);
@@ -81,7 +92,7 @@ impl Writer {
                 for it in &c.items {
                     self.cand(it);
                 }
-                self.u32(c.sel as u32).u32(c.top as u32).u32(c.page_size as u32).str(&c.title).str(&c.foot);
+                self.u32(c.sel as u32).u32(c.top as u32).u32(c.page_size as u32).str(&c.title).str(&c.foot).bool(c.grouped);
             }
             None => {
                 self.u8(0);
@@ -172,7 +183,22 @@ impl<'a> Reader<'a> {
         Some(Mods { shift: b & 1 != 0, ctrl: b & 2 != 0 })
     }
     fn cand(&mut self) -> Option<Cand> {
-        Some(Cand { text: self.str()?, note: self.str()?, learned: self.bool()?, rank: self.i32()? })
+        let text = self.str()?;
+        let note = self.str()?;
+        let learned = self.bool()?;
+        let rank = self.i32()?;
+        let kind = match self.u8()? {
+            0 => CandKind::Normal,
+            1 => CandKind::Header,
+            2 => CandKind::Folder,
+            _ => CandKind::CloseFolder,
+        };
+        let n = self.u32()? as usize;
+        let mut children = Vec::with_capacity(n.min(256));
+        for _ in 0..n {
+            children.push(self.cand()?);
+        }
+        Some(Cand { text, note, learned, rank, kind, children })
     }
     pub fn view(&mut self) -> Option<View> {
         let text = self.str()?;
@@ -197,7 +223,7 @@ impl<'a> Reader<'a> {
                 for _ in 0..n {
                     items.push(self.cand()?);
                 }
-                Some(CandView { items, sel: self.u32()? as usize, top: self.u32()? as usize, page_size: self.u32()? as usize, title: self.str()?, foot: self.str()? })
+                Some(CandView { items, sel: self.u32()? as usize, top: self.u32()? as usize, page_size: self.u32()? as usize, title: self.str()?, foot: self.str()?, grouped: self.bool()? })
             }
         };
         let (anchor, reading, romaji, strokes) = (self.u32()? as usize, self.str()?, self.str()?, self.u32()? as usize);
@@ -236,6 +262,7 @@ pub mod req {
     pub const EXTRA: u8 = 3;
     pub const RECONVERT: u8 = 4;
     pub const RESET: u8 = 5;
+    pub const INSERT_TEXT: u8 = 6;
 }
 
 /// 本体の返事: 操作の後のComposerの様子。
@@ -269,7 +296,7 @@ mod tests {
             text: "今日は".into(),
             spans: vec![Span { start: 0, len: 2, kind: SpanKind::Focus }],
             caret: 3,
-            cands: Some(CandView { items: vec![Cand { text: "今日".into(), note: "学習".into(), learned: true, rank: -1 }], sel: 0, top: 0, page_size: 9, title: "t".into(), foot: "f".into() }),
+            cands: Some(CandView { items: vec![Cand { text: "今日".into(), note: "学習".into(), learned: true, rank: -1, kind: CandKind::Normal, children: Vec::new() }], sel: 0, top: 0, page_size: 9, title: "t".into(), foot: "f".into(), grouped: false }),
             anchor: 1,
             reading: "きょうは".into(),
             romaji: "kyouha".into(),

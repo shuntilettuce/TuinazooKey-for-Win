@@ -30,6 +30,9 @@ data/tuinazookey_meanings.tsv (word senses shown in the meaning panel)
     Wiktionary row; markup and footnote marks removed, the leading
     "<title> (<reading>) wa," removed, shortened to 120 characters.
     Clicking the meaning panel opens the source article.
+  - The meaning panel shows "出典：ウィクショナリー日本語版（CC BY-SA 4.0）"
+    for Wiktionary senses and "出典：ウィキペディア日本語版（CC BY-SA 4.0）"
+    for Wikipedia sentences.
 
 data/tuinazookey_synonyms.tsv (synonyms)
   - Derived from Japanese WordNet. https://bond-lab.github.io/wnja/

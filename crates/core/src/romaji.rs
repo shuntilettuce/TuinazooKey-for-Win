@@ -5,6 +5,7 @@
 //! (`n{any character}` → `ん{any character}`)。azooKeyとTuinazooKeyのカスタム入力テーブルと同じ形。
 
 use std::collections::{HashMap, HashSet};
+use std::sync::OnceLock;
 
 const ANY: &str = "{any character}";
 const SEP: &str = "{composition-separator}";
@@ -158,6 +159,38 @@ impl Table {
     /// sより長いキーがあるか (sで始まる)。
     fn longer(&self, s: &str) -> bool {
         self.prefixes.contains(s)
+    }
+
+    /// keyを足すと、今の表の綴りとぶつかるか。
+    /// 同じ綴りがある、keyが今の綴りの途中までと同じ (今の綴りがkeyで始まる)、
+    /// または今の綴りがkeyの途中までと同じ (keyが今の綴りで始まる) 時に真。
+    pub fn conflicts(&self, key: &str) -> bool {
+        if key.contains(SEP) || key.ends_with(ANY) {
+            return true;
+        }
+        if self.map.contains_key(key) || self.any.contains_key(key) {
+            return true;
+        }
+        if self.prefixes.contains(key) {
+            return true;
+        }
+        for (i, _) in key.char_indices().skip(1) {
+            let p = &key[..i];
+            if self.map.contains_key(p) || self.any.contains_key(p) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// TUINAZIK入門パックの特殊拡張を、ぶつからない物だけ足す。
+    pub fn add_tuinazik_pack(&mut self) {
+        let conflicts: Vec<bool> = tuinazik_pack().iter().map(|(k, _)| self.conflicts(k)).collect();
+        for ((k, v), bad) in tuinazik_pack().iter().zip(conflicts) {
+            if !bad {
+                self.insert(k, v);
+            }
+        }
     }
 }
 
@@ -369,6 +402,45 @@ impl Romaji {
     }
 }
 
+/// TUINAZIK入門パックで足す特殊拡張。
+/// TUINAZIKの表にあり、標準のローマ字表と異なり、かつ AZIK の表に同じ規則 (標準と違う割り当て) が無い項目。
+/// (AZIK に無い項目 340件と、AZIK が標準のままの項目 6件の計346件)
+pub fn tuinazik_pack() -> &'static [(String, String)] {
+    static PACK: OnceLock<Vec<(String, String)>> = OnceLock::new();
+    PACK.get_or_init(|| {
+        let tables = bundled_tables();
+        let find = |name: &str| -> HashMap<String, String> {
+            tables
+                .iter()
+                .find(|(n, _)| n == name)
+                .map(|(_, p)| p.iter().cloned().collect())
+                .unwrap_or_default()
+        };
+        let az = find("azik");
+        let std = Table::standard();
+        let tu = tables.iter().find(|(n, _)| n == "tuinazik").map(|(_, p)| p.as_slice()).unwrap_or(&[]);
+        let mut out = Vec::new();
+        for (k, v) in tu {
+            if std.map.get(k).map(|x| x == v).unwrap_or(false) {
+                continue;
+            }
+            if let Some(av) = az.get(k) {
+                let az_is_standard = std.map.get(k).map(|x| x == av).unwrap_or(false);
+                if !az_is_standard {
+                    continue;
+                }
+            }
+            out.push((k.clone(), v.clone()));
+        }
+        out
+    })
+}
+
+/// その表の名前で入門パックが効くか。TUINAZIKは元々入っているので追加せず、ACTとかな入力では効かない。
+pub fn tuinazik_pack_applies(table_name: &str) -> bool {
+    !matches!(table_name, "tuinazik" | "act" | "kana_jis" | "kana_us")
+}
+
 /// TuinazooKeyの配布物から取り出した表 (10種)。読み込めた順。
 /// 同梱の表 (名前, 行)。名前: tuinazik azik act mozc msime kotoeri kawasemi egbridge vje atok mac
 pub fn bundled_tables() -> Vec<(String, Vec<(String, String)>)> {
@@ -467,6 +539,34 @@ mod tests {
         assert_eq!(run(&named("msime"), "kakki"), "かっき");
         assert_eq!(run(&named("msime"), "konnnichiha"), "こんにちは");
         assert_eq!(run(&named("mozc"), "zh"), "←");
+    }
+
+    #[test]
+    fn tuinazik_pack_special_extensions() {
+        assert_eq!(tuinazik_pack().len(), 346);
+        assert!(tuinazik_pack_applies("standard"));
+        assert!(!tuinazik_pack_applies("tuinazik"));
+        assert!(!tuinazik_pack_applies("act"));
+        assert!(!tuinazik_pack_applies("kana_jis"));
+        assert!(!tuinazik_pack_applies("kana_us"));
+        let mut t = Table::standard();
+        t.add_tuinazik_pack();
+        assert_eq!(run(&t, "b'"), "ばい");
+        assert_eq!(run(&t, "c'"), "かい");
+        assert_eq!(run(&t, "h;"), "はん");
+        // 標準の綴りとぶつかる単打の拡張は足さない
+        assert_eq!(run(&t, "k"), "k");
+        assert_eq!(run(&t, "ka"), "か");
+    }
+
+    #[test]
+    fn tuinazik_pack_skips_conflicts() {
+        // 同じ綴りがある物と、今の綴りの途中までと同じ物は足さない
+        let mut t = Table::from_pairs(&[("b".into(), "ぶ".into()), ("h;".into(), "テスト".into())]);
+        t.add_tuinazik_pack();
+        assert_eq!(run(&t, "b"), "ぶ");
+        assert_eq!(run(&t, "h;"), "テスト");
+        assert_eq!(run(&t, "b'"), "ぶ'");
     }
 
     #[test]

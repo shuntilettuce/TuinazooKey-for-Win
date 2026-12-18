@@ -47,7 +47,7 @@ cargo build --release -j 4
 
 ## ライセンス
 
-MIT License。`LICENSE`を参照。同梱データのライセンスは`NOTICE.md`に。
+MIT License。`LICENSE`を参照。本家TuinazooKey (作者 如月ついな（with 大辺璃 紗季）) とazooKey-Desktop (Copyright (c) 2025 Miwa Keita) の許諾表記、「ついなちゃん」のキャラクター・マークの扱い (MITの対象外)、同梱データのライセンスは`NOTICE.md`に。
 
 ## 文書
 
