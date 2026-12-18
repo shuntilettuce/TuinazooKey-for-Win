@@ -14,8 +14,12 @@ Tuinazookey for Windowsは、macOSの日本語入力TuinazooKey (azooKey-Desktop
 
 ## 導入
 
-1. Releaseの`tuinazookey-setup.exe`を実行
-2. 入力方式の一覧に「Tuinazookey」が加わる。`Win+Space`などで切り替える
+1. [Release](https://github.com/shuntilettuce/TuinazooKey-for-Win/releases/latest)の`tuinazookey-v<版>-win64.zip`だけを落とす
+2. zipを右クリックして「すべて展開」する
+3. 展開したフォルダの中の`tuinazookey-setup.exe`を実行する
+4. 入力方式の一覧に「Tuinazookey」が加わる。`Win+Space`などで切り替える
+
+zipを展開せずに中の`tuinazookey-setup.exe`を開くと入りません。Releaseのほかの添付 (`tuinazookey-update.exe`・`tuinazookey-update-<版>.zip`・`latest.tsv`) は前の版からの更新に使う物で、初めて入れる時は要りません。
 
 `%LOCALAPPDATA%\TuinazooKey\app\<版>`にインストールされます。管理者の確認は出ません。
 
