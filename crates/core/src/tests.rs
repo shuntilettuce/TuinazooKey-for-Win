@@ -1114,3 +1114,23 @@ fn reconvert_delete_then_wait() {
 
 
 
+
+/// 本家2.797と同じく、読み全体がジャンル辞書の語ならSpaceの候補の1番目に注釈つきで出す (VMで確かめた並び)。
+/// ライブ変換には混ぜない
+#[test]
+fn genre_word_first_like_official() {
+    for (keys, want, genre) in [("housoushi", "方相氏", "方相氏・追儺"), ("ami", "Amy", "合成音声"), ("akutagawaryuunosuke", "芥川竜之介", "文学")] {
+        let mut r = Rig::new();
+        r.typ(keys);
+        let live = r.view().text;
+        assert_ne!(live, want, "{keys}: ライブ変換に混ざった");
+        r.key(Key::Space);
+        r.key(Key::Space);
+        let items = r.view().cands.unwrap().items;
+        assert_eq!(items[0].text, want, "{keys}: {items:?}");
+        assert!(items[0].note.starts_with(genre), "{keys}: {:?}", items[0]);
+    }
+}
+
+
+

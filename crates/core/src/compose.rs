@@ -1536,7 +1536,8 @@ impl Composer {
                 conv.list_open = false;
                 conv.focus = if key == Key::Home { 0 } else { conv.clauses.len() - 1 };
             }
-            Key::Enter => match self.selected_kind() {
+            // 候補の一覧を閉じた後は、フォルダ項目を選んでいてもEnterで確定する (見えていないフォルダは開かない)
+            Key::Enter => match self.selected_kind().filter(|_| self.conv.as_ref().map(|c| c.list_open).unwrap_or(false)) {
                 Some(CandKind::Folder) => {
                     self.open_folder();
                 }
@@ -2572,17 +2573,19 @@ fn clause_cands_raw(svc: &mut Services, left: &str, right: &str, reading: &str, 
     }
     if cfg.show_genre {
         if let Some(ws) = data.genre.get(reading) {
+            // 本家2.797と同じく、読み全体がジャンル辞書の語と一致したら、その語を注釈つきで1番目から並べる
+            // (ほうそうし→方相氏、あみ→Amy。普通の変換で1番目に出た語でも注釈を付けて上に置く)。ライブ変換には混ぜない
+            let mut at = 0;
             for w in ws {
                 let note = if w.hint.is_empty() { w.genre.to_string() } else { format!("{}・{}", w.genre, w.hint) };
-                // ジャンル辞書の語は2番目に入れる。普通の変換で1番目に出た語 (「赤子」など) には、ジャンルの注釈を付けない
                 if let Some(i) = v.iter().position(|c| c.text == w.surface) {
-                    if i == 0 {
+                    if i < at {
                         continue;
                     }
                     v.remove(i);
                 }
-                let at = v.len().min(1);
                 v.insert(at, Cand::with(w.surface.clone(), note));
+                at += 1;
             }
         }
     }

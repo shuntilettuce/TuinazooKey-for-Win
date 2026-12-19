@@ -20,6 +20,10 @@ const PK_TOGGLE_AUTO: GUID = GUID::from_u128(0x8f3d1a01_6a4b_4b6e_9d2c_7e5f0a1b2
 const PK_TOGGLE_ENLW: GUID = GUID::from_u128(0x8f3d1a01_6a4b_4b6e_9d2c_7e5f0a1b2c04);
 const PK_TOGGLE_ALT_KANA: GUID = GUID::from_u128(0x8f3d1a01_6a4b_4b6e_9d2c_7e5f0a1b2c05);
 const PK_TOGGLE_KANA: GUID = GUID::from_u128(0x8f3d1a01_6a4b_4b6e_9d2c_7e5f0a1b2c06);
+/// 英語配列のキーで決めたショートカット (Alt+`) を、今の配列で同じ文字を打つキーでも効かせる (日本語配列ではAlt+Shift+@)
+const PK_TOGGLE_ALT_CHAR: GUID = GUID::from_u128(0x8f3d1a01_6a4b_4b6e_9d2c_7e5f0a1b2c07);
+/// 日本語101キーボードのAlt+`と日本語配列のAlt+半角/全角は、Windowsの配列 (kbd101・kbd106) が「Altを押したままの漢字キー」にして渡す
+const PK_TOGGLE_ALT_KANJI: GUID = GUID::from_u128(0x8f3d1a01_6a4b_4b6e_9d2c_7e5f0a1b2c08);
 
 const CONVERSION_ON: i32 = (TF_CONVERSIONMODE_NATIVE | TF_CONVERSIONMODE_FULLSHAPE | TF_CONVERSIONMODE_ROMAN) as i32;
 
@@ -334,6 +338,10 @@ impl TextService {
             return Action::Pass;
         }
         let vkk = VIRTUAL_KEY(vk as u16);
+        // US配列 (kbd101) のAlt+`は、Alt付きの漢字キーとして届く。PreserveKeyでは拾えないので、ここで入切する
+        if vkk == VK_KANJI {
+            return if repeat { Action::Pass } else { Action::Open(None) };
+        }
         // 文字コードの付箋が出ている間だけ、Escでそれを消す
         if !alt && vkk == VK_ESCAPE && crate::panel::is_char_visible() {
             crate::panel::hide_char();
@@ -899,7 +907,7 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
                 }
                 if let Ok(km) = tm.cast::<ITfKeystrokeMgr>() {
                     let _ = km.UnadviseKeyEventSink(tid);
-                    for g in [PK_TOGGLE_ALT, PK_TOGGLE_KANJI, PK_TOGGLE_AUTO, PK_TOGGLE_ENLW, PK_TOGGLE_ALT_KANA, PK_TOGGLE_KANA] {
+                    for g in [PK_TOGGLE_ALT, PK_TOGGLE_KANJI, PK_TOGGLE_AUTO, PK_TOGGLE_ENLW, PK_TOGGLE_ALT_KANA, PK_TOGGLE_KANA, PK_TOGGLE_ALT_CHAR, PK_TOGGLE_ALT_KANJI] {
                         let _ = km.UnpreserveKey(&g, std::ptr::null());
                     }
                 }
@@ -959,12 +967,29 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
                 (PK_TOGGLE_ALT, VK_OEM_3.0 as u32, TF_MOD_ALT, "入切（Alt+`）"),
                 (PK_TOGGLE_ALT_KANA, VK_OEM_AUTO.0 as u32, TF_MOD_ALT, "入切（Alt+半角/全角）"),
                 (PK_TOGGLE_KANJI, VK_KANJI.0 as u32, 0, "入切（漢字）"),
+                (PK_TOGGLE_ALT_KANJI, VK_KANJI.0 as u32, TF_MOD_ALT, "入切（Alt+漢字）"),
                 (PK_TOGGLE_KANA, VK_KANA.0 as u32, 0, "入切（かな）"),
                 (PK_TOGGLE_AUTO, VK_OEM_AUTO.0 as u32, 0, "入切（半角/全角）"),
                 (PK_TOGGLE_ENLW, VK_OEM_ENLW.0 as u32, 0, "入切（英数）"),
             ] {
                 let pk = TF_PRESERVEDKEY { uVKey: vk, uModifiers: m };
-                let _ = km.PreserveKey(tid, &g, &pk, &wide(d));
+                let r = km.PreserveKey(tid, &g, &pk, &wide(d));
+                log(&format!("PreserveKey {d} vk={vk:#x} mods={m} -> {:?}", r.as_ref().map(|_| ()).map_err(|e| e.code())));
+            }
+            // 「`」を今の配列で打つキー。英語配列では上のAlt+`と同じなので足さない。
+            // 日本語配列ではShift+@なので、Alt+Shift+@でも入切する
+            let scan = windows::Win32::UI::Input::KeyboardAndMouse::VkKeyScanW('`' as u16);
+            if scan != -1 && (scan & 0xff) as u32 != 0 {
+                let vk = (scan & 0xff) as u32;
+                let mut m = TF_MOD_ALT;
+                if scan & 0x100 != 0 {
+                    m |= TF_MOD_SHIFT;
+                }
+                if (scan & 0x600) == 0 && !(vk == VK_OEM_3.0 as u32 && m == TF_MOD_ALT) {
+                    let pk = TF_PRESERVEDKEY { uVKey: vk, uModifiers: m };
+                    let r = km.PreserveKey(tid, &PK_TOGGLE_ALT_CHAR, &pk, &wide("入切（Alt+`）"));
+                    log(&format!("PreserveKey Alt+` (今の配列) vk={vk:#x} mods={m} -> {:?}", r.as_ref().map(|_| ()).map_err(|e| e.code())));
+                }
             }
 
             if let Some(c) = compartment(&tm, &GUID_COMPARTMENT_KEYBOARD_OPENCLOSE) {
@@ -1177,7 +1202,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
 
     fn OnPreservedKey(&self, _pic: Option<&ITfContext>, rguid: *const GUID) -> Result<BOOL> {
         let g = unsafe { *rguid };
-        if [PK_TOGGLE_ALT, PK_TOGGLE_KANJI, PK_TOGGLE_AUTO, PK_TOGGLE_ENLW, PK_TOGGLE_ALT_KANA, PK_TOGGLE_KANA].contains(&g) {
+        if [PK_TOGGLE_ALT, PK_TOGGLE_KANJI, PK_TOGGLE_AUTO, PK_TOGGLE_ENLW, PK_TOGGLE_ALT_KANA, PK_TOGGLE_KANA, PK_TOGGLE_ALT_CHAR, PK_TOGGLE_ALT_KANJI].contains(&g) {
             let on = !self.is_open();
             log(&format!("preserved toggle {g:?} on={on}"));
             self.set_open(on);
