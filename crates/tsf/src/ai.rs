@@ -1,7 +1,7 @@
 //! 外部API (OpenAI互換のchat/completions) で、言い換え・続き・いい感じ変換の案を作る (Mac版の「OpenAI API」と同じ)。
 //!
-//! 設定: ai_backend (off / openai)、ai_key、ai_model (空ならgpt-4o-mini)、ai_effort (空ならモデルの既定値)、
-//! ai_endpoint (空ならhttps://api.openai.com/v1/chat/completions)。
+//! 設定: ai_backend (off / openai / opencode_go / local / compatible)、ai_key、ai_model、ai_effort、
+//! ai_endpoint。空の項目の既定値はバックエンドによる。
 //! 通信はWinHTTPで、裏のスレッドで待つ。結果はIMEのウィンドウのスレッドに戻してから呼ぶ。
 
 use std::cell::RefCell;
@@ -18,30 +18,41 @@ pub const DEFAULT_MODEL: &str = "gpt-4o-mini";
 pub const EFFORTS: &[(&str, &str)] = &[("モデルの既定値", ""), ("none", "none"), ("minimal", "minimal"), ("low", "low"), ("medium", "medium"), ("high", "high"), ("xhigh", "xhigh"), ("max", "max")];
 
 pub fn enabled() -> bool {
-    matches!(crate::settings::get("ai_backend").as_deref(), Some("openai" | "opencode_go"))
+    matches!(crate::settings::get("ai_backend").as_deref(), Some("openai" | "opencode_go" | "local" | "compatible"))
 }
 
 /// OpenCode Go (定額の外部API)。OpenAI互換のchat/completions
 pub const GO_ENDPOINT: &str = "https://opencode.ai/zen/go/v1/chat/completions";
 pub const GO_MODEL: &str = "deepseek-v4.1-flash";
 
-fn go() -> bool {
-    crate::settings::get("ai_backend").as_deref() == Some("opencode_go")
+/// ローカルLLM (Ollama) の既定のエンドポイント
+pub const LOCAL_ENDPOINT: &str = "http://localhost:11434/v1/chat/completions";
+
+fn backend_is(name: &str) -> bool {
+    crate::settings::get("ai_backend").as_deref() == Some(name)
 }
 
-/// 欄が空の時に使う値 (選んだ外部APIによる)。
+fn local() -> bool {
+    backend_is("local")
+}
+
+/// 欄が空の時に使う値 (選んだバックエンドによる)。
 pub fn default_of(key: &str) -> &'static str {
-    match (key, go()) {
-        ("ai_endpoint", true) => GO_ENDPOINT,
-        ("ai_endpoint", false) => DEFAULT_ENDPOINT,
-        ("ai_model", true) => GO_MODEL,
-        ("ai_model", false) => DEFAULT_MODEL,
+    match (key, crate::settings::get("ai_backend").as_deref()) {
+        ("ai_endpoint", Some("opencode_go")) => GO_ENDPOINT,
+        ("ai_endpoint", Some("local")) => LOCAL_ENDPOINT,
+        ("ai_endpoint", Some("compatible")) => "",
+        ("ai_endpoint", _) => DEFAULT_ENDPOINT,
+        ("ai_model", Some("opencode_go")) => GO_MODEL,
+        ("ai_model", Some("local" | "compatible")) => "",
+        ("ai_model", _) => DEFAULT_MODEL,
         _ => "",
     }
 }
 
+/// ローカルLLMはAPIキーが無くても使える。
 pub fn has_key() -> bool {
-    !crate::settings::get("ai_key").unwrap_or_default().trim().is_empty()
+    local() || !crate::settings::get("ai_key").unwrap_or_default().trim().is_empty()
 }
 
 struct Conf {
@@ -49,6 +60,7 @@ struct Conf {
     model: String,
     effort: String,
     endpoint: String,
+    local: bool,
 }
 
 fn conf() -> Conf {
@@ -60,6 +72,7 @@ fn conf() -> Conf {
         model: if model.is_empty() { default_of("ai_model").into() } else { model },
         effort: s("ai_effort"),
         endpoint: if endpoint.is_empty() { default_of("ai_endpoint").into() } else { endpoint },
+        local: local(),
     }
 }
 
@@ -140,47 +153,134 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-/// POSTして (状態コード, 本文) を返す。通信できなければErr (知らせの文)。
-fn post(endpoint: &str, key: &str, body: &str, extra: &str) -> Result<(u32, String), String> {
-    unsafe {
-        // URLを分ける
-        let url = wide(endpoint);
-        let mut host = vec![0u16; 256];
-        let mut path = vec![0u16; 2048];
-        let mut uc = URL_COMPONENTS {
-            dwStructSize: std::mem::size_of::<URL_COMPONENTS>() as u32,
-            lpszHostName: windows::core::PWSTR(host.as_mut_ptr()),
-            dwHostNameLength: host.len() as u32,
-            lpszUrlPath: windows::core::PWSTR(path.as_mut_ptr()),
-            dwUrlPathLength: path.len() as u32,
-            ..Default::default()
-        };
-        if WinHttpCrackUrl(&url[..url.len() - 1], 0, &mut uc).is_err() {
-            return Err("エラー: 無効なURL形式です".into());
+/// エンドポイントのURLを、スキーム・ホスト・ポート・パスに分ける。
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ParsedUrl {
+    secure: bool,
+    host: String,
+    port: u16,
+    path: String,
+}
+
+fn parse_url(endpoint: &str) -> Option<ParsedUrl> {
+    let s = endpoint.trim();
+    let (scheme, rest) = s.split_once("://")?;
+    let secure = match scheme.to_ascii_lowercase().as_str() {
+        "http" => false,
+        "https" => true,
+        _ => return None,
+    };
+    let rest = rest.split('#').next().unwrap_or("");
+    let (authority, path) = match rest.find(['/', '?']) {
+        Some(i) => {
+            let tail = &rest[i..];
+            let path = if tail.starts_with('?') { format!("/{tail}") } else { tail.to_string() };
+            (&rest[..i], path)
         }
-        let secure = uc.nScheme == WINHTTP_INTERNET_SCHEME_HTTPS;
-        let ses = WinHttpOpen(w!("TuinazooKey"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0);
+        None => (rest, "/".to_string()),
+    };
+    let authority = authority.rsplit_once('@').map(|(_, h)| h).unwrap_or(authority);
+    if authority.is_empty() || authority.chars().any(char::is_whitespace) {
+        return None;
+    }
+    let (host, port_str) = if let Some(inner) = authority.strip_prefix('[') {
+        let (host, after) = inner.split_once(']')?;
+        if host.is_empty() || !host.contains(':') {
+            return None;
+        }
+        let port = match after.strip_prefix(':') {
+            Some(p) => p,
+            None if after.is_empty() => "",
+            None => return None,
+        };
+        (host.to_string(), port)
+    } else {
+        match authority.split_once(':') {
+            Some((host, port)) => {
+                if host.is_empty() || port.contains(':') {
+                    return None;
+                }
+                (host.to_string(), port)
+            }
+            None => (authority.to_string(), ""),
+        }
+    };
+    if host.is_empty() || host.chars().any(|c| c.is_whitespace() || c == '/' || c == '?' || c == '#') {
+        return None;
+    }
+    let port = if port_str.is_empty() {
+        if secure {
+            443
+        } else {
+            80
+        }
+    } else {
+        let p: u16 = port_str.parse().ok()?;
+        if p == 0 {
+            return None;
+        }
+        p
+    };
+    if !path.starts_with('/') || path.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return None;
+    }
+    Some(ParsedUrl { secure, host, port, path })
+}
+
+/// このPCの中 (localhost・ループバック) か。システムのプロキシを通さない。
+fn is_loopback(host: &str) -> bool {
+    let h = host.trim_matches(|c| c == '[' || c == ']').to_ascii_lowercase();
+    h == "localhost"
+        || h.ends_with(".localhost")
+        || h == "::1"
+        || h == "0:0:0:0:0:0:0:1"
+        || h.parse::<std::net::Ipv4Addr>().map(|ip| ip.is_loopback()).unwrap_or(false)
+}
+
+const RECEIVE_TIMEOUT_MS: i32 = 60_000;
+/// ローカルLLMは初回の読み込みに時間がかかるので長めに待つ。
+const LOCAL_RECEIVE_TIMEOUT_MS: i32 = 120_000;
+
+/// POSTして (状態コード, 本文) を返す。通信できなければErr (知らせの文)。
+fn post(endpoint: &str, key: &str, body: &str, extra: &str, receive_timeout_ms: i32) -> Result<(u32, String), String> {
+    let u = match parse_url(endpoint) {
+        Some(u) => u,
+        None => return Err("エラー: 無効なURL形式です".into()),
+    };
+    let connect_host = if u.host.contains(':') { format!("[{}]", u.host) } else { u.host.clone() };
+    let host = wide(&connect_host);
+    let path = wide(&u.path);
+    unsafe {
+        let access = if is_loopback(&u.host) { WINHTTP_ACCESS_TYPE_NO_PROXY } else { WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY };
+        let ses = WinHttpOpen(w!("TuinazooKey"), access, PCWSTR::null(), PCWSTR::null(), 0);
         if ses.is_null() {
             return Err("エラー: サーバーから応答がありません".into());
         }
-        let _ = WinHttpSetTimeouts(ses, 10_000, 10_000, 30_000, 60_000);
+        let _ = WinHttpSetTimeouts(ses, 10_000, 10_000, 30_000, receive_timeout_ms);
         let close = |h: *mut core::ffi::c_void| {
             if !h.is_null() {
                 let _ = WinHttpCloseHandle(h);
             }
         };
-        let con = WinHttpConnect(ses, PCWSTR(host.as_ptr()), uc.nPort, 0);
+        let con = WinHttpConnect(ses, PCWSTR(host.as_ptr()), u.port, 0);
         if con.is_null() {
             close(ses);
             return Err("エラー: サーバーから応答がありません".into());
         }
-        let req = WinHttpOpenRequest(con, w!("POST"), PCWSTR(path.as_ptr()), PCWSTR::null(), PCWSTR::null(), std::ptr::null(), if secure { WINHTTP_FLAG_SECURE } else { WINHTTP_OPEN_REQUEST_FLAGS(0) });
+        let flags = if u.secure { WINHTTP_FLAG_SECURE } else { WINHTTP_OPEN_REQUEST_FLAGS(0) };
+        let req = WinHttpOpenRequest(con, w!("POST"), PCWSTR(path.as_ptr()), PCWSTR::null(), PCWSTR::null(), std::ptr::null(), flags);
         if req.is_null() {
             close(con);
             close(ses);
             return Err("エラー: サーバーから応答がありません".into());
         }
-        let headers: Vec<u16> = format!("Content-Type: application/json\r\nAuthorization: Bearer {key}\r\n{extra}").encode_utf16().collect();
+        let mut header = String::from("Content-Type: application/json\r\n");
+        let key = key.trim();
+        if !key.is_empty() {
+            header.push_str(&format!("Authorization: Bearer {key}\r\n"));
+        }
+        header.push_str(extra);
+        let headers: Vec<u16> = header.encode_utf16().collect();
         let data = body.as_bytes();
         let ok = WinHttpSendRequest(req, Some(&headers), Some(data.as_ptr() as *const _), data.len() as u32, data.len() as u32, 0).is_ok() && WinHttpReceiveResponse(req, std::ptr::null_mut()).is_ok();
         if !ok {
@@ -212,19 +312,34 @@ fn post(endpoint: &str, key: &str, body: &str, extra: &str) -> Result<(u32, Stri
     }
 }
 
+/// Ollamaの既定ポートなら、モデル名が空の時に先に知らせる。
+fn is_ollama_endpoint(endpoint: &str) -> bool {
+    parse_url(endpoint).map(|u| u.port == 11434).unwrap_or(false)
+}
+
 /// 1回頼む (裏のスレッドで呼ぶ)。成功なら返事の文。
 fn ask_blocking(c: &Conf, system: &str, user: &str) -> Result<String, String> {
-    if c.key.is_empty() {
+    if c.key.is_empty() && !c.local {
         return Err("APIが未設定のため、外部APIは使えません".into());
     }
+    if c.endpoint.is_empty() {
+        return Err("エラー: エンドポイントを設定してください".into());
+    }
+    if c.local && c.model.is_empty() && is_ollama_endpoint(&c.endpoint) {
+        return Err("エラー: モデル名を設定してください".into());
+    }
     let mut body = format!("{{\"model\":{},\"messages\":[{{\"role\":\"system\",\"content\":{}}},{{\"role\":\"user\",\"content\":{}}}]", json_str(&c.model), json_str(system), json_str(user));
-    if !c.effort.is_empty() {
-        body.push_str(&format!(",\"reasoning_effort\":{}", json_str(&c.effort)));
+    // 推論の強さは設定した時だけ送る。ローカルLLMで空の時は none を送る
+    // (gemma4などの考えるモデルは、推論を切らないと1回の変換に数分かかる。切ると数秒)
+    let effort = if c.effort.is_empty() && c.local { "none" } else { c.effort.as_str() };
+    if !effort.is_empty() {
+        body.push_str(&format!(",\"reasoning_effort\":{}", json_str(effort)));
     }
     body.push('}');
     // OpenCode Goは会話ごとのID (x-opencode-session) が要る
     let extra = if c.endpoint.contains("opencode.ai") { format!("x-opencode-session: {}\r\n", session_id()) } else { String::new() };
-    let (status, text) = post(&c.endpoint, &c.key, &body, &extra)?;
+    let timeout = if c.local { LOCAL_RECEIVE_TIMEOUT_MS } else { RECEIVE_TIMEOUT_MS };
+    let (status, text) = post(&c.endpoint, &c.key, &body, &extra, timeout)?;
     match status {
         200 => content_of(&text).map(|s| s.trim().to_string()).ok_or_else(|| if text.trim_start().starts_with('{') { "エラー: 予期しないレスポンス形式".to_string() } else { format!("エラー：レスポンス解析失敗 - {}", text.chars().take(60).collect::<String>()) }),
         401 => Err("エラー: APIキーが無効です".into()),
@@ -367,12 +482,61 @@ mod tests {
     use super::*;
     #[test]
     #[ignore]
+    /// ローカルLLM (Ollama) に実際につなぐ。TZK_LOCAL_MODEL にモデル名を入れて --ignored で走らせる
+    fn live_local_endpoint() {
+        let model = std::env::var("TZK_LOCAL_MODEL").unwrap_or_else(|_| "gemma4:12b".into());
+        let c = Conf { key: String::new(), model, effort: String::new(), endpoint: LOCAL_ENDPOINT.into(), local: true };
+        for (left, reading) in [("", "きょうはいいてんきですね"), ("医者で", "はをぬいた"), ("", "ついなちゃんはおにのこ")] {
+            let (sys, user) = convert_prompt(left, reading);
+            let t = std::time::Instant::now();
+            let r = ask_blocking(&c, &sys, &user);
+            println!("LOCAL [{left}|{reading}] -> {r:?} ({} ms)", t.elapsed().as_millis());
+            assert!(r.is_ok());
+        }
+    }
+
+    #[test]
+    #[ignore]
+    /// ローカルLLMでAI機能を全部試す (接続テスト・言い換え・続き)。--ignored で走らせる
+    fn live_local_all_features() {
+        let model = std::env::var("TZK_LOCAL_MODEL").unwrap_or_else(|_| "gemma4:12b".into());
+        let c = Conf { key: String::new(), model, effort: String::new(), endpoint: LOCAL_ENDPOINT.into(), local: true };
+        let run = |label: &str, sys: &str, user: &str| {
+            let t = std::time::Instant::now();
+            let r = ask_blocking(&c, sys, user);
+            println!("{label} ({} ms): {r:?}", t.elapsed().as_millis());
+            r
+        };
+        assert!(run("接続テスト", "短く返事をしてください。", "テスト").is_ok());
+        let src = "明日の会議は14時から第3会議室で行います。資料は田中さんが準備してください。";
+        for stage in [1, 2] {
+            for (i, (sys, user)) in paraphrase_prompts(src, stage).iter().enumerate() {
+                let r = run(&format!("言い換え 段階{stage} 案{}", i + 1), sys, user).expect("言い換え");
+                // 数字・固有名詞は残す決まり
+                if !(r.contains("14") && r.contains("3") && r.contains("田中")) {
+                    println!("  !! 数字か固有名詞が変わった");
+                }
+            }
+        }
+        let before = "ついなちゃんは鬼の子で、豆まきの日だけは少し元気がない。";
+        for kind in [0, 1, 2] {
+            for (i, (sys, user)) in continue_prompts(before, kind).iter().enumerate() {
+                let r = run(&format!("続き 向き{kind} 案{}", i + 1), sys, user).expect("続き");
+                if r.contains(before) {
+                    println!("  !! 前の文を繰り返した");
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[ignore]
     fn live_go_endpoint() {
-        let c = Conf { key: "sk-invalid-test".into(), model: GO_MODEL.into(), effort: String::new(), endpoint: GO_ENDPOINT.into() };
+        let c = Conf { key: "sk-invalid-test".into(), model: GO_MODEL.into(), effort: String::new(), endpoint: GO_ENDPOINT.into(), local: false };
         let r = ask_blocking(&c, "短く返事", "テスト");
         println!("GO RESULT {r:?}");
         let body = format!("{{\"model\":\"{GO_MODEL}\",\"messages\":[{{\"role\":\"user\",\"content\":\"hi\"}}]}}");
-        println!("GO RAW {:?}", post(GO_ENDPOINT, "sk-invalid-test", &body, &format!("x-opencode-session: {}\r\n", session_id())));
+        println!("GO RAW {:?}", post(GO_ENDPOINT, "sk-invalid-test", &body, &format!("x-opencode-session: {}\r\n", session_id()), RECEIVE_TIMEOUT_MS));
     }
 
     #[test]
@@ -380,6 +544,56 @@ mod tests {
         let b = r#"{"id":"x","choices":[{"index":0,"message":{"role":"assistant","content":"今日は\n晴れ \"です\" 😀"}}]}"#;
         assert_eq!(content_of(b).unwrap(), "今日は\n晴れ \"です\" 😀");
         assert_eq!(json_str("a\"b\n"), "\"a\\\"b\\n\"");
+    }
+
+    #[test]
+    fn parses_url() {
+        let u = parse_url("https://api.openai.com/v1/chat/completions").unwrap();
+        assert!(u.secure);
+        assert_eq!(u.host, "api.openai.com");
+        assert_eq!(u.port, 443);
+        assert_eq!(u.path, "/v1/chat/completions");
+
+        let u = parse_url("http://localhost:11434/v1/chat/completions").unwrap();
+        assert!(!u.secure);
+        assert_eq!(u.host, "localhost");
+        assert_eq!(u.port, 11434);
+        assert_eq!(u.path, "/v1/chat/completions");
+
+        let u = parse_url("http://localhost:1234").unwrap();
+        assert!(!u.secure);
+        assert_eq!(u.host, "localhost");
+        assert_eq!(u.port, 1234);
+        assert_eq!(u.path, "/");
+
+        let u = parse_url("https://example.com:8443/v1/chat/completions?x=1").unwrap();
+        assert!(u.secure);
+        assert_eq!(u.host, "example.com");
+        assert_eq!(u.port, 8443);
+        assert_eq!(u.path, "/v1/chat/completions?x=1");
+
+        let u = parse_url("http://[::1]:8080/v1/chat/completions").unwrap();
+        assert!(!u.secure);
+        assert_eq!(u.host, "::1");
+        assert_eq!(u.port, 8080);
+        assert_eq!(u.path, "/v1/chat/completions");
+
+        assert!(parse_url("ftp://example.com/v1").is_none());
+        assert!(parse_url("not a url").is_none());
+        assert!(parse_url("http://").is_none());
+        assert!(parse_url("http://host:abc/v1").is_none());
+        assert!(parse_url("http://host:0/v1").is_none());
+    }
+
+    #[test]
+    fn loopback_hosts() {
+        assert!(is_loopback("localhost"));
+        assert!(is_loopback("LOCALHOST"));
+        assert!(is_loopback("127.0.0.1"));
+        assert!(is_loopback("127.0.0.2"));
+        assert!(is_loopback("::1"));
+        assert!(!is_loopback("example.com"));
+        assert!(!is_loopback("192.168.1.10"));
     }
 }
 

@@ -159,8 +159,10 @@ fn with_svc<R>(comp: &mut Composer, left: &str, right: &str, f: impl FnOnce(&mut
     let mut hist = shared::history().lock().unwrap_or_else(|p| p.into_inner());
     let user = shared::user_words_cached();
     shared::with_engine_wait(|engine| {
-        let mut svc = Services { engine, data, hist: &mut hist, table: &table, cfg: &cfg, user: &user, left, right, typed: None };
-        f(comp, &mut svc)
+        shared::with_zenz(cfg.zenz && engine.is_some(), |zenz| {
+            let mut svc = Services { engine, data, hist: &mut hist, table: &table, cfg: &cfg, user: &user, left, right, typed: None, zenz };
+            f(comp, &mut svc)
+        })
     })
 }
 

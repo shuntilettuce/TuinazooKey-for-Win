@@ -828,6 +828,7 @@ fn package() -> R {
     for f in ["kkc_lex_clean.bin", "kkc_variants_clean.tsv", "shuntelligence-open-S9.bin", "shuntelligence-open-XS6.bin", "LICENSE.txt"] {
         copy(&top.join("assets").join(f), &out.join("assets").join(f))?;
     }
+    copy(&top.join("assets/zenz/ggml-model-Q5_K_M.gguf"), &out.join("assets/zenz/ggml-model-Q5_K_M.gguf"))?;
     for ent in std::fs::read_dir(top.join("data")).map_err(e)?.flatten() {
         let name = ent.file_name().to_string_lossy().to_string();
         if name != "tuinazookey_kanjivg.tsv" {
@@ -841,6 +842,7 @@ fn package() -> R {
     copy(&r.join("crates/tsf/data/NOTICE-gousei.txt"), &out.join("NOTICE-gousei.txt"))?;
     copy(&r.join("NOTICE.md"), &out.join("NOTICE.md"))?;
     copy(&r.join("crates/kkc/engine/LICENSE"), &out.join("LICENSE-shuntelligence-engine.txt"))?;
+    copy(&r.join("crates/zenz/llama.cpp/LICENSE"), &out.join("LICENSE-llama.cpp.txt"))?;
     // Windows版のMIT。NOTICE.mdが参照する (MITは写しに著作権表示と許諾文を含める事を求める)
     copy(&r.join("LICENSE"), &out.join("LICENSE"))?;
     let mut total = 0u64;
@@ -1562,7 +1564,7 @@ fn release_check(args: &[String]) -> R {
         last = n;
         std::thread::sleep(std::time::Duration::from_millis(1000));
     }
-    for need in ["tuinazookey-setup.exe", "tuinazookey.dll", "tuinazookey-host.exe", "x86/tuinazookey.dll", "assets/kkc_lex_clean.bin", "data"] {
+    for need in ["tuinazookey-setup.exe", "tuinazookey.dll", "tuinazookey-host.exe", "x86/tuinazookey.dll", "assets/kkc_lex_clean.bin", "assets/zenz/ggml-model-Q5_K_M.gguf", "data"] {
         if !out.join(need).exists() {
             return Err(format!("展開したフォルダに {need} がない"));
         }

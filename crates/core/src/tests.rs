@@ -33,11 +33,15 @@ struct Rig {
     cfg: Config,
     user: Vec<UserWord>,
     out: String,
+    zenz: Option<tzk_zenz::Zenz>,
 }
 
 impl Rig {
     fn new() -> Rig {
-        Rig { c: Composer::new(), hist: History::memory(), table: Table::standard(), cfg: Config::default(), user: Vec::new(), out: String::new() }
+        let mut cfg = Config::default();
+        // 昔の試験の期待値を変えないよう、Rig では既定で zenz を切る
+        cfg.zenz = false;
+        Rig { c: Composer::new(), hist: History::memory(), table: Table::standard(), cfg, user: Vec::new(), out: String::new(), zenz: None }
     }
     fn key_m(&mut self, k: Key, m: Mods) -> bool {
         let mut e = engine().lock().unwrap();
@@ -52,6 +56,7 @@ impl Rig {
             left: &left,
             right: "",
             typed: None,
+            zenz: self.zenz.as_mut(),
         };
         let r = self.c.key(k, m, &mut s);
         if let Some(t) = self.c.take_commit() {
@@ -83,6 +88,7 @@ impl Rig {
             left: &left,
             right: "",
             typed: None,
+            zenz: self.zenz.as_mut(),
         };
         self.c.insert_text(text, &mut s);
     }
@@ -484,7 +490,7 @@ impl Rig {
     fn extra(&mut self, english: bool) -> bool {
         let mut e = engine().lock().unwrap();
         let left = self.out.clone();
-        let mut s = Services { engine: Some(&mut e), data: data(), hist: &mut self.hist, table: &self.table, cfg: &self.cfg, user: &self.user, left: &left, right: "", typed: None };
+        let mut s = Services { engine: Some(&mut e), data: data(), hist: &mut self.hist, table: &self.table, cfg: &self.cfg, user: &self.user, left: &left, right: "", typed: None, zenz: self.zenz.as_mut() };
         self.c.extra(english, &mut s)
     }
 }
@@ -1066,7 +1072,7 @@ fn reconv_rig(wait_ms: u32) -> Rig {
     {
         let mut e = engine().lock().unwrap();
         let left = String::new();
-        let mut s = Services { engine: Some(&mut e), data: data(), hist: &mut r.hist, table: &r.table, cfg: &r.cfg, user: &r.user, left: &left, right: "", typed: None };
+        let mut s = Services { engine: Some(&mut e), data: data(), hist: &mut r.hist, table: &r.table, cfg: &r.cfg, user: &r.user, left: &left, right: "", typed: None, zenz: r.zenz.as_mut() };
         r.c.reconvert("きょうはいいてんきです", &mut s);
     }
     assert_eq!(r.view().text, "今日はいい天気です");
@@ -1130,6 +1136,123 @@ fn genre_word_first_like_official() {
         assert_eq!(items[0].text, want, "{keys}: {items:?}");
         assert!(items[0].note.starts_with(genre), "{keys}: {:?}", items[0]);
     }
+}
+
+#[test]
+fn typo_does_not_override_dictionary_word() {
+    // ついな は辞書の語。打ち間違いの直しで ちなちゃん にしない。
+    let keeps = |s: &str| s.contains("つい") || s.contains("追儺") || s.contains("ツイナ");
+    for mode in [1u8, 2] {
+        let mut r = Rig::new();
+        r.cfg.typo_fix = mode;
+        r.typ("tuinatyann");
+        let live = r.view().text.clone();
+        assert!(!live.contains("ちな"), "mode {mode}: {live}");
+        assert!(keeps(&live), "mode {mode}: {live}");
+        r.key(Key::Space);
+        let one = r.view().text.clone();
+        assert!(!one.contains("ちな"), "mode {mode}: {one}");
+        assert!(keeps(&one), "mode {mode}: {one}");
+        r.key(Key::Space);
+        let v = r.view();
+        if let Some(c) = &v.cands {
+            assert!(!c.items.iter().any(|i| i.text.starts_with("ちな")), "mode {mode}: {:?}", c.items);
+            if mode == 1 {
+                assert_eq!(c.items.first().map(|i| i.text.as_str()), Some("ついなちゃん"), "mode {mode}: {:?}", c.items);
+            }
+        }
+        r.key(Key::Enter);
+        assert!(!r.out.contains("ちな"), "mode {mode}: {}", r.out);
+        assert!(keeps(&r.out), "mode {mode}: {}", r.out);
+    }
+}
+
+#[test]
+fn typo_does_not_override_user_dictionary_word() {
+    let mut r = Rig::new();
+    r.cfg.typo_fix = 2;
+    r.user.push(UserWord { reading: "ついな".into(), surface: "追儺".into(), kind: "名詞".into(), pack: String::new() });
+    r.typ("tuinatyann");
+    assert!(!r.view().text.contains("ちな"), "{}", r.view().text);
+    r.key(Key::Enter);
+    assert!(!r.out.contains("ちな"), "{}", r.out);
+}
+
+fn open_zenz() -> Option<tzk_zenz::Zenz> {
+    let path = root().join("assets").join("zenz").join("ggml-model-Q5_K_M.gguf");
+    if !path.is_file() {
+        println!("モデルがないのでテストを飛ばす: {}", path.display());
+        return None;
+    }
+    let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(1, 8) as i32;
+    Some(tzk_zenz::Zenz::open(&path, threads).expect("モデルを開けない"))
+}
+
+#[test]
+fn zenz_converts_sentence() {
+    let Some(z) = open_zenz() else { return };
+    let mut r = Rig::new();
+    r.cfg.zenz = true;
+    r.zenz = Some(z);
+    r.typ("kyouhaiitenkidesu");
+    assert_eq!(r.view().text, "今日はいい天気です");
+    r.key(Key::Space);
+    r.key(Key::Enter);
+    assert_eq!(r.out, "今日はいい天気です");
+}
+
+#[test]
+fn zenz_uses_left_context() {
+    let Some(z) = open_zenz() else { return };
+    let mut r = Rig::new();
+    r.cfg.zenz = true;
+    r.zenz = Some(z);
+    r.typ("isyade");
+    r.key(Key::Enter);
+    assert_eq!(r.out, "医者で");
+    // 「を」はwoで打つ (haonuitaでは「はおぬいた」になる)
+    r.typ("hawonuita");
+    assert_eq!(r.view().text, "歯を抜いた");
+    r.key(Key::Enter);
+    assert_eq!(r.out, "医者で歯を抜いた");
+}
+
+#[test]
+fn zenz_does_not_override_calc_postal_user_word() {
+    let Some(z) = open_zenz() else { return };
+    let mut r = Rig::new();
+    r.cfg.zenz = true;
+    r.zenz = Some(z);
+    // 計算: 答えを 1 位に
+    r.typ("12tasu32");
+    r.key(Key::Space);
+    assert_eq!(r.view().text, "44");
+    r.key(Key::Enter);
+    assert_eq!(r.out, "44");
+    r.out.clear();
+    // 郵便番号: 住所を 1 位に
+    r.typ("1000001");
+    r.key(Key::Space);
+    assert_eq!(r.view().text, "東京都千代田区千代田");
+    r.key(Key::Enter);
+    assert_eq!(r.out, "東京都千代田区千代田");
+    r.out.clear();
+    // ユーザー辞書: 登録した表記を 1 位に (zenz の greedy な文にしない)
+    r.user.push(UserWord { reading: "ついなきょう".into(), surface: "追儺経".into(), kind: "名詞".into(), pack: String::new() });
+    {
+        let mut e = engine().lock().unwrap();
+        e.user_add("ついなきょう", "追儺経", "はしら", "柱", 1500, false);
+    }
+    r.typ("tuinakyou");
+    r.key(Key::Space);
+    let shown = r.view().text.clone();
+    {
+        let mut e = engine().lock().unwrap();
+        e.user_clear();
+    }
+    assert_eq!(shown, "追儺経");
+    r.key(Key::Enter);
+    assert_eq!(r.out, "追儺経");
 }
 
 

@@ -2,13 +2,14 @@
 
 Tuinazookey for Windowsは、macOSの日本語IME"TuinazooKey"の非公式Windows版です。表記は本家の使用許諾 (https://kisaragi-an.com/license.html) に合わせています。
 
-配布物には、このファイルと`LICENSE`・`LICENSE-shuntelligence-engine.txt`・`assets\LICENSE.txt`・`NOTICE-KanjiVG.txt`・`NOTICE-dictionaries.txt`・`NOTICE-third-party.txt`・`NOTICE-gousei.txt`を同梱しています。
+配布物には、このファイルと`LICENSE`・`LICENSE-shuntelligence-engine.txt`・`LICENSE-llama.cpp.txt`・`assets\LICENSE.txt`・`NOTICE-KanjiVG.txt`・`NOTICE-dictionaries.txt`・`NOTICE-third-party.txt`・`NOTICE-gousei.txt`を同梱しています。
 
 ## 本体
 
 - Windows版のソースコード: MIT License (`LICENSE`、Copyright (c) 2026 shuntilettuce)。本家のソースは使わず、本家の動きに合わせて書いたものです
 - 本家TuinazooKey: azooKey-Desktop・AzooKeyKanaKanjiConverter (MIT License、Copyright (c) 2025 Miwa Keita) を【鬼っ子ハンターついなちゃん】プロジェクトが改変したものです。TuinazooKeyプロジェクトによる変更部分はMIT License、作者は如月ついな（with 大辺璃 紗季）です。許諾表記の全文は`NOTICE-third-party.txt`にあります
-- 本家の変換モデルであるzenzは同梱しません。変換にはshuntelligenceを用いています。
+- 変換にはshuntelligence Open v2に加え、zenz-v3.2-small (`assets\zenz\ggml-model-Q5_K_M.gguf`、Keita Miwa (Miwa-Keita) 作、https://huggingface.co/Miwa-Keita/zenz-v3.2-small-gguf、CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/)) を改変せず同梱しています
+- llama.cpp (b4846、Copyright (c) 2023-2024 The ggml authors、https://github.com/ggml-org/llama.cpp) をMIT Licenseで同梱しています。全文は`LICENSE-llama.cpp.txt`に配置しています
 
 ## キャラクター・マーク
 
@@ -19,6 +20,7 @@ Tuinazookey for Windowsは、macOSの日本語IME"TuinazooKey"の非公式Window
 | 物 | 出どころ | ライセンス |
 |-|-|-|
 | `crates/kkc/engine` (shuntelligenceエンジン) | shuntilettuce | MIT (`crates/kkc/engine/LICENSE`) |
+| `crates/zenz/llama.cpp` (llama.cpp b4846) | ggml-org、Copyright (c) 2023-2024 The ggml authors (https://github.com/ggml-org/llama.cpp) | MIT (`crates/zenz/llama.cpp/LICENSE`、配布物では`LICENSE-llama.cpp.txt`) |
 | `crates/tsf/data/kanjivg.tsv` (手書きの字形) | KanjiVG、Copyright (c) Ulrich Apel | CC BY-SA 3.0。このファイルもCC BY-SA 3.0で配ります (`NOTICE-KanjiVG.txt`) |
 | `data/tuinazookey_english.tsv` (英語の意味) | 本家TuinazooKeyより。元はJMdict (EDRDG)・Princeton WordNet 3.0 (Copyright (c) Princeton University) | CC BY-SA 4.0・WordNet License (`NOTICE-dictionaries.txt`) |
 | `data/tuinazookey_meanings.tsv` (意味パネルの語義) | ウィクショナリー日本語版 (Wiktextractで抽出)・ウィキペディア日本語版の記事冒頭 (Kiwixのmini版) | CC BY-SA 4.0。このファイルもCC BY-SA 4.0での配布。意味パネルには「出典：ウィクショナリー日本語版（CC BY-SA 4.0）」「出典：ウィキペディア日本語版（CC BY-SA 4.0）」と表記 (`NOTICE-dictionaries.txt`) |
@@ -40,6 +42,7 @@ Tuinazookey for Windowsは、macOSの日本語IME"TuinazooKey"の非公式Window
 | 物 | ライセンス |
 |-|-|
 | 変換モデル`shuntelligence-open-*.bin` | MIT |
+| 変換モデル`zenz/ggml-model-Q5_K_M.gguf` (zenz-v3.2-small) | CC BY-SA 4.0 (Keita Miwa (Miwa-Keita)、https://huggingface.co/Miwa-Keita/zenz-v3.2-small-gguf)。改変していません |
 | 辞書`kkc_lex_clean.bin`・`kkc_variants_clean.tsv` | 独自部はMIT。mozc由来の部分はBSD-3-Clause・IPAdicライセンス・パブリックドメイン (添付の`assets\LICENSE.txt`) |
 
 ## 無保証

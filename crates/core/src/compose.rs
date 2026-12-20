@@ -11,6 +11,7 @@ use crate::store::{History, UserWord};
 use crate::text::{self, u16len};
 use crate::typo_alts;
 use tzk_kkc::{Engine, Path16, Suggest};
+use tzk_zenz::{Selected, Zenz};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
@@ -92,6 +93,10 @@ pub struct Config {
     pub dvorak: bool,
     /// 変換中の候補で、ジャンル辞書を見出し行つきにまとめ、絵文字・顔文字をフォルダにまとめる
     pub group_cands: bool,
+    /// AI変換 (zenz) で候補を検証する
+    pub zenz: bool,
+    /// zenz が候補を評価する回数の上限
+    pub zenz_limit: usize,
 }
 
 impl Default for Config {
@@ -129,6 +134,8 @@ impl Default for Config {
             latin: false,
             dvorak: false,
             group_cands: false,
+            zenz: true,
+            zenz_limit: 5,
         }
     }
 }
@@ -148,6 +155,8 @@ pub struct Services<'a> {
     pub right: &'a str,
     /// 打ったキーと、その時の読み全体 (Composerが変換の前に入れる。打ち分け・打ち間違いの直し用)
     pub typed: Option<Typed>,
+    /// zenz (AI変換)。設定がオフ、モデルが無い時はNone
+    pub zenz: Option<&'a mut Zenz>,
 }
 
 /// 打ったキーの並び (keys)、読みのi字目が何打目までで決まったか (ends)、読み全体 (all)。
@@ -417,6 +426,8 @@ pub struct Composer {
     strokes: usize,
     /// 再変換した文を編集している時の状態 (本家2.797の再変換の動き)
     reconv: Option<ReconvEdit>,
+    /// ライブ変換の zenz の結果 (読み, 左の文脈, 右の文脈, 表記, 語の区切り)
+    zenz_live: Option<(String, String, String, String, Vec<(String, String)>)>,
 }
 
 /// 再変換した文の上での直前の操作。
@@ -788,19 +799,30 @@ impl Composer {
             e.set_typo(true, 0.0);
         }
         let top = e.convert(left, &kana, 1).into_iter().next();
-        let mut segs = pre_segs;
+        let sugg = e.last_suggest();
+        let top_segs = e.last_segments();
+        let mut segs = pre_segs.clone();
         if let Some(t) = &top {
-            segs.extend(split_segments(&kana, t, &e.last_segments()));
+            segs.extend(split_segments(&kana, t, &top_segs));
         }
         let spans = if fix { e.typo_spans() } else { Vec::new() };
         if fix {
             e.set_typo(false, 0.0);
         }
+        let mut top = top;
         self.live_fix = None;
         if let (Some(t), false) = (&top, spans.is_empty()) {
             // 直さなかった時の変換と違う時だけ、直したと見せる
             let was = e.convert(left, &kana, 1).into_iter().next().unwrap_or_default();
-            if was != *t {
+            let was_segs = e.last_segments();
+            if was != *t && typo_spans_are_words(svc.data, svc.user, e, &kana, &spans) {
+                // 打った読みの区間が辞書の語なら、直さずに打った読みの変換にする
+                top = if was.is_empty() { None } else { Some(was) };
+                segs = pre_segs.clone();
+                if let Some(t) = &top {
+                    segs.extend(split_segments(&kana, t, &was_segs));
+                }
+            } else if was != *t {
                 let k16: Vec<u16> = kana.encode_utf16().collect();
                 let ci = |u: usize| String::from_utf16_lossy(&k16[..u.min(k16.len())]).chars().count();
                 let marks = spans.iter().map(|&(a, b)| (ci(a), ci(b))).filter(|(a, b)| b > a).collect();
@@ -861,6 +883,50 @@ impl Composer {
                     }
                 }
                 self.live_fix = Some(fx);
+            }
+        }
+        // AI変換 (zenz): 打ち間違いの直しを当てた後の、直していない変換の候補から選び直す。
+        // 直した形を置き換えた時は触らない。長い読みは重いのでライブ変換では当てない。
+        // 計算・郵便番号・日付・ユーザー辞書・学習・ジャンル辞書・記号・英字・打ち間違いの直しは
+        // zenz に任せず、もとの1位を残す
+        let typo_fixed = fix && !spans.is_empty();
+        let zenz_skip = match &top {
+            Some(t) => {
+                zenz_skip(svc.cfg, svc.data, svc.hist, svc.user, e, &kana, t, &sugg, typo_fixed)
+                    || (svc.cfg.latin
+                        && latin_hit(e, svc.typed.as_ref(), &kana)
+                            .map(|h| h.as_str() == t.as_str() || latin_exact(svc.typed.as_ref(), &h))
+                            .unwrap_or(false))
+            }
+            None => true,
+        };
+        if svc.cfg.zenz && svc.zenz.is_some() && self.live_fix.is_none() && top.is_some() && !zenz_skip && kana_full.chars().count() <= 40 {
+            let right = svc.right;
+            let cached = self.zenz_live.as_ref().and_then(|(rd, lf, rt, text, zsegs)| {
+                (*rd == kana && *lf == left && *rt == right).then(|| (text.clone(), zsegs.clone()))
+            });
+            if let Some((text, zsegs)) = cached {
+                top = Some(text);
+                segs = pre_segs.clone();
+                segs.extend(zsegs);
+            } else if let Some(z) = svc.zenz.as_deref_mut() {
+                e.set_typo(false, 0.0);
+                prime(e, svc.cfg, svc.table, svc.typed.as_ref(), &kana, false);
+                if !right.is_empty() {
+                    e.set_right_ctx(right);
+                }
+                let nbest = e.convert(left, &kana, svc.cfg.zenz_limit.max(8));
+                if !nbest.is_empty() {
+                    let sel = z.select(left, right, &kana, &nbest, svc.cfg.zenz_limit);
+                    // モデルが N-best の外の文を書いた時は使わず、エンジンの1位を残す
+                    if let Some(i) = sel.from_nbest {
+                        let tail_segs = zenz_tail_segs(e, &kana, &sel, i);
+                        top = Some(sel.text.clone());
+                        segs = pre_segs.clone();
+                        segs.extend(tail_segs.iter().cloned());
+                        self.zenz_live = Some((kana.clone(), left.to_string(), right.to_string(), sel.text, tail_segs));
+                    }
+                }
             }
         }
         if let Some(top) = top {
@@ -2030,6 +2096,123 @@ fn build_forks_min(clauses: &[Clause], paths: &[Path16], min_mass: f64, min_best
     out
 }
 
+/// 打ち間違いで直した区間の元の読みが、辞書にある語か。
+/// 直した区間 (または読み全体) がシステム辞書・ユーザ辞書・ジャンル辞書の語なら、
+/// 打った読み自体が正しい語なので、直さない。
+fn typo_spans_are_words(data: &Data, user: &[UserWord], e: &mut Engine, reading: &str, spans: &[(usize, usize)]) -> bool {
+    if spans.is_empty() {
+        return false;
+    }
+    let r16: Vec<u16> = reading.encode_utf16().collect();
+    let mut words: Vec<String> = Vec::new();
+    for &(a, b) in spans {
+        if a < b && b <= r16.len() {
+            words.push(String::from_utf16_lossy(&r16[a..b]));
+        }
+    }
+    if words.is_empty() {
+        return false;
+    }
+    words.push(reading.to_string());
+    words.sort();
+    words.dedup();
+    for w in words {
+        if data.genre.contains_key(w.as_str()) || user.iter().any(|u| u.reading.as_str() == w.as_str()) {
+            return true;
+        }
+        if w.chars().count() <= 12 {
+            let cands = e.convert("", &w, 12);
+            if cands.iter().any(|s| e.has_word(&w, s)) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// 読みに、漢字になりうるかな (ひらがな・カタカナ) があるか。
+fn has_kanji_kana(s: &str) -> bool {
+    s.chars().any(|c| matches!(c, '\u{3041}'..='\u{3096}' | '\u{30a1}'..='\u{30fa}'))
+}
+
+/// 読み全体が7桁の郵便番号か (ハイフンは除く)。
+fn is_postal_reading(reading: &str) -> bool {
+    let digits: String = text::half_width(reading).chars().filter(|c| *c != '-').collect();
+    digits.len() == 7 && digits.chars().all(|c| c.is_ascii_digit())
+}
+
+/// ユーザー辞書の語が、読み・表記に当たるか (文節の一部に現れる登録語も見る)。
+fn user_word_hit(user: &[UserWord], reading: &str, surface: &str) -> bool {
+    user.iter().any(|w| {
+        (w.reading.as_str() == reading && w.surface.as_str() == surface)
+            || (w.reading.chars().nth(1).is_some()
+                && reading.contains(w.reading.as_str())
+                && surface.contains(w.surface.as_str()))
+    })
+}
+
+/// 英字 (ラテン文字) を含む表記か。
+fn has_latin_letter(s: &str) -> bool {
+    s.chars().any(|c| c.is_ascii_alphabetic() || ('\u{FF21}'..='\u{FF5A}').contains(&c))
+}
+
+/// zenz に候補を選ばせず、エンジンの1位 (または専用の候補) をそのまま残すか。
+/// 計算・郵便番号・日付/時刻・ユーザー辞書・学習・ジャンル辞書・記号/絵文字・英字・
+/// 打ち間違いの直しが1位に来る時と、読みに漢字になりうるかなが無い時は true。
+fn zenz_skip(
+    cfg: &Config,
+    data: &Data,
+    hist: &History,
+    user: &[UserWord],
+    e: &mut Engine,
+    reading: &str,
+    top: &str,
+    sugg: &[(Suggest, String)],
+    typo_fixed: bool,
+) -> bool {
+    if !has_kanji_kana(reading) {
+        return true;
+    }
+    if typo_fixed {
+        return true;
+    }
+    if cfg.show_calc && calc::evaluate(reading).is_some() {
+        return true;
+    }
+    if cfg.show_postal && is_postal_reading(reading) {
+        return true;
+    }
+    if cfg.show_dates
+        && (!crate::dates::relative_candidates(reading).is_empty()
+            || !crate::extras::time_candidates(reading).is_empty()
+            || !crate::extras::era_first_year(reading).is_empty())
+    {
+        return true;
+    }
+    if cfg.show_genre && data.genre.contains_key(reading) {
+        return true;
+    }
+    if cfg.learn && (!hist.get(reading).is_empty() || hist.top_ranked(reading).is_some()) {
+        return true;
+    }
+    if e.is_user_word(reading, top) || user_word_hit(user, reading, top) {
+        return true;
+    }
+    if sugg.iter().any(|(k, s)| s.as_str() == top || *k == Suggest::TypoTop) {
+        return true;
+    }
+    if symbolic(top) || has_latin_letter(top) {
+        return true;
+    }
+    if cfg.show_emoji && data.emoji.get(reading).map(|v| v.iter().any(|s| s == top)).unwrap_or(false) {
+        return true;
+    }
+    if cfg.show_kaomoji && data.kaomoji.get(reading).map(|v| v.iter().any(|s| s == top)).unwrap_or(false) {
+        return true;
+    }
+    false
+}
+
 /// 変換の前に、打ったキーから作る材料をエンジンに渡す (どちらも直後の1回の変換にだけ効く)。
 /// - 英字の打ち分け: 設定で入れた時だけ。キーの並びを渡すのは、読みに英字が残った時・l や x を打った時・
 ///   打ったキーに大文字の混ざる英字の語の綴りがある時だけ。かなだけの読みに渡すと neko → neko のように
@@ -2265,14 +2448,69 @@ fn split_clauses(svc: &mut Services, left: String, reading: &str, keys: Option<(
         e.set_typo(true, 0.0);
     }
     let top = e.convert(&left, reading, 1).into_iter().next();
+    let sugg = e.last_suggest();
+    let spans = if fix { e.typo_spans() } else { Vec::new() };
+    let mut segs = e.last_segments();
+    let mut pos = e.last_segment_pos();
     if fix {
         e.set_typo(false, 0.0);
     }
-    let Some(top) = top else {
+    let Some(mut top) = top else {
         return one(reading.to_string());
     };
-    let segs = e.last_segments();
-    let pos = e.last_segment_pos();
+    if fix && typo_spans_are_words(svc.data, svc.user, e, reading, &spans) {
+        // 打った読みの区間が辞書の語なら、直さずに打った読みの変換にする
+        if !svc.right.is_empty() {
+            e.set_right_ctx(svc.right);
+        }
+        top = e.convert(&left, reading, 1).into_iter().next().unwrap_or(top);
+        segs = e.last_segments();
+        pos = e.last_segment_pos();
+    }
+    // AI変換 (zenz): 打ち間違いの直しを当てた後の、直していない変換の候補から選び直す。
+    // 計算・郵便番号・日付・ユーザー辞書・学習・ジャンル辞書・記号・英字・打ち間違いの直しは
+    // zenz に任せず、エンジンの1位を残す
+    let typo_fixed = fix && !spans.is_empty();
+    let zenz_skip = zenz_skip(svc.cfg, svc.data, svc.hist, svc.user, e, reading, &top, &sugg, typo_fixed)
+        || (svc.cfg.latin
+            && latin_hit(e, svc.typed.as_ref(), reading)
+                .map(|h| h.as_str() == top.as_str() || latin_exact(svc.typed.as_ref(), &h))
+                .unwrap_or(false));
+    if svc.cfg.zenz && svc.zenz.is_some() && !zenz_skip {
+        e.set_typo(false, 0.0);
+        prime(e, svc.cfg, svc.table, svc.typed.as_ref(), reading, false);
+        if !svc.right.is_empty() {
+            e.set_right_ctx(svc.right);
+        }
+        let nbest = e.convert(&left, reading, svc.cfg.zenz_limit.max(8));
+        if !nbest.is_empty() {
+            let sel = {
+                let z = svc.zenz.as_deref_mut().unwrap();
+                z.select(&left, svc.right, reading, &nbest, svc.cfg.zenz_limit)
+            };
+            // モデルが N-best の外の文を書いた時は使わず、エンジンの1位を残す
+            if let Some(i) = sel.from_nbest {
+                top = sel.text;
+                if i == 0 {
+                    segs = e.last_segments();
+                    pos = e.last_segment_pos();
+                } else {
+                    let paths = e.last_paths(i + 1);
+                    match paths.get(i) {
+                        Some(p) => {
+                            segs = path_segments(p);
+                            pos = Vec::new();
+                        }
+                        None => {
+                            segs = Vec::new();
+                            pos = Vec::new();
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut out: Vec<Clause> = Vec::new();
     let r16: Vec<u16> = reading.encode_utf16().collect();
     let s16: Vec<u16> = top.encode_utf16().collect();
     let total: usize = segs.iter().map(|s| s.surface_len).sum();
@@ -2280,7 +2518,6 @@ fn split_clauses(svc: &mut Services, left: String, reading: &str, keys: Option<(
         return one(top);
     }
     // 語を文節にまとめる (自立語 + 付属語)。規則はshunti IMEのgroup_phrasesと同じ
-    let mut out: Vec<Clause> = Vec::new();
     let (mut rs, mut ss) = (0usize, 0usize);
     let mut in_tail = false;
     for (i, sg) in segs.iter().enumerate() {
@@ -2442,6 +2679,7 @@ fn group_candidates(v: Vec<Cand>) -> Vec<Cand> {
 fn clause_cands_raw(svc: &mut Services, left: &str, right: &str, reading: &str, current: &str, whole: bool) -> Vec<Cand> {
     let cfg = svc.cfg;
     let data = svc.data;
+    let mut zenz_block = false;
     let mut v: Vec<Cand> = vec![Cand::plain(current)];
     // 計算と郵便番号は、読み全体が式・番号の時だけ前に出す
     if cfg.show_calc {
@@ -2489,6 +2727,12 @@ fn clause_cands_raw(svc: &mut Services, left: &str, right: &str, reading: &str, 
         }
         let latin_hit = if cfg.latin && whole { latin_hit(e, svc.typed.as_ref(), reading) } else { None };
         let sugg = e.last_suggest();
+        // zenz で選んだ表記を先頭に置く処理は、特殊な候補が1位の時は行わない
+        let latin_top = latin_hit.as_ref().map(|h| latin_exact(svc.typed.as_ref(), h)).unwrap_or(false);
+        zenz_block = cfg.zenz
+            && svc.zenz.is_some()
+            && !latin_top
+            && !zenz_skip(cfg, data, svc.hist, svc.user, e, reading, current, &sugg, false);
         // 3字までの短い読みは隣のキーの打ち直しが別の普通の語になりやすく (ふね→増え・かっこ→過去)、
         // 的外れな直しばかりになったので出さない。出すのも2個まで
         let fixes: Vec<String> = if cfg.typo && cfg.typo_fix >= 1 && reading.chars().count() > 3 {
@@ -2498,8 +2742,13 @@ fn clause_cands_raw(svc: &mut Services, left: &str, right: &str, reading: &str, 
                 e.set_right_ctx(right);
             }
             let with = e.convert(left, reading, 12);
+            let spans = e.typo_spans();
             e.set_typo(false, 0.0);
-            with.into_iter().filter(|s| !res.contains(s)).take(2).collect()
+            if typo_spans_are_words(data, svc.user, e, reading, &spans) {
+                Vec::new()
+            } else {
+                with.into_iter().filter(|s| !res.contains(s)).take(2).collect()
+            }
         } else {
             Vec::new()
         };
@@ -2659,6 +2908,19 @@ fn clause_cands_raw(svc: &mut Services, left: &str, right: &str, reading: &str, 
             }
         }
     }
+    if zenz_block && !current.is_empty() {
+        // zenz で選んだ表記は候補の先頭に置き、同じ表記を重ねない
+        if let Some(i) = v.iter().position(|c| c.kind == CandKind::Normal && c.text == current) {
+            if i != 0 {
+                let c = v.remove(i);
+                v.insert(0, c);
+            }
+        } else {
+            v.insert(0, Cand::plain(current));
+        }
+        let mut seen = std::collections::HashSet::new();
+        v.retain(|c| c.kind != CandKind::Normal || seen.insert(c.text.clone()));
+    }
     v
 }
 
@@ -2799,6 +3061,28 @@ fn split_segments(kana: &str, top: &str, segs: &[tzk_kkc::Segment]) -> Vec<(Stri
         return vec![(kana.to_string(), top.to_string())];
     }
     out
+}
+
+/// zenz が選んだ経路の語の区切り (kkc の last_paths)。
+fn path_segments(path: &Path16) -> Vec<tzk_kkc::Segment> {
+    path.words
+        .iter()
+        .map(|(end, surface)| tzk_kkc::Segment { reading_end: *end, surface_len: surface.len() })
+        .collect()
+}
+
+/// zenz が選んだ候補の、ライブ変換用の語の区切り (読み, 表記)。
+fn zenz_tail_segs(e: &mut Engine, kana: &str, sel: &Selected, idx: usize) -> Vec<(String, String)> {
+    if idx == 0 {
+        let segs = e.last_segments();
+        split_segments(kana, &sel.text, &segs)
+    } else {
+        let paths = e.last_paths(idx + 1);
+        match paths.get(idx) {
+            Some(p) => split_segments(kana, &sel.text, &path_segments(p)),
+            None => vec![(kana.to_string(), sel.text.clone())],
+        }
+    }
 }
 
 #[cfg(test)]

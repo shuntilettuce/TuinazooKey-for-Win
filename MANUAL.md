@@ -1,7 +1,7 @@
 ﻿# Tuinazookey for Windowsの使い方
 
 macOS用の日本語入力TuinazooKeyをWindowsの入力方式(TSF)に移植した非公式版です。
-変換はこのPCの中で行います。いい感じ変換・言い換え・続きを書くを有効化した場合、選んだ文を外部APIに送信します。
+変換はこのPCの中で行います。いい感じ変換・言い換え・続きを書くを有効化した場合、選んだ文を設定した送信先（外部APIかローカルLLM）に送信します。
 
 ## インストールとアンインストール
 
@@ -104,11 +104,11 @@ Ctrl+Shiftのショートカットは、日本語入力の時だけ効きます�
 
 基本
 
-- いい感じ変換: オフ / OpenAI API / OpenCode Go、APIキー、モデル名、推論の強さ、エンドポイント、接続テスト。入力中のCtrl+Sで使う。外部APIを選んだ時だけAPIの行が出る
+- いい感じ変換: オフ / OpenAI API / OpenCode Go / ローカルLLM / OpenAI互換(その他)、APIキー、モデル名、推論の強さ、エンドポイント、接続テスト。入力中のCtrl+Sで使う。オフ以外を選んだ時だけAPIの行が出る。ローカルLLMはOllama（既定、http://localhost:11434/v1/chat/completions）・LM Studio（http://localhost:1234/v1/chat/completions）・llama-server（http://localhost:8080/v1/chat/completions）につなぐ。APIキーは空欄でも使え、モデル名はOllamaで必要、llama-serverでは空欄でも使える。推論の強さが空欄なら、考えるモデルが遅くならないようにnoneを送る。OpenAI互換(その他)ではOpenRouter・DeepSeek・GroqなどのエンドポイントとAPIキー・モデル名を指定する
 - ユーザ辞書: TuinazooKeyユーザ辞書の編集、Microsoft IMEのユーザー辞書を書き出したテキストの読み込みとリセット
 - 設定の転送: 設定とユーザ辞書の「書き出す」「読み込む」
 - 打鍵方式: 打鍵方式プリセットの選択と適用、ATOK式の文節操作
-- 変換設定: ライブ変換、予測変換、変換プロフィール。変換プロフィールに書いた名前や仕事は、変換エンジンに文脈として渡す。本文が長い所では効かなくなる
+- 変換設定: ライブ変換、予測変換、AI変換 (zenz)、AI変換の推論回数、変換プロフィール。AI変換はzenz-v3.2-smallで変換の候補を選び直し、オフにするとshuntelligence Open v2だけで変換する。AI変換の推論回数はAI変換がオンの時だけ出る。変換プロフィールに書いた名前や仕事は、変換エンジンに文脈として渡す。本文が長い所では効かなくなる
 
 カスタマイズ
 
@@ -166,6 +166,7 @@ Windows設定
 ## 同梱データとライセンス
 
 - 変換エンジンとモデル: shuntelligence Open v2 (MIT、`LICENSE-shuntelligence-engine.txt`・`assets\LICENSE.txt`)
+- AI変換のモデル: zenz-v3.2-small (CC BY-SA 4.0、Keita Miwa (Miwa-Keita) 作、https://huggingface.co/Miwa-Keita/zenz-v3.2-small-gguf、`assets\zenz\ggml-model-Q5_K_M.gguf`)。改変せず同梱しています。推論にはllama.cpp (MIT、`LICENSE-llama.cpp.txt`) を使います
 - 手書きの字形: KanjiVG (CC BY-SA 3.0、`NOTICE-KanjiVG.txt`)
 - 意味パネルの語義: ウィクショナリー日本語版・ウィキペディア日本語版の記事冒頭 (CC BY-SA 4.0、`NOTICE-dictionaries.txt`)。パネルの下に「出典：ウィクショナリー日本語版（CC BY-SA 4.0）」などと表記しています
 - 英語の訳語: JMdict (CC BY-SA 4.0) とWordNet 3.0、類語: 日本語WordNet (`NOTICE-dictionaries.txt`)

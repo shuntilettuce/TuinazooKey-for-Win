@@ -6,6 +6,7 @@ description = "Composition logic of Tuinazookey for Windows (no TSF)"
 
 [dependencies]
 tzk-kkc = { path = "../kkc" }
+tzk-zenz = { path = "../zenz" }
 
 
 

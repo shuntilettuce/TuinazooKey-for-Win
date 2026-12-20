@@ -1,6 +1,6 @@
 # Tuinazookey for Windows 配布物
 
-Tuinazookey for Windowsは、macOSの日本語入力azooKey-Desktopの非公式フォークTuinazooKeyをWindowsの入力方式(TSF)に移植した非公式版です。azooKeyとTuinazooKeyの公式とは関係ありません。変換エンジンはshuntelligence Open v2で、Mac版のzenzは使いません。
+Tuinazookey for Windowsは、macOSの日本語入力azooKey-Desktopの非公式フォークTuinazooKeyをWindowsの入力方式(TSF)に移植した非公式版です。azooKeyとTuinazooKeyの公式とは関係ありません。変換にはshuntelligence Open v2とMac版と同じzenzモデル (zenz-v3.2-small) を使います。shuntelligenceが候補を作り、zenzが候補を選び直します。zenzは設定で切れます。
 
 ## 配布物
 
@@ -11,9 +11,9 @@ Tuinazookey for Windowsは、macOSの日本語入力azooKey-Desktopの非公式�
 - `tuinazookey-host.exe`: 辞書・モデル・学習を持つ常駐の本体
 - `tuinazookey-update.exe`: 0.1.0から移るための更新の道具
 - `assets`: 変換モデル、辞書、表記ゆれ、ライセンス
-- `data`と文書: 同梱データ、`MANUAL.md`、`NOTICE-KanjiVG.txt`、`NOTICE-dictionaries.txt`、`LICENSE-shuntelligence-engine.txt`
+- `data`と文書: 同梱データ、`MANUAL.md`、`NOTICE-KanjiVG.txt`、`NOTICE-dictionaries.txt`、`LICENSE-shuntelligence-engine.txt`、`LICENSE-llama.cpp.txt`
 
-`assets`には`shuntelligence-open-S9.bin`、`shuntelligence-open-XS6.bin`、`kkc_lex_clean.bin`、`kkc_variants_clean.tsv`、`LICENSE.txt`が入ります。
+`assets`には`shuntelligence-open-S9.bin`、`shuntelligence-open-XS6.bin`、`kkc_lex_clean.bin`、`kkc_variants_clean.tsv`、`LICENSE.txt`、`zenz\ggml-model-Q5_K_M.gguf`が入ります。
 
 ## インストール
 
@@ -58,6 +58,8 @@ Releaseの本文に`<!-- 更新の確認`から`-->`までの行を書くと、�
 同梱するデータは次のとおりです。
 
 - shuntelligence Open v2のエンジンとモデル: MIT
+- zenz-v3.2-small (`zenz\ggml-model-Q5_K_M.gguf`、Keita Miwa (Miwa-Keita) 作): CC BY-SA 4.0、改変せず同梱
+- llama.cpp (b4846): MIT (`LICENSE-llama.cpp.txt`)
 - KanjiVGの手書きの字形: CC BY-SA 3.0
 - JMdictの英語の意味: CC BY-SA 4.0。類語は日本語WordNetとPrinceton WordNet
 - 日本郵便の郵便番号データ: 日本郵便は著作権を主張しない

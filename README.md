@@ -2,7 +2,7 @@
 
 Tuinazookey for Windowsは、macOSの日本語入力TuinazooKey (azooKey-Desktopの非公式フォーク)をTSFに移植したIMEです。Mac版とazooKeyの公式とは無関係の非公式版となります。
 
-変換エンジンはMac版のzenzに代えてshuntelligence Open v2を使います。AI機能 (いい感じ変換・言い換え・続きを書く)を有効化した場合、選んだ文を設定した外部API (OpenAI・OpenCode Go)に送信します。
+変換にはshuntelligence Open v2とMac版と同じzenzモデル (zenz-v3.2-small) を使います。shuntelligenceが候補を作り、zenzが候補を選び直します。zenzは設定の「AI変換 (zenz)」で切れます。AI機能 (いい感じ変換・言い換え・続きを書く)を有効化した場合、選んだ文を設定した外部APIまたはローカルLLMに送信します。
 
 ## 構造
 

@@ -6,6 +6,7 @@
 //!
 //! 文字列はエンジンの決まりどおりUTF-16で渡す。長さはすべてUTF-16の要素数。
 
+use std::collections::HashMap;
 use std::ffi::{c_char, c_int, c_void, CString};
 use std::path::Path;
 
@@ -211,6 +212,9 @@ pub struct Engine {
     _model: Mapped,
     _idx: Option<Mapped>,
     right_ctx: bool,
+    // user_add で足した語 (読み -> 表記)。zenz をユーザー辞書の語に当てないための判定に使う
+    user_words: HashMap<String, Vec<String>>,
+    user_max_len: usize,
 }
 
 unsafe impl Send for Engine {}
@@ -245,7 +249,7 @@ impl Engine {
         if e.is_null() {
             return Err("エンジンを開けない (辞書かモデルの形式が違う)".into());
         }
-        let mut eng = Engine { e, _lex: lexm, _model: modelm, _idx: idx, right_ctx: false };
+        let mut eng = Engine { e, _lex: lexm, _model: modelm, _idx: idx, right_ctx: false, user_words: HashMap::new(), user_max_len: 0 };
         unsafe {
             // 索引が無かった・古かった時は書き直す (次に開くアプリから速くなる)
             if let Some(p) = index_cache {
@@ -495,6 +499,8 @@ impl Engine {
 
     pub fn user_clear(&mut self) {
         unsafe { kkc_user_clear(self.e) }
+        self.user_words.clear();
+        self.user_max_len = 0;
     }
 
     /// 語を足す。品詞とコストは辞書にある代表語 (like_r, like_s) から写す。足せたらtrue。
@@ -503,7 +509,7 @@ impl Engine {
         let s = utf16(surface);
         let tr = utf16(like_r);
         let ts = utf16(like_s);
-        unsafe {
+        let ok = unsafe {
             kkc_user_add_like2(
                 self.e,
                 r.as_ptr(),
@@ -517,7 +523,41 @@ impl Engine {
                 bonus,
                 whole_only as c_int,
             ) != 0
+        };
+        if ok {
+            self.user_words.entry(reading.to_string()).or_default().push(surface.to_string());
+            self.user_max_len = self.user_max_len.max(reading.chars().count());
         }
+        ok
+    }
+
+    /// 読み・表記の語が、user_add で足した語 (ユーザー辞書) に当たるか。
+    /// 読み全体が一致する語のほか、文節の一部に現れる登録語も見る。
+    pub fn is_user_word(&self, reading: &str, surface: &str) -> bool {
+        if self.user_words.is_empty() || reading.is_empty() || surface.is_empty() {
+            return false;
+        }
+        if let Some(v) = self.user_words.get(reading) {
+            if v.iter().any(|s| s == surface) {
+                return true;
+            }
+        }
+        if self.user_max_len < 2 {
+            return false;
+        }
+        let ch: Vec<char> = reading.chars().collect();
+        let max = self.user_max_len.min(ch.len());
+        for len in 2..=max {
+            for start in 0..=ch.len() - len {
+                let sub: String = ch[start..start + len].iter().collect();
+                if let Some(v) = self.user_words.get(&sub) {
+                    if v.iter().any(|s| !s.is_empty() && surface.contains(s.as_str())) {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
     }
 }
 

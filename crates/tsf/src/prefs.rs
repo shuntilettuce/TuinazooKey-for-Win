@@ -160,12 +160,19 @@ const TABS: &[Tab] = &[
                 icon: '\u{E945}',
                 name: "いい感じ変換",
                 rows: &[
-                    r("いい感じ変換", Ctl::Popup { key: "ai_backend", def: "off", opts: &[("オフ", "off"), ("OpenAI API", "openai"), ("OpenCode Go", "opencode_go")] }),
+                    r("いい感じ変換", Ctl::Popup { key: "ai_backend", def: "off", opts: &[("オフ", "off"), ("OpenAI API", "openai"), ("OpenCode Go", "opencode_go"), ("ローカルLLM", "local"), ("OpenAI互換 (その他)", "compatible")] }),
                     r("ショートカット", Ctl::Shortcut { text: "Ctrl+S" }),
                     api("APIキー", Ctl::Field { key: "ai_key", hint: "例:sk-xxxxxxxxxxx", def: "", secret: true }),
                     api("モデル名", Ctl::Field { key: "ai_model", hint: "例: gpt-4o-mini", def: "", secret: false }),
                     api("推論の強さ", Ctl::Popup { key: "ai_effort", def: "", opts: crate::ai::EFFORTS }),
-                    api("エンドポイント", Ctl::Field { key: "ai_endpoint", hint: "", def: crate::ai::DEFAULT_ENDPOINT, secret: false }),
+                    api("エンドポイント", Ctl::Field { key: "ai_endpoint", hint: "例:https://openrouter.ai/api/v1/chat/completions", def: crate::ai::DEFAULT_ENDPOINT, secret: false }),
+                    Row {
+                        label: "ローカルLLMはOllama（既定:http://localhost:11434/v1/chat/completions）、LM Studio（http://localhost:1234/v1/chat/completions）、llama-server（http://localhost:8080/v1/chat/completions）につなぎます。APIキーは空欄のまま使えます。モデル名はOllamaで必要、llama-serverでは空欄でも使えます。",
+                        ctl: Ctl::Note,
+                        indent: false,
+                        dep: None,
+                        when: Some(("ai_backend", "local")),
+                    },
                     api("", Ctl::AiTest),
                 ],
             },
@@ -191,6 +198,8 @@ const TABS: &[Tab] = &[
                 rows: &[
                     t("ライブ変換を有効化", "live", true),
                     t("予測変換を有効化", "prediction", true),
+                    t("AI変換 (zenz)", "zenz", true),
+                    Row { label: "AI変換の推論回数", ctl: Ctl::Popup { key: "zenz_limit", def: "5", opts: &[("1", "1"), ("2", "2"), ("3", "3"), ("5", "5"), ("10", "10")] }, indent: false, dep: None, when: Some(("zenz", "!0")) },
                     r("変換プロフィール", Ctl::Field { key: "profile", hint: "例：田中太郎/高校生", def: "", secret: false }),
                     note("shuntelligenceはあなたのプロフィールを文脈として考慮した変換ができます。名前や仕事、趣味などを入力すると、それに合わせた変換が出やすくなります。（実験的な機能のため、精度が不十分な場合があります）"),
                 ],
@@ -380,7 +389,7 @@ const TABS: &[Tab] = &[
                 name: "変換エンジン（shuntelligence）",
                 rows: &[
                     r("変換モデル", Ctl::Popup { key: "model", def: "standard", opts: MODEL_OPTS }),
-                    note("Mac版のZenzaiの代わりに、Windows版はshuntelligence Open v2で変換します。軽いモデルにすると、入力中のもたつきが改善されることがあります。"),
+                    note("変換にはshuntelligence Open v2を使い、AI変換(zenz)がオンの時はzenz-v3.2-smallで候補を選び直します。軽いモデルにすると、入力中のもたつきが改善されることがあります。"),
                     r("誤字訂正", Ctl::Popup { key: "typo_fix", def: "1", opts: &[("オフ", "0"), ("候補", "1"), ("置換", "2")] }),
                     note("候補：打ち間違いを直した語を「もしかして」の候補に出します。置換：ライブ変換と変換の結果を直した形にします。"),
                     t("英字の打ち分け", "latin", false),
@@ -843,7 +852,15 @@ fn paint_with(st: &mut Prefs, f: &Fonts, pen: &Pen, vw: f32, vh: f32) {
                 Ctl::Field { key, hint, def, secret } => {
                     pen.text(row.label, &f.label, tx + if secret { 10.0 } else { 0.0 }, mid - 9.5, 200.0, ink);
                     let v = crate::settings::get(key).filter(|v| !v.is_empty()).unwrap_or_else(|| if def.is_empty() { String::new() } else { crate::ai::default_of(key).to_string() });
-                    let hint = if key == "ai_model" { if crate::settings::get("ai_backend").as_deref() == Some("opencode_go") { "例：deepseek-v4.1-flash" } else { hint } } else { hint };
+                    let backend = crate::settings::get("ai_backend").unwrap_or_default();
+                    let hint = match (key, backend.as_str()) {
+                        ("ai_key", "local") => "空欄可（ローカルLLMでは不要）",
+                        ("ai_model", "opencode_go") => "例：deepseek-v4.1-flash",
+                        ("ai_model", "local") => "例:gemma4:e4b-it-qat（Ollamaは必須。llama-serverは空でも可）",
+                        ("ai_model", "compatible") => "例:gpt-4o-mini",
+                        ("ai_endpoint", "local") => "既定はOllama。LM Studioはhttp://localhost:1234/v1/chat/completions、llama-serverはhttp://localhost:8080/v1/chat/completions",
+                        _ => hint,
+                    };
                     let area = rect(lx + 200.0, mid - 12.0, rx, mid + 12.0);
                     if st.editing.map(|(_, k)| k != key).unwrap_or(true) {
                         let (shown_v, c) = if v.is_empty() { (hint.to_string(), 0xb0b0b0) } else if secret { ("●".repeat(v.chars().count().min(10)), INK) } else { (v.clone(), INK) };

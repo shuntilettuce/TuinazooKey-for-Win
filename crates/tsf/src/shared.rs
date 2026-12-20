@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use tzk_core::data::Data;
 use tzk_core::romaji::Table;
 use tzk_core::store::{self, History, UserWord};
-use tzk_core::{Config, Engine};
+use tzk_core::{Config, Engine, Zenz};
 
 pub fn dll_dir() -> PathBuf {
     PathBuf::from(crate::dll_path()).parent().map(|p| p.to_path_buf()).unwrap_or_default()
@@ -211,6 +211,78 @@ pub fn reload_engine() {
     warm_up();
 }
 
+// ------------------------------------------------------------------ zenz (AI変換)
+
+// Zenz は単一スレッドで使う前提なので、Mutex の中で1つだけ持つ。
+struct ZenzWrap(Zenz);
+unsafe impl Send for ZenzWrap {}
+
+enum ZenzSlot {
+    Idle,
+    Ready(ZenzWrap),
+    Failed,
+}
+
+static ZENZ: Mutex<ZenzSlot> = Mutex::new(ZenzSlot::Idle);
+
+/// zenz のモデルの置き場所 (`assets/zenz/ggml-model-Q5_K_M.gguf`)。
+pub fn zenz_path() -> PathBuf {
+    bundle_dir("assets").join("zenz").join("ggml-model-Q5_K_M.gguf")
+}
+
+fn zenz_threads() -> i32 {
+    std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .clamp(1, 8) as i32
+}
+
+/// 本体の側: zenz を使う。まだなら初めて使う時に開き、開けない時はこのプロセスでは
+/// 二度と試さない (log は1回だけ)。enabled が false なら開かずに None を渡す。
+pub fn with_zenz<R>(enabled: bool, f: impl FnOnce(Option<&mut Zenz>) -> R) -> R {
+    if !enabled {
+        return f(None);
+    }
+    let mut g = ZENZ.lock().unwrap_or_else(|p| p.into_inner());
+    match &mut *g {
+        ZenzSlot::Failed => f(None),
+        ZenzSlot::Ready(z) => f(Some(&mut z.0)),
+        ZenzSlot::Idle => {
+            let path = zenz_path();
+            if !path.is_file() {
+                log(&format!("zenz: model missing: {}", path.display()));
+                *g = ZenzSlot::Failed;
+                return f(None);
+            }
+            let t = std::time::Instant::now();
+            match Zenz::open(&path, zenz_threads()) {
+                Ok(z) => {
+                    log(&format!("zenz ready in {:?}", t.elapsed()));
+                    *g = ZenzSlot::Ready(ZenzWrap(z));
+                    match &mut *g {
+                        ZenzSlot::Ready(z) => f(Some(&mut z.0)),
+                        _ => unreachable!(),
+                    }
+                }
+                Err(err) => {
+                    log(&format!("zenz open failed: {err}"));
+                    *g = ZenzSlot::Failed;
+                    f(None)
+                }
+            }
+        }
+    }
+}
+
+pub fn unload_zenz() {
+    if let Ok(mut g) = ZENZ.lock() {
+        if matches!(*g, ZenzSlot::Ready(_) | ZenzSlot::Failed) {
+            *g = ZenzSlot::Idle;
+            log("zenz unloaded (host is back)");
+        }
+    }
+}
+
 // ------------------------------------------------------------------ データ・学習・設定
 
 pub fn data() -> &'static Data {
@@ -307,6 +379,8 @@ pub fn config() -> Config {
     c.show_synonyms = bool_of("show_synonyms", false);
     c.group_cands = bool_of("group_cands", false);
     c.space2 = c.punct_commit && bool_of("space2", false);
+    c.zenz = bool_of("zenz", true);
+    c.zenz_limit = int_of("zenz_limit", 5).clamp(1, 10) as usize;
     // 配信モード: 学習せず、学習した候補と予測を出さない
     if bool_of("stream_mode", false) {
         c.learn = false;

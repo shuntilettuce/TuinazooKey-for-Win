@@ -73,6 +73,7 @@ impl Session {
                 if self.warmed {
                     self.warmed = false;
                     shared::unload_engine();
+                    shared::unload_zenz();
                 }
                 self.remote = Some(c);
                 self.cache = State { empty: true, ..Default::default() };
@@ -148,8 +149,10 @@ impl Session {
         let local = &mut self.local;
         let user = shared::user_words_cached();
         shared::with_engine(|engine| {
-            let mut svc = Services { engine, data, hist: &mut hist, table: &table, cfg: &cfg, user: &user, left, right, typed: None };
-            f(local, &mut svc)
+            shared::with_zenz(cfg.zenz && engine.is_some(), |zenz| {
+                let mut svc = Services { engine, data, hist: &mut hist, table: &table, cfg: &cfg, user: &user, left, right, typed: None, zenz };
+                f(local, &mut svc)
+            })
         })
     }
 
