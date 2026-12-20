@@ -485,7 +485,8 @@ mod tests {
     /// ローカルLLM (Ollama) に実際につなぐ。TZK_LOCAL_MODEL にモデル名を入れて --ignored で走らせる
     fn live_local_endpoint() {
         let model = std::env::var("TZK_LOCAL_MODEL").unwrap_or_else(|_| "gemma4:12b".into());
-        let c = Conf { key: String::new(), model, effort: String::new(), endpoint: LOCAL_ENDPOINT.into(), local: true };
+        let endpoint = std::env::var("TZK_LOCAL_ENDPOINT").unwrap_or_else(|_| LOCAL_ENDPOINT.into());
+        let c = Conf { key: String::new(), model, effort: String::new(), endpoint, local: true };
         for (left, reading) in [("", "きょうはいいてんきですね"), ("医者で", "はをぬいた"), ("", "ついなちゃんはおにのこ")] {
             let (sys, user) = convert_prompt(left, reading);
             let t = std::time::Instant::now();
@@ -500,7 +501,8 @@ mod tests {
     /// ローカルLLMでAI機能を全部試す (接続テスト・言い換え・続き)。--ignored で走らせる
     fn live_local_all_features() {
         let model = std::env::var("TZK_LOCAL_MODEL").unwrap_or_else(|_| "gemma4:12b".into());
-        let c = Conf { key: String::new(), model, effort: String::new(), endpoint: LOCAL_ENDPOINT.into(), local: true };
+        let endpoint = std::env::var("TZK_LOCAL_ENDPOINT").unwrap_or_else(|_| LOCAL_ENDPOINT.into());
+        let c = Conf { key: String::new(), model, effort: String::new(), endpoint, local: true };
         let run = |label: &str, sys: &str, user: &str| {
             let t = std::time::Instant::now();
             let r = ask_blocking(&c, sys, user);
