@@ -198,8 +198,6 @@ const TABS: &[Tab] = &[
                 rows: &[
                     t("ライブ変換を有効化", "live", true),
                     t("予測変換を有効化", "prediction", true),
-                    t("AI変換 (zenz)", "zenz", true),
-                    Row { label: "AI変換の推論回数", ctl: Ctl::Popup { key: "zenz_limit", def: "5", opts: &[("1", "1"), ("2", "2"), ("3", "3"), ("5", "5"), ("10", "10")] }, indent: false, dep: None, when: Some(("zenz", "!0")) },
                     r("変換プロフィール", Ctl::Field { key: "profile", hint: "例：田中太郎/高校生", def: "", secret: false }),
                     note("shuntelligenceはあなたのプロフィールを文脈として考慮した変換ができます。名前や仕事、趣味などを入力すると、それに合わせた変換が出やすくなります。（実験的な機能のため、精度が不十分な場合があります）"),
                 ],
@@ -390,6 +388,8 @@ const TABS: &[Tab] = &[
                 rows: &[
                     r("変換モデル", Ctl::Popup { key: "model", def: "standard", opts: MODEL_OPTS }),
                     note("変換にはshuntelligence Open v2を使い、AI変換(zenz)がオンの時はzenz-v3.2-smallで候補を選び直します。軽いモデルにすると、入力中のもたつきが改善されることがあります。"),
+                    t("AI変換 (zenz)", "zenz", true),
+                    Row { label: "AI変換の推論回数", ctl: Ctl::Popup { key: "zenz_limit", def: "5", opts: &[("1", "1"), ("2", "2"), ("3", "3"), ("5", "5"), ("10", "10")] }, indent: false, dep: None, when: Some(("zenz", "!0")) },
                     r("誤字訂正", Ctl::Popup { key: "typo_fix", def: "1", opts: &[("オフ", "0"), ("候補", "1"), ("置換", "2")] }),
                     note("候補：打ち間違いを直した語を「もしかして」の候補に出します。置換：ライブ変換と変換の結果を直した形にします。"),
                     t("英字の打ち分け", "latin", false),
