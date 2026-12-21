@@ -206,13 +206,42 @@ pub fn spawn_prefs() -> bool {
     unsafe {
         let _ = windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(windows::Win32::UI::WindowsAndMessaging::ASFW_ANY);
     }
-    spawn_host_with(" --prefs")
+    // 更新の後も、開いたままのアプリは前の版のDLLを持ち続ける。DLLの隣の本体で開くと前の版の設定が出るので、
+    // 登録されている (いま入っている) 版のDLLの隣の本体で開く
+    let dir = installed_dll_dir().unwrap_or_else(crate::shared::dll_dir);
+    spawn_exe_in(&dir, " --prefs")
+}
+
+/// 登録されている64bitのDLLのフォルダ (いま入っている版)。利用者ごとの登録を先に、無ければ全体の登録を見る。
+fn installed_dll_dir() -> Option<std::path::PathBuf> {
+    use windows::Win32::System::Registry::*;
+    let key: HSTRING = format!(r"Software\Classes\CLSID\{}\InprocServer32", crate::CLSID_STR).into();
+    for root in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
+        let mut buf = vec![0u16; 1024];
+        let mut n = (buf.len() * 2) as u32;
+        // 32bitのアプリからも64bitの登録を見る
+        let r = unsafe { RegGetValueW(root, &key, PCWSTR::null(), RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY, None, Some(buf.as_mut_ptr() as *mut _), Some(&mut n)) };
+        if r.is_ok() {
+            let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+            let p = std::path::PathBuf::from(String::from_utf16_lossy(&buf[..len]));
+            if let Some(d) = p.parent() {
+                if d.join("tuinazookey-host.exe").exists() {
+                    return Some(d.to_path_buf());
+                }
+            }
+        }
+    }
+    None
 }
 
 fn spawn_host_with(args: &str) -> bool {
-    let exe = crate::shared::dll_dir().join("tuinazookey-host.exe");
+    spawn_exe_in(&crate::shared::dll_dir(), args)
+}
+
+fn spawn_exe_in(dir: &std::path::Path, args: &str) -> bool {
+    let exe = dir.join("tuinazookey-host.exe");
     // 32bitのDLLはx86の中にいるので、一つ上も見る
-    let exe = if exe.exists() { exe } else { crate::shared::dll_dir().parent().map(|p| p.join("tuinazookey-host.exe")).unwrap_or(exe) };
+    let exe = if exe.exists() { exe } else { dir.parent().map(|p| p.join("tuinazookey-host.exe")).unwrap_or(exe) };
     if !exe.exists() {
         return false;
     }

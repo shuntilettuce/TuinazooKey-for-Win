@@ -68,7 +68,7 @@ use windows::Win32::UI::TextServices::*;
 
 pub const CLSID_TZK: GUID = GUID::from_u128(0xB3B0E2B4_6C2A_4B2E_9C6E_2B0F2E4D7A11);
 pub const GUID_PROFILE: GUID = GUID::from_u128(0x9E3A2F11_7C4B_4D2A_8E61_5D0B3C7A9F22);
-const CLSID_STR: &str = "{B3B0E2B4-6C2A-4B2E-9C6E-2B0F2E4D7A11}";
+pub(crate) const CLSID_STR: &str = "{B3B0E2B4-6C2A-4B2E-9C6E-2B0F2E4D7A11}";
 const LANGID_JA: u16 = 0x0411;
 const NAME: &str = "Tuinazookey";
 
@@ -341,6 +341,7 @@ pub unsafe extern "system" fn TzkTestSetting(key: *const u16, value: *const u16)
             "notes" => notes::test_set(&rest.join(" ").replace("\\\\n", "\\r\\n")),
             "charcode" => charinfo::test_show(rest.join(" ")),
             "update-demo" => updatedlg::demo(),
+            "prefs" => settings::toggle(),
             "dict-add" => dictui::test_add(rest.first().copied().unwrap_or(""), rest.get(1).copied().unwrap_or(""), num(2)),
             "dict-filter" => dictui::test_filter(rest.first().copied().unwrap_or("")),
             "dict-manage" => dictui::test_manage(),
