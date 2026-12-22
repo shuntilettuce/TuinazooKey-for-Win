@@ -30,7 +30,7 @@ Tuinazookey for Windowsは、macOSの日本語IME"TuinazooKey"の非公式Window
 | `data/tuinazookey_gousei.tsv` (ジャンル辞書の合成音声、1,130語) | 本家TuinazooKeyの合成音声辞書。合成音声辞書プロジェクト、©【鬼っ子ハンターついなちゃん】プロジェクト。Special thanks：Apple-cat 様。単語募集ページ：https://kisaragi-an.com/gousei-jisho.html | 単語データはCC BY 4.0 (クレジット表記：合成音声辞書プロジェクト)、ライセンス本文は https://creativecommons.org/licenses/by/4.0/deed.ja 。Windows版では変更していません。収録したキャラクター名・ソフトウェア名・製品名などは各権利者の商標または登録商標です。権利表記は単語募集ページのとおりで、全文を`NOTICE-gousei.txt`に転記しています |
 | `data/tuinazookey_tuina.tsv`・`data/tuinazookey_housoushi.tsv`・`data/tuinazookey_anthropology.tsv` (ジャンル辞書のついなちゃん・方相氏／追儺式／節分・文化人類学) | 本家TuinazooKeyのジャンル辞書 | 作者の許可による。ついなちゃん辞書のキャラクターに関わる語は、上のとおりMITの対象外です |
 | `data/tuinazookey_postal.tsv` (郵便番号) | 本家TuinazooKeyより。元は日本郵便の郵便番号データ (https://www.post.japanpost.jp/zipcode/download.html) | 日本郵便は郵便番号データの著作権を主張しないとしています |
-| `crates/core/data/romaji_tables.tsv`・`data/tuinazookey_tips*.txt`・`data/tuinazookey_kaomoji.tsv`・`data/tuinazookey_letters.tsv`・`data/tuinazookey_proofread.tsv`・`data/tuinazookey_variants.tsv`・`crates/tsf/res` (ローマ字の表・こつ・顔文字・英字・校正・異体字の表・アイコンと絵) | 本家TuinazooKey (作者の許可を得て使用) | TuinazooKeyプロジェクトの変更部分としてMIT License。キャラクター・マークは上のとおりMITの対象外 |
+| `crates/core/data/romaji_tables.tsv`・`crates/core/data/tuinazik_pack.tsv`・`data/tuinazookey_tips*.txt`・`data/tuinazookey_kaomoji.tsv`・`data/tuinazookey_letters.tsv`・`data/tuinazookey_proofread.tsv`・`data/tuinazookey_variants.tsv`・`crates/tsf/res` (ローマ字の表・こつ・顔文字・英字・校正・異体字の表・アイコンと絵) | 本家TuinazooKey (作者の許可を得て使用) | TuinazooKeyプロジェクトの変更部分としてMIT License。キャラクター・マークは上のとおりMITの対象外 |
 | Rustのクレート`windows`ほか (windows-rs) | Microsoft | MIT (`NOTICE-third-party.txt`) |
 
 

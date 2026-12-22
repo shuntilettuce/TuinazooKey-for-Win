@@ -321,8 +321,8 @@ const TABS: &[Tab] = &[
                     note("TuinazooKey専用の打鍵方式TUINAZIK（ついな式AZIK）が内蔵されています。標準ローマ字のまま打てる部分も多く、覚えると速く打てます。"),
                     r("", Ctl::Buttons { labels: &[("TUINAZIKに切り替える", A_TUINAZIK)] }),
                     t("TUINAZIK入門パック", "tuinazik_pack", false),
-                    pack_note("特殊拡張346件を今の打鍵方式に追加", "normal"),
-                    pack_note("今の打鍵方式のまま、TUINAZIKの特殊拡張だけ追加で使えます。例：b'でばい、c'でかい、h;ではん。今の表の綴りとぶつかる物は自動で外します。", "normal"),
+                    pack_note("特殊拡張356件を今の打鍵方式に追加", "normal"),
+                    pack_note("今の打鍵方式のまま、TUINAZIKの特殊拡張だけ追加で使えます。例：ktでこと、jbでじぶん、@nでなるほど、h;で本当。今の表の綴りとぶつかる物は自動で外します。", "normal"),
                     pack_note("TUINAZIKには特殊拡張が元々全部入っているので、入門パックの追加はありません。", "tuinazik"),
                     pack_note("この打鍵方式では入門パックは効きません", "off"),
                     pack_note("ACTはDvorak前提で競合が多く、かな入力ではローマ字短縮の意味が無いため", "off"),
@@ -1159,7 +1159,7 @@ fn action(id: u32) {
             if pairs.is_empty() {
                 status("この打鍵方式では入門パックは効きません");
             } else {
-                let mut body = format!("# TUINAZIK入門パック 変換リスト（{}件）\n# 綴り\t仮名\n", pairs.len());
+                let mut body = format!("# TUINAZIK入門パック 変換リスト（{}件）\n# 綴り\t出力\n", pairs.len());
                 for (k, v) in &pairs {
                     body.push_str(&format!("{k}\t{v}\n"));
                 }

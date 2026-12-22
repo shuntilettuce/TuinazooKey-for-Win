@@ -4,7 +4,19 @@ set live 0
 set tuinazik_pack 1
 type h;
 wait 300
-expect はん
+expect 本当
+key ESC
+key ESC
+clear
+type tst
+wait 300
+expect として
+key ESC
+key ESC
+clear
+type dr
+wait 300
+expect である
 key ESC
 key ESC
 clear

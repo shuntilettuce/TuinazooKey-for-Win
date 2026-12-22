@@ -451,7 +451,7 @@ pub fn table() -> Arc<Table> {
     t
 }
 
-/// 今の打鍵方式に TUINAZIK入門パックで足される綴りと仮名。
+/// 今の打鍵方式に TUINAZIK入門パックで足される綴りと出力。
 pub fn tuinazik_pack_pairs() -> Vec<(String, String)> {
     let name = table_name();
     if !tzk_core::romaji::tuinazik_pack_applies(&name) {

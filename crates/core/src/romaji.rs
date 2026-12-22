@@ -402,37 +402,16 @@ impl Romaji {
     }
 }
 
-/// TUINAZIK入門パックで足す特殊拡張。
-/// TUINAZIKの表にあり、標準のローマ字表と異なり、かつ AZIK の表に同じ規則 (標準と違う割り当て) が無い項目。
-/// (AZIK に無い項目 340件と、AZIK が標準のままの項目 6件の計346件)
+/// TUINAZIK入門パックで足す特殊拡張 (本家2.797の356件)。
+/// 本家の本体に埋まっている一覧を `tuinazik_pack.tsv` に取り出して、そのまま使う。
 pub fn tuinazik_pack() -> &'static [(String, String)] {
     static PACK: OnceLock<Vec<(String, String)>> = OnceLock::new();
     PACK.get_or_init(|| {
-        let tables = bundled_tables();
-        let find = |name: &str| -> HashMap<String, String> {
-            tables
-                .iter()
-                .find(|(n, _)| n == name)
-                .map(|(_, p)| p.iter().cloned().collect())
-                .unwrap_or_default()
-        };
-        let az = find("azik");
-        let std = Table::standard();
-        let tu = tables.iter().find(|(n, _)| n == "tuinazik").map(|(_, p)| p.as_slice()).unwrap_or(&[]);
-        let mut out = Vec::new();
-        for (k, v) in tu {
-            if std.map.get(k).map(|x| x == v).unwrap_or(false) {
-                continue;
-            }
-            if let Some(av) = az.get(k) {
-                let az_is_standard = std.map.get(k).map(|x| x == av).unwrap_or(false);
-                if !az_is_standard {
-                    continue;
-                }
-            }
-            out.push((k.clone(), v.clone()));
-        }
-        out
+        include_str!("../data/tuinazik_pack.tsv")
+            .lines()
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+            .filter_map(|l| l.split_once('\t').map(|(k, v)| (k.to_string(), v.to_string())))
+            .collect()
     })
 }
 
@@ -543,7 +522,11 @@ mod tests {
 
     #[test]
     fn tuinazik_pack_special_extensions() {
-        assert_eq!(tuinazik_pack().len(), 346);
+        let pack = tuinazik_pack();
+        assert_eq!(pack.len(), 356);
+        assert!(pack.iter().any(|(k, v)| k == "dr" && v == "である"));
+        assert!(pack.iter().any(|(k, v)| k == "tst" && v == "として"));
+        assert!(!pack.iter().any(|(k, _)| k == "tg"));
         assert!(tuinazik_pack_applies("standard"));
         assert!(!tuinazik_pack_applies("tuinazik"));
         assert!(!tuinazik_pack_applies("act"));
@@ -551,22 +534,40 @@ mod tests {
         assert!(!tuinazik_pack_applies("kana_us"));
         let mut t = Table::standard();
         t.add_tuinazik_pack();
-        assert_eq!(run(&t, "b'"), "ばい");
-        assert_eq!(run(&t, "c'"), "かい");
-        assert_eq!(run(&t, "h;"), "はん");
-        // 標準の綴りとぶつかる単打の拡張は足さない
-        assert_eq!(run(&t, "k"), "k");
-        assert_eq!(run(&t, "ka"), "か");
+        assert_eq!(run(&t, "kt"), "こと");
+        assert_eq!(run(&t, "jb"), "じぶん");
+        assert_eq!(run(&t, "@n"), "なるほど");
+        assert_eq!(run(&t, "dr"), "である");
+        assert_eq!(run(&t, "tst"), "として");
+        assert_eq!(run(&t, "h;"), "本当");
+        // 標準の綴りとぶつかる物 (xt は xtu とぶつかる) は足さない
+        assert_eq!(run(&t, "xtu"), "っ");
+        assert_eq!(run(&t, "cha"), "ちゃ");
     }
 
     #[test]
     fn tuinazik_pack_skips_conflicts() {
         // 同じ綴りがある物と、今の綴りの途中までと同じ物は足さない
-        let mut t = Table::from_pairs(&[("b".into(), "ぶ".into()), ("h;".into(), "テスト".into())]);
+        let mut t = Table::from_pairs(&[("h;".into(), "テスト".into()), ("k".into(), "か".into())]);
         t.add_tuinazik_pack();
-        assert_eq!(run(&t, "b"), "ぶ");
         assert_eq!(run(&t, "h;"), "テスト");
-        assert_eq!(run(&t, "b'"), "ぶ'");
+        assert!(t.map.get("kt").is_none());
+        assert_eq!(run(&t, "k"), "か");
+        assert_eq!(run(&t, "tst"), "として");
+    }
+
+    #[test]
+    fn tuinazik_table_has_extensions() {
+        // 本家2.797の本体に入っているTUINAZIKの表
+        let t = named("tuinazik");
+        assert_eq!(run(&t, "kt"), "こと");
+        assert_eq!(run(&t, "jb"), "じぶん");
+        assert_eq!(run(&t, "h;"), "本当");
+        assert_eq!(run(&t, "tst"), "として");
+        assert_eq!(run(&t, "dr"), "である");
+        assert_eq!(run(&t, ";"), "っ");
+        assert_eq!(run(&t, "@;"), "いたしました");
+        assert_eq!(run(&t, "kz"), "かん");
     }
 
     #[test]

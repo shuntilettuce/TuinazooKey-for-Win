@@ -1,0 +1,53 @@
+# TUINAZIK本体 (本家2.797): 内蔵のTUINAZIK表で特殊拡張が打てる
+wait 1200
+set live 0
+set table! tuinazik
+wait 500
+type kt
+wait 300
+expect こと
+key ESC
+key ESC
+clear
+type jb
+wait 300
+expect じぶん
+key ESC
+key ESC
+clear
+type h;
+wait 300
+expect 本当
+key ESC
+key ESC
+clear
+type tst
+wait 300
+expect として
+key ESC
+key ESC
+clear
+type dr
+wait 300
+expect である
+key ESC
+key ESC
+clear
+type ;
+wait 300
+expect っ
+key ESC
+key ESC
+clear
+type @;
+wait 300
+expect いたしました
+key ESC
+key ESC
+clear
+type kz
+wait 300
+expect かん
+key ESC
+key ESC
+clear
