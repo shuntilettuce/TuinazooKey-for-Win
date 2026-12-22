@@ -8,7 +8,7 @@ set tool! maki-tool 2
 wait 5
 type a
 wait 250
-expect 天気あ
+expect てんきあ
 wait 100
 key ESC
 wait 100

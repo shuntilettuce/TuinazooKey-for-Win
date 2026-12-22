@@ -23,7 +23,7 @@ clear
 set tuinazik_pack 0
 type h;
 wait 300
-expect h;
+expect h；
 key ESC
 key ESC
 clear

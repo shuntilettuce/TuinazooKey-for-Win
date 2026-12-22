@@ -1,0 +1,735 @@
+tuinazik	0	kt	|k|1	|こと|1
+tuinazik	0	kz	|k|1	|かん|1
+tuinazik	0	h;	|h|1	|本当|1
+tuinazik	0	;	|っ|1
+tuinazik	0	cu	|c|1	|ちゅ|1
+tuinazik	0	la	|l|1	|ぁ|1
+tuinazik	0	lwa	|l|1	|ぇい|1	|ぇいあ|1
+tuinazik	0	ka	|k|1	|か|1
+tuinazik	0	@;	|＠|1	|いたしました|1
+tuinazik	0	q	|ん|1
+tuinazik	0	tf	|t|1	|……|1
+tuinazik	0	z/	|z|1	|……|1
+tuinazik	0	n'	|n|1	|n’|1
+tuinazik	0	@p	|＠|1	|いたします|1
+tuinazik	0	@d	|＠|1	|＠d|1
+tuinazik	0	@t	|＠|1	|＠t|1
+tuinazik	0	@y	|＠|1	|＠y|1
+tuinazik	0	@n	|＠|1	|＠n|1
+tuinazik	0	@]	|＠|1	|いただきました|1
+tuinazik	0	@:	|＠|1	|いただきまして|1
+tuinazik	0	@[	|＠|1	|いただきます|1
+tuinazik	0	@1	|＠|1	|この|1
+tuinazik	0	@2	|＠|1	|その|1
+tuinazik	0	@9	|＠|1	|こちら|1
+tuinazik	0	@~	|＠|1	|あちら|1
+tuinazik	0	@-	|＠|1	|あちら|1
+tuinazik	0	@^	|＠|1	|どちら|1
+tuinazik	0	nn	|n|1	|ん|1
+tuinazik	0	d/e	|d|1	|では|1	|ではえ|1
+tuinazik	0	dye	|d|1	|でぃ|1	|でぃえ|1
+tuinazik	0	dyw	|d|1	|でぃ|1	|でぃw|1
+tuinazik	0	dyd	|d|1	|でぃ|1	|でぃd|1
+tuinazik	0	d/a	|d|1	|では|1	|ではあ|1
+tuinazik	0	dya	|d|1	|でぃ|1	|でぃあ|1
+tuinazik	0	d/q	|d|1	|では|1	|ではん|1
+tuinazik	0	dyq	|d|1	|でぃ|1	|でぃん|1
+tuinazik	0	d/z	|d|1	|では|1	|ではz|1
+tuinazik	0	dyn	|d|1	|でぃ|1	|でぃn|1
+tuinazik	0	dyz	|d|1	|でぃ|1	|でぃz|1
+tuinazik	0	dyu	|d|1	|でぃ|1	|でぃう|1
+tuinazik	0	dyh	|d|1	|でぃ|1	|でぃh|1
+tuinazik	0	d/j	|d|1	|では|1	|ではj|1
+tuinazik	0	dyj	|d|1	|でぃ|1	|でぃj|1
+tuinazik	0	d/o	|d|1	|では|1	|ではお|1
+tuinazik	0	dyo	|d|1	|でぃ|1	|でぃお|1
+tuinazik	0	d/@	|d|1	|では|1	|では＠|1
+tuinazik	0	dy@	|d|1	|でぃ|1	|でぃ＠|1
+tuinazik	0	d/p	|d|1	|では|1	|ではp|1
+tuinazik	0	dyg	|d|1	|でぃ|1	|でぃg|1
+tuinazik	0	dyp	|d|1	|でぃ|1	|でぃp|1
+tuinazik	0	d/l	|d|1	|では|1	|ではl|1
+tuinazik	0	dyl	|d|1	|でぃ|1	|でぃl|1
+tuinazik	0	d/i	|d|1	|では|1	|ではい|1
+tuinazik	0	d/u	|d|1	|では|1	|ではう|1
+tuinazik	0	d/h	|d|1	|では|1	|ではh|1
+tuinazik	0	@;<bs>	|＠|1	|いたしました|1	|いたしまし|1
+tuinazik	0	@;<bs>a	|＠|1	|いたしました|1	|いたしまし|1	|いたしましあ|1
+tuinazik	0	@p<bs>	|＠|1	|いたします|1	|いたしま|1
+tuinazik	0	@p<bs>a	|＠|1	|いたします|1	|いたしま|1	|いたしまあ|1
+tuinazik	0	@]<bs>	|＠|1	|いただきました|1	|いただきまし|1
+tuinazik	0	@]<bs>a	|＠|1	|いただきました|1	|いただきまし|1	|いただきましあ|1
+tuinazik	0	@:<bs>	|＠|1	|いただきまして|1	|いただきまし|1
+tuinazik	0	@:<bs>a	|＠|1	|いただきまして|1	|いただきまし|1	|いただきましあ|1
+tuinazik	0	@[<bs>	|＠|1	|いただきます|1	|いただきま|1
+tuinazik	0	@[<bs>a	|＠|1	|いただきます|1	|いただきま|1	|いただきまあ|1
+tuinazik	0	lw<bs>	|l|1	|ぇい|1	|ぇ|1
+tuinazik	0	lw<bs>a	|l|1	|ぇい|1	|ぇ|1	|ぇあ|1
+tuinazik	0	d/e<bs>	|d|1	|では|1	|ではえ|1	|では|1
+tuinazik	0	d/e<bs>a	|d|1	|では|1	|ではえ|1	|では|1	|ではあ|1
+tuinazik	0	dye<bs>	|d|1	|でぃ|1	|でぃえ|1	|でぃ|1
+tuinazik	0	dye<bs>a	|d|1	|でぃ|1	|でぃえ|1	|でぃ|1	|でぃあ|1
+tuinazik	0	dyw<bs>	|d|1	|でぃ|1	|でぃw|1	|でぃ|1
+tuinazik	0	dyw<bs>a	|d|1	|でぃ|1	|でぃw|1	|でぃ|1	|でぃあ|1
+tuinazik	0	dyd<bs>	|d|1	|でぃ|1	|でぃd|1	|でぃ|1
+tuinazik	0	dyd<bs>a	|d|1	|でぃ|1	|でぃd|1	|でぃ|1	|でぃあ|1
+tuinazik	0	d/a<bs>	|d|1	|では|1	|ではあ|1	|では|1
+tuinazik	0	d/a<bs>a	|d|1	|では|1	|ではあ|1	|では|1	|ではあ|1
+tuinazik	0	dya<bs>	|d|1	|でぃ|1	|でぃあ|1	|でぃ|1
+tuinazik	0	dya<bs>a	|d|1	|でぃ|1	|でぃあ|1	|でぃ|1	|でぃあ|1
+tuinazik	0	d/q<bs>	|d|1	|では|1	|ではん|1	|では|1
+tuinazik	0	d/q<bs>a	|d|1	|では|1	|ではん|1	|では|1	|ではあ|1
+tuinazik	0	dyq<bs>	|d|1	|でぃ|1	|でぃん|1	|でぃ|1
+tuinazik	0	dyq<bs>a	|d|1	|でぃ|1	|でぃん|1	|でぃ|1	|でぃあ|1
+tuinazik	0	d/z<bs>	|d|1	|では|1	|ではz|1	|では|1
+tuinazik	0	d/z<bs>a	|d|1	|では|1	|ではz|1	|では|1	|ではあ|1
+tuinazik	0	dyn<bs>	|d|1	|でぃ|1	|でぃn|1	|でぃ|1
+tuinazik	0	dyn<bs>a	|d|1	|でぃ|1	|でぃn|1	|でぃ|1	|でぃあ|1
+tuinazik	0	dyz<bs>	|d|1	|でぃ|1	|でぃz|1	|でぃ|1
+tuinazik	0	dyz<bs>a	|d|1	|でぃ|1	|でぃz|1	|でぃ|1	|でぃあ|1
+tuinazik	0	dyu<bs>	|d|1	|でぃ|1	|でぃう|1	|でぃ|1
+tuinazik	0	dyu<bs>a	|d|1	|でぃ|1	|でぃう|1	|でぃ|1	|でぃあ|1
+tuinazik	0	dyh<bs>	|d|1	|でぃ|1	|でぃh|1	|でぃ|1
+tuinazik	0	dyh<bs>a	|d|1	|でぃ|1	|でぃh|1	|でぃ|1	|でぃあ|1
+tuinazik	0	d/j<bs>	|d|1	|では|1	|ではj|1	|では|1
+tuinazik	0	d/j<bs>a	|d|1	|では|1	|ではj|1	|では|1	|ではあ|1
+tuinazik	0	dyj<bs>	|d|1	|でぃ|1	|でぃj|1	|でぃ|1
+tuinazik	0	dyj<bs>a	|d|1	|でぃ|1	|でぃj|1	|でぃ|1	|でぃあ|1
+tuinazik	0	d/o<bs>	|d|1	|では|1	|ではお|1	|では|1
+tuinazik	0	d/o<bs>a	|d|1	|では|1	|ではお|1	|では|1	|ではあ|1
+tuinazik	0	dyo<bs>	|d|1	|でぃ|1	|でぃお|1	|でぃ|1
+tuinazik	0	dyo<bs>a	|d|1	|でぃ|1	|でぃお|1	|でぃ|1	|でぃあ|1
+tuinazik	0	d/@<bs>	|d|1	|では|1	|では＠|1	|では|1
+tuinazik	0	d/@<bs>a	|d|1	|では|1	|では＠|1	|では|1	|ではあ|1
+tuinazik	0	dy@<bs>	|d|1	|でぃ|1	|でぃ＠|1	|でぃ|1
+tuinazik	0	dy@<bs>a	|d|1	|でぃ|1	|でぃ＠|1	|でぃ|1	|でぃあ|1
+tuinazik	0	d/p<bs>	|d|1	|では|1	|ではp|1	|では|1
+tuinazik	0	d/p<bs>a	|d|1	|では|1	|ではp|1	|では|1	|ではあ|1
+tuinazik	0	dyg<bs>	|d|1	|でぃ|1	|でぃg|1	|でぃ|1
+tuinazik	0	dyg<bs>a	|d|1	|でぃ|1	|でぃg|1	|でぃ|1	|でぃあ|1
+tuinazik	0	dyp<bs>	|d|1	|でぃ|1	|でぃp|1	|でぃ|1
+tuinazik	0	dyp<bs>a	|d|1	|でぃ|1	|でぃp|1	|でぃ|1	|でぃあ|1
+tuinazik	0	d/l<bs>	|d|1	|では|1	|ではl|1	|では|1
+tuinazik	0	d/l<bs>a	|d|1	|では|1	|ではl|1	|では|1	|ではあ|1
+tuinazik	0	dyl<bs>	|d|1	|でぃ|1	|でぃl|1	|でぃ|1
+tuinazik	0	dyl<bs>a	|d|1	|でぃ|1	|でぃl|1	|でぃ|1	|でぃあ|1
+tuinazik	0	kt<bs>	|k|1	|こと|1	|こ|1
+tuinazik	0	kt<bs>a	|k|1	|こと|1	|こ|1	|こあ|1
+tuinazik	0	xtu<bs>a	|x|1	|xt|1	|っ|1	||1	|あ|1
+tuinazik	0	@;<space><esc>	|＠|1	|いたしました|1	|いたしました|1	|いたしました|1
+tuinazik	0	@p<space><esc>	|＠|1	|いたします|1	|いたします|1	|いたします|1
+tuinazik	0	@]<space><esc>	|＠|1	|いただきました|1	|いただきました|1	|いただきました|1
+tuinazik	0	@:<space><esc>	|＠|1	|いただきまして|1	|いただきまして|1	|いただきまして|1
+tuinazik	0	@[<space><esc>	|＠|1	|いただきます|1	|頂きます|1	|いただきます|1
+tuinazik	0	lw<space><esc>	|l|1	|ぇい|1	|ェい|1	|ぇい|1
+tuinazik	0	d/e<space><esc>	|d|1	|では|1	|ではえ|1	|で生え|1	|ではえ|1
+tuinazik	0	dye<space><esc>	|d|1	|でぃ|1	|でぃえ|1	|でィ得|1	|でぃえ|1
+tuinazik	0	dyw<space><esc>	|d|1	|でぃ|1	|でぃw|1	|でィw|1	|でぃw|1
+tuinazik	0	dyd<space><esc>	|d|1	|でぃ|1	|でぃd|1	|でィd|1	|でぃd|1
+tuinazik	0	d/a<space><esc>	|d|1	|では|1	|ではあ|1	|ではあ|1	|ではあ|1
+tuinazik	0	dya<space><esc>	|d|1	|でぃ|1	|でぃあ|1	|でィあ|1	|でぃあ|1
+tuinazik	0	d/q<space><esc>	|d|1	|では|1	|ではん|1	|で飯|1	|ではん|1
+tuinazik	0	dyq<space><esc>	|d|1	|でぃ|1	|でぃん|1	|DIN|1	|でぃん|1
+tuinazik	0	d/z<space><esc>	|d|1	|では|1	|ではz|1	|ではz|1	|ではz|1
+tuinazik	0	dyn<space><esc>	|d|1	|でぃ|1	|でぃn|1	|DIN|1	|でぃん|1
+tuinazik	0	dyz<space><esc>	|d|1	|でぃ|1	|でぃz|1	|でィz|1	|でぃz|1
+tuinazik	0	dyu<space><esc>	|d|1	|でぃ|1	|でぃう|1	|でィ獲|1	|でぃう|1
+tuinazik	0	dyh<space><esc>	|d|1	|でぃ|1	|でぃh|1	|でィh|1	|でぃh|1
+tuinazik	0	d/j<space><esc>	|d|1	|では|1	|ではj|1	|ではj|1	|ではj|1
+tuinazik	0	dyj<space><esc>	|d|1	|でぃ|1	|でぃj|1	|でィj|1	|でぃj|1
+tuinazik	0	d/o<space><esc>	|d|1	|では|1	|ではお|1	|で羽尾|1	|ではお|1
+tuinazik	0	dyo<space><esc>	|d|1	|でぃ|1	|でぃお|1	|Dio|1	|でぃお|1
+tuinazik	0	d/@<space><esc>	|d|1	|では|1	|では＠|1	|では＠|1	|では＠|1
+tuinazik	0	dy@<space><esc>	|d|1	|でぃ|1	|でぃ＠|1	|でィ＠|1	|でぃ＠|1
+tuinazik	0	d/p<space><esc>	|d|1	|では|1	|ではp|1	|ではp|1	|ではp|1
+tuinazik	0	dyg<space><esc>	|d|1	|でぃ|1	|でぃg|1	|でィg|1	|でぃg|1
+tuinazik	0	dyp<space><esc>	|d|1	|でぃ|1	|でぃp|1	|でィp|1	|でぃp|1
+tuinazik	0	d/l<space><esc>	|d|1	|では|1	|ではl|1	|ではl|1	|ではl|1
+tuinazik	0	dyl<space><esc>	|d|1	|でぃ|1	|でぃl|1	|でィl|1	|でぃl|1
+tuinazik	0	d/	|d|1	|では|1
+tuinazik	0	'	|’|1
+tuinazik	0	@4	|＠|1	|どの|1
+tuinazik	0	@6	|＠|1	|それ|1
+tuinazik	0	@8	|＠|1	|どれ|1
+tuinazik	0	@0	|＠|1	|そちら|1
+tuinazik	0	n_	|n|1	|n＿|1
+tuinazik	0	@;a	|＠|1	|いたしました|1	|いたしましたあ|1
+tuinazik	0	@;@;	|＠|1	|いたしました|1	|いたしました＠|1	|いたしましたいたしました|1
+tuinazik	0	ka@p	|k|1	|か|1	|か＠|1	|かいたします|1
+tuinazik	0	@]a	|＠|1	|いただきました|1	|いただきましたあ|1
+tuinazik	0	@]@]	|＠|1	|いただきました|1	|いただきました＠|1	|いただきましたいただきました|1
+tuinazik	0	ka@:	|k|1	|か|1	|か＠|1	|かいただきまして|1
+tuinazik	0	@[a	|＠|1	|いただきます|1	|いただきますあ|1
+tuinazik	0	@[@[	|＠|1	|いただきます|1	|いただきます＠|1	|いただきますいただきます|1
+tuinazik	0	kad/e	|k|1	|か|1	|かd|1	|かでは|1	|かではえ|1
+tuinazik	0	d/aa	|d|1	|では|1	|ではあ|1	|ではああ|1
+tuinazik	0	d/ad/a	|d|1	|では|1	|ではあ|1	|ではあd|1	|ではあでは|1	|ではあではあ|1
+tuinazik	0	kad/q	|k|1	|か|1	|かd|1	|かでは|1	|かではん|1
+tuinazik	0	d/za	|d|1	|では|1	|ではz|1	|ではざ|1
+tuinazik	0	d/zd/z	|d|1	|では|1	|ではz|1	|ではぜん|1	|ではぜん・|1	|ではぜん・z|1
+tuinazik	0	kad/j	|k|1	|か|1	|かd|1	|かでは|1	|かではj|1
+tuinazik	0	d/oa	|d|1	|では|1	|ではお|1	|ではおあ|1
+tuinazik	0	d/od/o	|d|1	|では|1	|ではお|1	|ではおd|1	|ではおでは|1	|ではおではお|1
+tuinazik	0	kad/@	|k|1	|か|1	|かd|1	|かでは|1	|かでは＠|1
+tuinazik	0	dy@a	|d|1	|でぃ|1	|でぃ＠|1	|でぃ＠あ|1
+tuinazik	0	dy@dy@	|d|1	|でぃ|1	|でぃ＠|1	|でぃ＠d|1	|でぃ＠でぃ|1	|でぃ＠でぃ＠|1
+tuinazik	0	kad/p	|k|1	|か|1	|かd|1	|かでは|1	|かではp|1
+tuinazik	0	d/la	|d|1	|では|1	|ではl|1	|ではぁ|1
+tuinazik	0	d/ld/l	|d|1	|では|1	|ではl|1	|ではぇん|1	|ではぇん・|1	|ではぇん・l|1
+tuinazik	0	lw	|l|1	|ぇい|1
+tuinazik	0	lwlw	|l|1	|ぇい|1	|ぇいl|1	|ぇいぇい|1
+tuinazik	0	kadye	|k|1	|か|1	|かd|1	|かでぃ|1	|かでぃえ|1
+tuinazik	0	dywa	|d|1	|でぃ|1	|でぃw|1	|でぃわ|1
+tuinazik	0	dywdyw	|d|1	|でぃ|1	|でぃw|1	|でぃうぇん|1	|でぃうぇんy|1	|でぃうぇんいぇい|1
+tuinazik	0	kadyd	|k|1	|か|1	|かd|1	|かでぃ|1	|かでぃd|1
+tuinazik	0	dyaa	|d|1	|でぃ|1	|でぃあ|1	|でぃああ|1
+tuinazik	0	dyadya	|d|1	|でぃ|1	|でぃあ|1	|でぃあd|1	|でぃあでぃ|1	|でぃあでぃあ|1
+tuinazik	0	kadyq	|k|1	|か|1	|かd|1	|かでぃ|1	|かでぃん|1
+tuinazik	0	dyna	|d|1	|でぃ|1	|でぃn|1	|でぃな|1
+tuinazik	0	dyndyn	|d|1	|でぃ|1	|でぃn|1	|でぃねん|1	|でぃねんy|1	|でぃねんやん|1
+tuinazik	0	kadyz	|k|1	|か|1	|かd|1	|かでぃ|1	|かでぃz|1
+tuinazik	0	dyua	|d|1	|でぃ|1	|でぃう|1	|でぃうあ|1
+tuinazik	0	dyudyu	|d|1	|でぃ|1	|でぃう|1	|でぃうd|1	|でぃうでぃ|1	|でぃうでぃう|1
+tuinazik	0	kadyh	|k|1	|か|1	|かd|1	|かでぃ|1	|かでぃh|1
+tuinazik	0	dyja	|d|1	|でぃ|1	|でぃj|1	|でぃじゃ|1
+tuinazik	0	dyjdyj	|d|1	|でぃ|1	|でぃj|1	|でぃじぇん|1	|でぃじぇんy|1	|でぃじぇんゆん|1
+tuinazik	0	kadyo	|k|1	|か|1	|かd|1	|かでぃ|1	|かでぃお|1
+tuinazik	0	dyga	|d|1	|でぃ|1	|でぃg|1	|でぃが|1
+tuinazik	0	dygdyg	|d|1	|でぃ|1	|でぃg|1	|でぃげん|1	|でぃげんy|1	|でぃげんよこ|1
+tuinazik	0	kadyp	|k|1	|か|1	|かd|1	|かでぃ|1	|かでぃp|1
+tuinazik	0	dyla	|d|1	|でぃ|1	|でぃl|1	|でぃぁ|1
+tuinazik	0	AAka	|A|1	|AA|1	|AAk|1	|AAka|1
+tuinazik	0	AbCka	|A|1	|Ab|1	|AbC|1	|AbCk|1	|AbCka|1
+tuinazik	0	Ab1ka	|A|1	|Ab|1	|Ab1|1	|Ab1k|1	|Ab1か|1
+tuinazik	0	A1	|A|1	|A1|1
+tuinazik	0	A1a	|A|1	|A1|1	|A1あ|1
+tuinazik	0	A;	|A|1	|Aっ|1
+tuinazik	0	A;a	|A|1	|Aっ|1	|Aっあ|1
+tuinazik	0	A@	|A|1	|A＠|1
+tuinazik	0	A,	|A|1	|A、|1
+tuinazik	0	A.	|A|1	|A。|1
+tuinazik	0	A-	|A|1	|Aー|1
+tuinazik	0	A/	|A|1	|A・|1
+tuinazik	0	A[	|A|1	|A「|1
+tuinazik	0	A]	|A|1	|A」|1
+tuinazik	0	A!	|A|1	|A！|1
+tuinazik	0	A?	|A|1	|A？|1
+tuinazik	0	A(	|A|1	|A（|1
+tuinazik	0	A~	|A|1	|A〜|1
+tuinazik	0	A:	|A|1	|Aー|1
+tuinazik	0	A'	|A|1	|A’|1
+tuinazik	0	A.ka	|A|1	|A。|1	|A。k|1	|A。か|1
+tuinazik	0	A,ka	|A|1	|A、|1	|A、k|1	|A、か|1
+tuinazik	0	A-ka	|A|1	|Aー|1	|Aーk|1	|Aーか|1
+tuinazik	0	A1ka	|A|1	|A1|1	|A1k|1	|A1か|1
+tuinazik	0	A;ka	|A|1	|Aっ|1	|Aっk|1	|Aっか|1
+tuinazik	0	A<bs>ka	|A|1	||1	|k|1	|ka|1
+tuinazik	0	A<bs>a	|A|1	||1	|a|1
+tuinazik	0	Aa<bs>ka	|A|1	|Aa|1	|A|1	|Ak|1	|Aka|1
+tuinazik	0	Aa<bs><bs>ka	|A|1	|Aa|1	|A|1	||1	|k|1	|ka|1
+tuinazik	0	Ab<bs><bs>a	|A|1	|Ab|1	|A|1	||1	|a|1
+tuinazik	0	kaA<bs>ka	|k|1	|か|1	|かA|1	|か|1	|かk|1	|かka|1
+tuinazik	0	kaA<bs><bs>ka	|k|1	|か|1	|かA|1	|か|1	||1	|k|1	|か|1
+tuinazik	0	kaAk<bs>a	|k|1	|か|1	|かA|1	|かAk|1	|かA|1	|かAa|1
+tuinazik	0	kaAk<bs><bs>a	|k|1	|か|1	|かA|1	|かAk|1	|かA|1	|か|1	|かa|1
+tuinazik	0	kaA<bs>;	|k|1	|か|1	|かA|1	|か|1	|かっ|1
+tuinazik	0	kA<bs>a	|k|1	|kA|1	|k|1	|ka|1
+tuinazik	0	nA<bs>a	|n|1	|nA|1	|n|1	|na|1
+tuinazik	0	knA<bs>a	|k|1	|かん|1	|かんA|1	|かん|1	|かんa|1
+tuinazik	0	h;A<bs>ka	|h|1	|本当|1	|本当A|1	|本当|1	|本当k|1	|本当ka|1
+tuinazik	0	ktA<bs>a	|k|1	|こと|1	|ことA|1	|こと|1	|ことa|1
+tuinazik	0	AB<bs>a	|A|1	|AB|1	|A|1	|Aa|1
+tuinazik	0	AB<bs><bs>a	|A|1	|AB|1	|A|1	||1	|a|1
+tuinazik	0	kaAB<bs><bs>ka	|k|1	|か|1	|かA|1	|かAB|1	|かA|1	|か|1	|かk|1	|かka|1
+tuinazik	0	kaA<bs><bs><bs>ka	|k|1	|か|1	|かA|1	|か|1	||1	||1	|k|1	|か|1
+tuinazik	0	Ka<enter>ka	|K|1	|Ka|1	Ka||1	|k|1	|か|1
+tuinazik	0	Ka<esc>ka	|K|1	|Ka|1	||1	|k|1	|か|1
+tuinazik	0	A<esc>a	|A|1	||1	|あ|1
+tuinazik	0	A<enter>a	|A|1	A||1	|あ|1
+tuinazik	0	A<space>a	|A|1	|A|1	A|あ|1
+tuinazik	0	Ka<space><enter>ka	|K|1	|Ka|1	|Ka|1	Ka||1	|k|1	|か|1
+tuinazik	0	Ka<space><esc>ka	|K|1	|Ka|1	|Ka|1	|Ka|1	|Kak|1	|Kaka|1
+tuinazik	0	Ka<space>ka	|K|1	|Ka|1	|Ka|1	Ka|k|1	|か|1
+tuinazik	0	kaA<enter>ka	|k|1	|か|1	|かA|1	かA||1	|k|1	|か|1
+tuinazik	0	kaA<space>ka	|k|1	|か|1	|かA|1	|かA|1	かA|k|1	|か|1
+tuinazik	0	Ka<space><bs>ka	|K|1	|Ka|1	|Ka|1	|K|1	|Kk|1	|Kka|1
+tuinazik	0	A<space><space>ka	|A|1	|A|1	|A|1	A|k|1	|か|1
+tuinazik	0	kA	|k|1	|kA|1
+tuinazik	0	kAa	|k|1	|kA|1	|kAa|1
+tuinazik	0	nAna	|n|1	|nA|1	|nAn|1	|nAna|1
+tuinazik	0	nnA	|n|1	|ん|1	|んA|1
+tuinazik	0	nnAa	|n|1	|ん|1	|んA|1	|んAa|1
+tuinazik	0	shA	|s|1	|すう|1	|すうA|1
+tuinazik	0	kkA	|k|1	|きん|1	|きんA|1
+tuinazik	0	ktA	|k|1	|こと|1	|ことA|1
+tuinazik	0	kt;A	|k|1	|こと|1	|ことっ|1	|ことっA|1
+tuinazik	0	;A	|っ|1	|っA|1
+tuinazik	0	;Aa	|っ|1	|っA|1	|っAa|1
+tuinazik	0	@A	|＠|1	|＠A|1
+tuinazik	0	@Aa	|＠|1	|＠A|1	|＠Aa|1
+tuinazik	0	hA	|h|1	|hA|1
+tuinazik	0	hAk	|h|1	|hA|1	|hAk|1
+tuinazik	0	kyA	|k|1	|ky|1	|kyA|1
+tuinazik	0	qA	|ん|1	|んA|1
+tuinazik	0	wA	|w|1	|wA|1
+tuinazik	0	lwA	|l|1	|ぇい|1	|ぇいA|1
+tuinazik	0	tsA	|t|1	|ts|1	|tsA|1
+tuinazik	0	xA	|x|1	|xA|1
+tuinazik	0	zA	|z|1	|zA|1
+tuinazik	0	n1	|n|1	|n1|1
+tuinazik	0	n;	|n|1	|ので|1
+tuinazik	0	n-	|n|1	|nー|1
+tuinazik	0	n.	|n|1	|ぬ|1
+tuinazik	0	n,	|n|1	|なの|1
+tuinazik	0	kaTka	|k|1	|か|1	|かT|1	|かTk|1	|かTka|1
+tuinazik	0	kaTEka	|k|1	|か|1	|かT|1	|かTE|1	|かTEk|1	|かTEka|1
+tuinazik	0	kaTeSuka	|k|1	|か|1	|かT|1	|かTe|1	|かTeS|1	|かTeSu|1	|かTeSuk|1	|かTeSuka|1
+tuinazik	0	TOKYOni	|T|1	|TO|1	|TOK|1	|TOKY|1	|TOKYO|1	|TOKYOn|1	|TOKYOni|1
+tuinazik	0	watasihaTOMda	|w|1	|わ|1	|わt|1	|わた|1	|わたs|1	|わたし|1	|わたしh|1	|わたしは|1	|わたしはT|1	|わたしはTO|1	|わたしはTOM|1	|わたしはTOMd|1	|わたしはTOMda|1
+tuinazik	0	iPhonewo	|い|1	|いP|1	|いPh|1	|いPho|1	|いPhon|1	|いPhone|1	|いPhonew|1	|いPhonewo|1
+tuinazik	0	kaIPhonewo	|k|1	|か|1	|かI|1	|かIP|1	|かIPh|1	|かIPho|1	|かIPhon|1	|かIPhone|1	|かIPhonew|1	|かIPhonewo|1
+tuinazik	0	USBwokau	|U|1	|US|1	|USB|1	|USBw|1	|USBwo|1	|USBwok|1	|USBwoka|1	|USBwokau|1
+tuinazik	0	USBnnwo	|U|1	|US|1	|USB|1	|USBn|1	|USBnn|1	|USBnnw|1	|USBnnwo|1
+tuinazik	0	PCde	|P|1	|PC|1	|PCd|1	|PCde|1
+tuinazik	0	CDn	|C|1	|CD|1	|CDn|1
+tuinazik	0	N	|N|1
+tuinazik	0	NN	|N|1	|NN|1
+tuinazik	0	Nn	|N|1	|Nn|1
+tuinazik	0	Nna	|N|1	|Nn|1	|Nna|1
+tuinazik	0	NA	|N|1	|NA|1
+tuinazik	0	Ann	|A|1	|An|1	|Ann|1
+tuinazik	0	Anna	|A|1	|An|1	|Ann|1	|Anna|1
+tuinazik	0	Akk	|A|1	|Ak|1	|Akk|1
+tuinazik	0	Akka	|A|1	|Ak|1	|Akk|1	|Akka|1
+tuinazik	0	A;;	|A|1	|Aっ|1	|Aっっ|1
+tuinazik	0	Akt	|A|1	|Ak|1	|Akt|1
+tuinazik	0	1A	|1|1	|1A|1
+tuinazik	0	1Aa	|1|1	|1A|1	|1Aa|1
+tuinazik	0	1a	|1|1	|1あ|1
+tuinazik	0	1ka	|1|1	|1k|1	|1か|1
+tuinazik	0	A1A	|A|1	|A1|1	|A1A|1
+tuinazik	0	A1<bs>a	|A|1	|A1|1	|A|1	|Aあ|1
+tuinazik	0	1A<bs>a	|1|1	|1A|1	|1|1	|1a|1
+tuinazik	0	-A	|ー|1	|ーA|1
+tuinazik	0	-Aa	|ー|1	|ーA|1	|ーAa|1
+tuinazik	0	.Aa	|。|1	|。A|1	|。Aa|1
+tuinazik	0	ka.Aa	|k|1	|か|1	|か。|1	|か。A|1	|か。Aa|1
+tuinazik	0	ka,Aa	|k|1	|か|1	|か、|1	|か、A|1	|か、Aa|1
+tuinazik	0	Az-	|A|1	|Az|1	|Azー|1
+tuinazik	0	Az.	|A|1	|Az|1	|Az。|1
+tuinazik	0	A{	|A|1	|A『|1
+tuinazik	0	A}	|A|1	|A』|1
+tuinazik	0	A_	|A|1	|A＿|1
+tuinazik	0	A+	|A|1	|A＋|1
+tuinazik	0	A=	|A|1	|A＝|1
+tuinazik	0	A"	|A|1	|A”|1
+tuinazik	0	A#	|A|1	|A＃|1
+tuinazik	0	A$	|A|1	|A＄|1
+tuinazik	0	A%	|A|1	|A％|1
+tuinazik	0	A&	|A|1	|A＆|1
+tuinazik	0	A*	|A|1	|A＊|1
+tuinazik	0	A<	|A|1	|A＜|1
+tuinazik	0	A>	|A|1	|A＞|1
+tuinazik	0	A^	|A|1	|A＾|1
+tuinazik	0	A`	|A|1	|A｀|1
+tuinazik	0	A\\\\	|A|1	|A￥|1	|A￥￥|1
+tuinazik	0	kasaA<bs><bs>ka	|k|1	|か|1	|かs|1	|かさ|1	|かさA|1	|かさ|1	|か|1	|かk|1	|かか|1
+tuinazik	0	kyaA<bs><bs>ka	|k|1	|ky|1	|きゃ|1	|きゃA|1	|きゃ|1	|き|1	|きk|1	|きか|1
+tuinazik	0	kyaA<bs><bs><bs>ka	|k|1	|ky|1	|きゃ|1	|きゃA|1	|きゃ|1	|き|1	||1	|k|1	|か|1
+tuinazik	0	A<bs><bs>ka	|A|1	||1	||1	|k|1	|ka|1
+tuinazik	0	kA<bs><bs>ka	|k|1	|kA|1	|k|1	||1	|k|1	|か|1
+tuinazik	0	kA<bs><bs><bs>ka	|k|1	|kA|1	|k|1	||1	||1	|k|1	|か|1
+tuinazik	0	1A<bs><bs>ka	|1|1	|1A|1	|1|1	||1	|k|1	|か|1
+tuinazik	0	.A<bs><bs>ka	|。|1	|。A|1	|。|1	||1	|k|1	|か|1
+tuinazik	0	kaAa<bs><bs><bs>ka	|k|1	|か|1	|かA|1	|かAa|1	|かA|1	|か|1	||1	|k|1	|か|1
+tuinazik	0	Ak;	|A|1	|Ak|1	|Akっ|1
+tuinazik	0	Ah;	|A|1	|Ah|1	|Ahっ|1
+tuinazik	0	An1	|A|1	|An|1	|An1|1
+tuinazik	0	An-	|A|1	|An|1	|Anー|1
+tuinazik	0	An,	|A|1	|An|1	|An、|1
+tuinazik	0	An.a	|A|1	|An|1	|An。|1	|An。あ|1
+tuinazik	0	Aka;	|A|1	|Ak|1	|Aka|1	|Akaっ|1
+tuinazik	0	Akt;	|A|1	|Ak|1	|Akt|1	|Aktっ|1
+tuinazik	0	A;t	|A|1	|Aっ|1	|Aっt|1
+tuinazik	0	Az/	|A|1	|Az|1	|Az・|1
+tuinazik	0	Ak1	|A|1	|Ak|1	|Ak1|1
+tuinazik	0	An<enter>a	|A|1	|An|1	An||1	|あ|1
+tuinazik	0	An<space>	|A|1	|An|1	|An|1
+tuinazik	0	An;	|A|1	|An|1	|Anっ|1
+tuinazik	0	Ann,	|A|1	|An|1	|Ann|1	|Ann、|1
+tuinazik	0	A<bs>k;	|A|1	||1	|k|1	|kっ|1
+tuinazik	0	A<bs>Aka	|A|1	||1	|A|1	|Ak|1	|Aka|1
+tuinazik	0	A<bs>1ka	|A|1	||1	|1|1	|1k|1	|1か|1
+tuinazik	0	A<bs><enter>ka	|A|1	||1	||1	|k|1	|ka|1
+tuinazik	0	A<bs><esc>ka	|A|1	||1	||1	|k|1	|ka|1
+tuinazik	0	A<bs><space>ka	|A|1	||1	　 ||1	|k|1	|ka|1
+tuinazik	0	nA<bs>n	|n|1	|nA|1	|n|1	|nn|1
+tuinazik	0	nnA<bs>a	|n|1	|ん|1	|んA|1	|ん|1	|んa|1
+tuinazik	0	ktA<bs>;	|k|1	|こと|1	|ことA|1	|こと|1	|ことっ|1
+tuinazik	0	kaA<bs>A<bs>ka	|k|1	|か|1	|かA|1	|か|1	|かA|1	|か|1	|かk|1	|かka|1
+tuinazik	0	kaA<bs>n	|k|1	|か|1	|かA|1	|か|1	|かn|1
+tuinazik	0	kaA<bs>n;	|k|1	|か|1	|かA|1	|か|1	|かn|1	|かnっ|1
+tuinazik	0	kaA<bs>n<bs>ka	|k|1	|か|1	|かA|1	|か|1	|かn|1	|か|1	|かk|1	|かka|1
+tuinazik	0	kaA<bs>n<bs><bs>ka	|k|1	|か|1	|かA|1	|か|1	|かn|1	|か|1	||1	|k|1	|か|1
+tuinazik	0	A1<bs>ka	|A|1	|A1|1	|A|1	|Ak|1	|Aか|1
+tuinazik	0	A1<bs><bs>ka	|A|1	|A1|1	|A|1	||1	|k|1	|か|1
+tuinazik	0	A1B<bs><bs>ka	|A|1	|A1|1	|A1B|1	|A1|1	|A|1	|Ak|1	|Aか|1
+tuinazik	0	Aa1<bs>k	|A|1	|Aa|1	|Aa1|1	|Aa|1	|Aak|1
+tuinazik	0	A;<bs>k;	|A|1	|Aっ|1	|A|1	|Ak|1	|Aかた|1
+tuinazik	0	sakAk<bs><bs><bs>ka	|s|1	|さ|1	|さk|1	|さkA|1	|さkAk|1	|さkA|1	|さk|1	|さ|1	|さk|1	|さか|1
+tuinazik	0	ka<bs>Aka	|k|1	|か|1	||1	|A|1	|Ak|1	|Aka|1
+tuinazik	0	kaka<bs><bs>A<bs>ka	|k|1	|か|1	|かk|1	|かか|1	|か|1	||1	|A|1	||1	|k|1	|ka|1
+tuinazik	0	Aka<bs><bs><bs><bs>ka	|A|1	|Ak|1	|Aka|1	|Ak|1	|A|1	||1	||1	|k|1	|ka|1
+default	1	AAka	|A|1	|AA|1	|AAk|1	|AAka|1
+default	1	AbCka	|A|1	|Ab|1	|AbC|1	|AbCk|1	|AbCka|1
+default	1	Ab1ka	|A|1	|Ab|1	|Ab1|1	|Ab1k|1	|Ab1か|1
+default	1	A1	|A|1	|A1|1
+default	1	A1a	|A|1	|A1|1	|A1あ|1
+default	1	A;	|A|1	|Aっ|1
+default	1	A;a	|A|1	|Aっ|1	|Aっあ|1
+default	1	A@	|A|1	|A＠|1
+default	1	A,	|A|1	|A、|1
+default	1	A.	|A|1	|A。|1
+default	1	A-	|A|1	|Aー|1
+default	1	A/	|A|1	|A・|1
+default	1	A[	|A|1	|A「|1
+default	1	A]	|A|1	|A」|1
+default	1	A!	|A|1	|A！|1
+default	1	A?	|A|1	|A？|1
+default	1	A(	|A|1	|A（|1
+default	1	A~	|A|1	|A〜|1
+default	1	A:	|A|1	|A：|1
+default	1	A'	|A|1	|A’|1
+default	1	A.ka	|A|1	|A。|1	|A。k|1	|A。か|1
+default	1	A,ka	|A|1	|A、|1	|A、k|1	|A、か|1
+default	1	A-ka	|A|1	|Aー|1	|Aーk|1	|Aーか|1
+default	1	A1ka	|A|1	|A1|1	|A1k|1	|A1か|1
+default	1	A;ka	|A|1	|Aっ|1	|Aっk|1	|Aっか|1
+default	1	A<bs>ka	|A|1	||1	|k|1	|ka|1
+default	1	A<bs>a	|A|1	||1	|a|1
+default	1	Aa<bs>ka	|A|1	|Aa|1	|A|1	|Ak|1	|Aka|1
+default	1	Aa<bs><bs>ka	|A|1	|Aa|1	|A|1	||1	|k|1	|ka|1
+default	1	Ab<bs><bs>a	|A|1	|Ab|1	|A|1	||1	|a|1
+default	1	kaA<bs>ka	|k|1	|か|1	|かA|1	|か|1	|かk|1	|かka|1
+default	1	kaA<bs><bs>ka	|k|1	|か|1	|かA|1	|か|1	||1	|k|1	|か|1
+default	1	kaAk<bs>a	|k|1	|か|1	|かA|1	|かAk|1	|かA|1	|かAa|1
+default	1	kaAk<bs><bs>a	|k|1	|か|1	|かA|1	|かAk|1	|かA|1	|か|1	|かa|1
+default	1	kaA<bs>;	|k|1	|か|1	|かA|1	|か|1	|かっ|1
+default	1	kA<bs>a	|k|1	|kA|1	|k|1	|ka|1
+default	1	nA<bs>a	|n|1	|んA|1	|ん|1	|んa|1
+default	1	knA<bs>a	|k|1	|kn|1	|kんA|1	|kん|1	|kんa|1
+default	1	h;A<bs>ka	|h|1	|本当|1	|本当A|1	|本当|1	|本当k|1	|本当ka|1
+default	1	ktA<bs>a	|k|1	|こと|1	|ことA|1	|こと|1	|ことa|1
+default	1	AB<bs>a	|A|1	|AB|1	|A|1	|Aa|1
+default	1	AB<bs><bs>a	|A|1	|AB|1	|A|1	||1	|a|1
+default	1	kaAB<bs><bs>ka	|k|1	|か|1	|かA|1	|かAB|1	|かA|1	|か|1	|かk|1	|かka|1
+default	1	kaA<bs><bs><bs>ka	|k|1	|か|1	|かA|1	|か|1	||1	||1	|k|1	|か|1
+default	1	Ka<enter>ka	|K|1	|Ka|1	Ka||1	|k|1	|か|1
+default	1	Ka<esc>ka	|K|1	|Ka|1	||1	|k|1	|か|1
+default	1	A<esc>a	|A|1	||1	|あ|1
+default	1	A<enter>a	|A|1	A||1	|あ|1
+default	1	A<space>a	|A|1	|A|1	A|あ|1
+default	1	Ka<space><enter>ka	|K|1	|Ka|1	|Ka|1	Ka||1	|k|1	|か|1
+default	1	Ka<space><esc>ka	|K|1	|Ka|1	|Ka|1	|Ka|1	|Kak|1	|Kaka|1
+default	1	Ka<space>ka	|K|1	|Ka|1	|Ka|1	Ka|k|1	|か|1
+default	1	kaA<enter>ka	|k|1	|か|1	|かA|1	かA||1	|k|1	|か|1
+default	1	kaA<space>ka	|k|1	|か|1	|かA|1	|かA|1	かA|k|1	|か|1
+default	1	Ka<space><bs>ka	|K|1	|Ka|1	|Ka|1	|K|1	|Kk|1	|Kka|1
+default	1	A<space><space>ka	|A|1	|A|1	|A|1	A|k|1	|か|1
+default	1	kA	|k|1	|kA|1
+default	1	kAa	|k|1	|kA|1	|kAa|1
+default	1	nAna	|n|1	|んA|1	|んAn|1	|んAna|1
+default	1	nnA	|n|1	|ん|1	|んA|1
+default	1	nnAa	|n|1	|ん|1	|んA|1	|んAa|1
+default	1	shA	|s|1	|sh|1	|shA|1
+default	1	kkA	|k|1	|っk|1	|っkA|1
+default	1	ktA	|k|1	|こと|1	|ことA|1
+default	1	kt;A	|k|1	|こと|1	|ことっ|1	|ことっA|1
+default	1	;A	|っ|1	|っA|1
+default	1	;Aa	|っ|1	|っA|1	|っAa|1
+default	1	@A	|＠|1	|＠A|1
+default	1	@Aa	|＠|1	|＠A|1	|＠Aa|1
+default	1	hA	|h|1	|hA|1
+default	1	hAk	|h|1	|hA|1	|hAk|1
+default	1	kyA	|k|1	|ky|1	|kyA|1
+default	1	qA	|q|1	|qA|1
+default	1	wA	|w|1	|wA|1
+default	1	lwA	|l|1	|lw|1	|lwA|1
+default	1	tsA	|t|1	|ts|1	|tsA|1
+default	1	xA	|x|1	|xA|1
+default	1	zA	|z|1	|zA|1
+default	1	n1	|n|1	|ん1|1
+default	1	n;	|n|1	|ので|1
+default	1	n-	|n|1	|んー|1
+default	1	n.	|n|1	|ん。|1
+default	1	n,	|n|1	|ん、|1
+default	1	kaTka	|k|1	|か|1	|かT|1	|かTk|1	|かTka|1
+default	1	kaTEka	|k|1	|か|1	|かT|1	|かTE|1	|かTEk|1	|かTEka|1
+default	1	kaTeSuka	|k|1	|か|1	|かT|1	|かTe|1	|かTeS|1	|かTeSu|1	|かTeSuk|1	|かTeSuka|1
+default	1	TOKYOni	|T|1	|TO|1	|TOK|1	|TOKY|1	|TOKYO|1	|TOKYOn|1	|TOKYOni|1
+default	1	watasihaTOMda	|w|1	|わ|1	|わt|1	|わた|1	|わたs|1	|わたし|1	|わたしh|1	|わたしは|1	|わたしはT|1	|わたしはTO|1	|わたしはTOM|1	|わたしはTOMd|1	|わたしはTOMda|1
+default	1	iPhonewo	|い|1	|いP|1	|いPh|1	|いPho|1	|いPhon|1	|いPhone|1	|いPhonew|1	|いPhonewo|1
+default	1	kaIPhonewo	|k|1	|か|1	|かI|1	|かIP|1	|かIPh|1	|かIPho|1	|かIPhon|1	|かIPhone|1	|かIPhonew|1	|かIPhonewo|1
+default	1	USBwokau	|U|1	|US|1	|USB|1	|USBw|1	|USBwo|1	|USBwok|1	|USBwoka|1	|USBwokau|1
+default	1	USBnnwo	|U|1	|US|1	|USB|1	|USBn|1	|USBnn|1	|USBnnw|1	|USBnnwo|1
+default	1	PCde	|P|1	|PC|1	|PCd|1	|PCde|1
+default	1	CDn	|C|1	|CD|1	|CDn|1
+default	1	N	|N|1
+default	1	NN	|N|1	|NN|1
+default	1	Nn	|N|1	|Nn|1
+default	1	Nna	|N|1	|Nn|1	|Nna|1
+default	1	NA	|N|1	|NA|1
+default	1	Ann	|A|1	|An|1	|Ann|1
+default	1	Anna	|A|1	|An|1	|Ann|1	|Anna|1
+default	1	Akk	|A|1	|Ak|1	|Akk|1
+default	1	Akka	|A|1	|Ak|1	|Akk|1	|Akka|1
+default	1	A;;	|A|1	|Aっ|1	|Aっっ|1
+default	1	Akt	|A|1	|Ak|1	|Akt|1
+default	1	1A	|1|1	|1A|1
+default	1	1Aa	|1|1	|1A|1	|1Aa|1
+default	1	1a	|1|1	|1あ|1
+default	1	1ka	|1|1	|1k|1	|1か|1
+default	1	A1A	|A|1	|A1|1	|A1A|1
+default	1	A1<bs>a	|A|1	|A1|1	|A|1	|Aあ|1
+default	1	1A<bs>a	|1|1	|1A|1	|1|1	|1a|1
+default	1	-A	|ー|1	|ーA|1
+default	1	-Aa	|ー|1	|ーA|1	|ーAa|1
+default	1	.Aa	|。|1	|。A|1	|。Aa|1
+default	1	ka.Aa	|k|1	|か|1	|か。|1	|か。A|1	|か。Aa|1
+default	1	ka,Aa	|k|1	|か|1	|か、|1	|か、A|1	|か、Aa|1
+default	1	Az-	|A|1	|Az|1	|Azー|1
+default	1	Az.	|A|1	|Az|1	|Az。|1
+default	1	A{	|A|1	|A『|1
+default	1	A}	|A|1	|A』|1
+default	1	A_	|A|1	|A＿|1
+default	1	A+	|A|1	|A＋|1
+default	1	A=	|A|1	|A＝|1
+default	1	A"	|A|1	|A”|1
+default	1	A#	|A|1	|A＃|1
+default	1	A$	|A|1	|A＄|1
+default	1	A%	|A|1	|A％|1
+default	1	A&	|A|1	|A＆|1
+default	1	A*	|A|1	|A＊|1
+default	1	A<	|A|1	|A＜|1
+default	1	A>	|A|1	|A＞|1
+default	1	A^	|A|1	|A＾|1
+default	1	A`	|A|1	|A｀|1
+default	1	A\\\\	|A|1	|A￥|1	|A￥￥|1
+default	1	kasaA<bs><bs>ka	|k|1	|か|1	|かs|1	|かさ|1	|かさA|1	|かさ|1	|か|1	|かk|1	|かか|1
+default	1	kyaA<bs><bs>ka	|k|1	|ky|1	|きゃ|1	|きゃA|1	|きゃ|1	|き|1	|きk|1	|きか|1
+default	1	kyaA<bs><bs><bs>ka	|k|1	|ky|1	|きゃ|1	|きゃA|1	|きゃ|1	|き|1	||1	|k|1	|か|1
+default	1	A<bs><bs>ka	|A|1	||1	||1	|k|1	|ka|1
+default	1	kA<bs><bs>ka	|k|1	|kA|1	|k|1	||1	|k|1	|か|1
+default	1	kA<bs><bs><bs>ka	|k|1	|kA|1	|k|1	||1	||1	|k|1	|か|1
+default	1	1A<bs><bs>ka	|1|1	|1A|1	|1|1	||1	|k|1	|か|1
+default	1	.A<bs><bs>ka	|。|1	|。A|1	|。|1	||1	|k|1	|か|1
+default	1	kaAa<bs><bs><bs>ka	|k|1	|か|1	|かA|1	|かAa|1	|かA|1	|か|1	||1	|k|1	|か|1
+default	1	Ak;	|A|1	|Ak|1	|Akっ|1
+default	1	Ah;	|A|1	|Ah|1	|Ahっ|1
+default	1	An1	|A|1	|An|1	|An1|1
+default	1	An-	|A|1	|An|1	|Anー|1
+default	1	An,	|A|1	|An|1	|An、|1
+default	1	An.a	|A|1	|An|1	|An。|1	|An。あ|1
+default	1	Aka;	|A|1	|Ak|1	|Aka|1	|Akaっ|1
+default	1	Akt;	|A|1	|Ak|1	|Akt|1	|Aktっ|1
+default	1	A;t	|A|1	|Aっ|1	|Aっt|1
+default	1	Az/	|A|1	|Az|1	|Az・|1
+default	1	Ak1	|A|1	|Ak|1	|Ak1|1
+default	1	An<enter>a	|A|1	|An|1	An||1	|あ|1
+default	1	An<space>	|A|1	|An|1	|An|1
+default	1	An;	|A|1	|An|1	|Anっ|1
+default	1	Ann,	|A|1	|An|1	|Ann|1	|Ann、|1
+default	1	A<bs>k;	|A|1	||1	|k|1	|kっ|1
+default	1	A<bs>Aka	|A|1	||1	|A|1	|Ak|1	|Aka|1
+default	1	A<bs>1ka	|A|1	||1	|1|1	|1k|1	|1か|1
+default	1	A<bs><enter>ka	|A|1	||1	||1	|k|1	|ka|1
+default	1	A<bs><esc>ka	|A|1	||1	||1	|k|1	|ka|1
+default	1	A<bs><space>ka	|A|1	||1	　 ||1	|k|1	|ka|1
+default	1	nA<bs>n	|n|1	|んA|1	|ん|1	|んn|1
+default	1	nnA<bs>a	|n|1	|ん|1	|んA|1	|ん|1	|んa|1
+default	1	ktA<bs>;	|k|1	|こと|1	|ことA|1	|こと|1	|ことっ|1
+default	1	kaA<bs>A<bs>ka	|k|1	|か|1	|かA|1	|か|1	|かA|1	|か|1	|かk|1	|かka|1
+default	1	kaA<bs>n	|k|1	|か|1	|かA|1	|か|1	|かn|1
+default	1	kaA<bs>n;	|k|1	|か|1	|かA|1	|か|1	|かn|1	|かnっ|1
+default	1	kaA<bs>n<bs>ka	|k|1	|か|1	|かA|1	|か|1	|かn|1	|か|1	|かk|1	|かka|1
+default	1	kaA<bs>n<bs><bs>ka	|k|1	|か|1	|かA|1	|か|1	|かn|1	|か|1	||1	|k|1	|か|1
+default	1	A1<bs>ka	|A|1	|A1|1	|A|1	|Ak|1	|Aか|1
+default	1	A1<bs><bs>ka	|A|1	|A1|1	|A|1	||1	|k|1	|か|1
+default	1	A1B<bs><bs>ka	|A|1	|A1|1	|A1B|1	|A1|1	|A|1	|Ak|1	|Aか|1
+default	1	Aa1<bs>k	|A|1	|Aa|1	|Aa1|1	|Aa|1	|Aak|1
+default	1	A;<bs>k;	|A|1	|Aっ|1	|A|1	|Ak|1	|Aかた|1
+default	1	sakAk<bs><bs><bs>ka	|s|1	|さ|1	|さk|1	|さkA|1	|さkAk|1	|さkA|1	|さk|1	|さ|1	|さk|1	|さか|1
+default	1	ka<bs>Aka	|k|1	|か|1	||1	|A|1	|Ak|1	|Aka|1
+default	1	kaka<bs><bs>A<bs>ka	|k|1	|か|1	|かk|1	|かか|1	|か|1	||1	|A|1	||1	|k|1	|ka|1
+default	1	Aka<bs><bs><bs><bs>ka	|A|1	|Ak|1	|Aka|1	|Ak|1	|A|1	||1	||1	|k|1	|ka|1
+tuinazik	0	0	|0|1
+tuinazik	0	0a	|0|1	|0あ|1
+tuinazik	0	k1	|k|1	|k1|1
+tuinazik	0	a1	|あ|1	|あ1|1
+tuinazik	0	n2	|n|1	|n2|1
+tuinazik	0	22	|2|1	|22|1
+tuinazik	0	n3a	|n|1	|n3|1	|n3あ|1
+tuinazik	0	4	|4|1
+tuinazik	0	4a	|4|1	|4あ|1
+tuinazik	0	k5	|k|1	|k5|1
+tuinazik	0	a5	|あ|1	|あ5|1
+tuinazik	0	n6	|n|1	|n6|1
+tuinazik	0	66	|6|1	|66|1
+tuinazik	0	n7a	|n|1	|n7|1	|n7あ|1
+tuinazik	0	8	|8|1
+tuinazik	0	8a	|8|1	|8あ|1
+tuinazik	0	k9	|k|1	|k9|1
+tuinazik	0	a9	|あ|1	|あ9|1
+tuinazik	0	n!	|n|1	|n！|1
+tuinazik	0	!!	|！|1	|！！|1
+tuinazik	0	n"a	|n|1	|n”|1	|n”あ|1
+tuinazik	0	k#	|k|1	|k＃|1
+tuinazik	0	$	|＄|1
+tuinazik	0	$a	|＄|1	|＄あ|1
+tuinazik	0	k%	|k|1	|k％|1
+tuinazik	0	a%	|あ|1	|あ％|1
+tuinazik	0	n&	|n|1	|n＆|1
+tuinazik	0	&&	|＆|1	|＆＆|1
+tuinazik	0	n'a	|n|1	|n’|1	|n’あ|1
+tuinazik	0	(	|（|1
+tuinazik	0	(a	|（|1	|（あ|1
+tuinazik	0	k)	|k|1	|k）|1
+tuinazik	0	a)	|あ|1	|あ）|1
+tuinazik	0	n=	|n|1	|n＝|1
+tuinazik	0	==	|＝|1	|＝＝|1
+tuinazik	0	n~a	|n|1	|n〜|1	|n〜あ|1
+tuinazik	0	\|	|｜|1
+tuinazik	0	\|a	|｜|1	|｜あ|1
+tuinazik	0	k`	|k|1	|k｀|1
+tuinazik	0	a`	|あ|1	|あ｀|1
+tuinazik	0	n{	|n|1	|n『|1
+tuinazik	0	{{	|『|1	|『『|1
+tuinazik	0	n+a	|n|1	|n＋|1	|n＋あ|1
+tuinazik	0	*	|＊|1
+tuinazik	0	*a	|＊|1	|＊あ|1
+tuinazik	0	k}	|k|1	|k』|1
+tuinazik	0	a}	|あ|1	|あ』|1
+tuinazik	0	n<	|n|1	|n＜|1
+tuinazik	0	<<	|＜|1	|＜＜|1
+tuinazik	0	n>a	|n|1	|n＞|1	|n＞あ|1
+tuinazik	0	?	|？|1
+tuinazik	0	?a	|？|1	|？あ|1
+tuinazik	0	k_	|k|1	|紅冨台寺|1
+tuinazik	0	a_	|あ|1	|あ＿|1
+tuinazik	0	n-	|n|1	|nー|1
+tuinazik	0	--	|ー|1	|ーー|1
+tuinazik	0	n^a	|n|1	|n＾|1	|n＾あ|1
+tuinazik	0	\\	|￥|1
+tuinazik	0	\\a	|￥|1	|￥あ|1
+tuinazik	0	k@	|k|1	|こい|1
+tuinazik	0	a@	|あ|1	|あ＠|1
+tuinazik	0	n[	|n|1	|n「|1
+tuinazik	0	[[	|「|1	|「「|1
+tuinazik	0	n;a	|n|1	|ので|1	|のであ|1
+tuinazik	0	:	|ー|1
+tuinazik	0	:a	|ー|1	|ーあ|1
+tuinazik	0	k]	|k|1	|如月追儺祭|1
+tuinazik	0	a]	|あ|1	|あ」|1
+tuinazik	0	n,	|n|1	|なの|1
+tuinazik	0	,,	|、|1	|、、|1
+tuinazik	0	n.a	|n|1	|ぬ|1	|ぬあ|1
+tuinazik	0	/	|・|1
+tuinazik	0	/a	|・|1	|・あ|1
+tuinazik	0	nA	|n|1	|nA|1
+tuinazik	0	nAa	|n|1	|nA|1	|nAa|1
+tuinazik	0	Ba	|B|1	|Ba|1
+tuinazik	0	nK	|n|1	|nK|1
+tuinazik	0	nKa	|n|1	|nK|1	|nKa|1
+tuinazik	0	Na	|N|1	|Na|1
+tuinazik	0	nZ	|n|1	|nZ|1
+tuinazik	0	nZa	|n|1	|nZ|1	|nZa|1
+tuinazik	0	nnna	|n|1	|ん|1	|んn|1	|んな|1
+tuinazik	0	nn<bs>a	|n|1	|ん|1	||1	|あ|1
+tuinazik	0	kya<bs><bs>i	|k|1	|ky|1	|きゃ|1	|き|1	||1	|い|1
+tuinazik	0	lwa<bs><bs>i	|l|1	|ぇい|1	|ぇいあ|1	|ぇい|1	|ぇ|1	|ぇい|1
+default	1	0	|0|1
+default	1	0a	|0|1	|0あ|1
+default	1	k1	|k|1	|k1|1
+default	1	a1	|あ|1	|あ1|1
+default	1	n2	|n|1	|ん2|1
+default	1	22	|2|1	|22|1
+default	1	n3a	|n|1	|ん3|1	|ん3あ|1
+default	1	4	|4|1
+default	1	4a	|4|1	|4あ|1
+default	1	k5	|k|1	|k5|1
+default	1	a5	|あ|1	|あ5|1
+default	1	n6	|n|1	|ん6|1
+default	1	66	|6|1	|66|1
+default	1	n7a	|n|1	|ん7|1	|ん7あ|1
+default	1	8	|8|1
+default	1	8a	|8|1	|8あ|1
+default	1	k9	|k|1	|k9|1
+default	1	a9	|あ|1	|あ9|1
+default	1	n!	|n|1	|ん！|1
+default	1	!!	|！|1	|！！|1
+default	1	n"a	|n|1	|ん”|1	|ん”あ|1
+default	1	k#	|k|1	|k＃|1
+default	1	$	|＄|1
+default	1	$a	|＄|1	|＄あ|1
+default	1	k%	|k|1	|k％|1
+default	1	a%	|あ|1	|あ％|1
+default	1	n&	|n|1	|ん＆|1
+default	1	&&	|＆|1	|＆＆|1
+default	1	n'a	|n|1	|ん’|1	|ん’あ|1
+default	1	(	|（|1
+default	1	(a	|（|1	|（あ|1
+default	1	k)	|k|1	|k）|1
+default	1	a)	|あ|1	|あ）|1
+default	1	n=	|n|1	|ん＝|1
+default	1	==	|＝|1	|＝＝|1
+default	1	n~a	|n|1	|ん〜|1	|ん〜あ|1
+default	1	\|	|｜|1
+default	1	\|a	|｜|1	|｜あ|1
+default	1	k`	|k|1	|k｀|1
+default	1	a`	|あ|1	|あ｀|1
+default	1	n{	|n|1	|ん『|1
+default	1	{{	|『|1	|『『|1
+default	1	n+a	|n|1	|ん＋|1	|ん＋あ|1
+default	1	*	|＊|1
+default	1	*a	|＊|1	|＊あ|1
+default	1	k}	|k|1	|k』|1
+default	1	a}	|あ|1	|あ』|1
+default	1	n<	|n|1	|ん＜|1
+default	1	<<	|＜|1	|＜＜|1
+default	1	n>a	|n|1	|ん＞|1	|ん＞あ|1
+default	1	?	|？|1
+default	1	?a	|？|1	|？あ|1
+default	1	k_	|k|1	|k＿|1
+default	1	a_	|あ|1	|あ＿|1
+default	1	n-	|n|1	|んー|1
+default	1	--	|ー|1	|ーー|1
+default	1	n^a	|n|1	|ん＾|1	|ん＾あ|1
+default	1	\\	|￥|1
+default	1	\\a	|￥|1	|￥あ|1
+default	1	k@	|k|1	|k＠|1
+default	1	a@	|あ|1	|あ＠|1
+default	1	n[	|n|1	|ん「|1
+default	1	[[	|「|1	|「「|1
+default	1	n;a	|n|1	|ので|1	|のであ|1
+default	1	:	|：|1
+default	1	:a	|：|1	|：あ|1
+default	1	k]	|k|1	|k」|1
+default	1	a]	|あ|1	|あ」|1
+default	1	n,	|n|1	|ん、|1
+default	1	,,	|、|1	|、、|1
+default	1	n.a	|n|1	|ん。|1	|ん。あ|1
+default	1	/	|・|1
+default	1	/a	|・|1	|・あ|1
+default	1	nA	|n|1	|んA|1
+default	1	nAa	|n|1	|んA|1	|んAa|1
+default	1	Ba	|B|1	|Ba|1
+default	1	nK	|n|1	|んK|1
+default	1	nKa	|n|1	|んK|1	|んKa|1
+default	1	Na	|N|1	|Na|1
+default	1	nZ	|n|1	|んZ|1
+default	1	nZa	|n|1	|んZ|1	|んZa|1
+default	1	nnna	|n|1	|ん|1	|んn|1	|んな|1
+default	1	nn<bs>a	|n|1	|ん|1	||1	|あ|1
+default	1	kya<bs><bs>i	|k|1	|ky|1	|きゃ|1	|き|1	||1	|い|1
+default	1	kt<bs>a	|k|1	|こと|1	|こ|1	|こあ|1
+default	1	lwa<bs><bs>i	|l|1	|lw|1	|ゎ|1	||1	||1	|い|1

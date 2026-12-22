@@ -1257,3 +1257,32 @@ fn zenz_does_not_override_calc_postal_user_word() {
 
 
 
+
+/// ライブ変換のままEnterで確定した時に、打ちかけの字が消えない。
+#[test]
+fn enter_keeps_pending_letters_in_live() {
+    for (pack, keys, want) in [(true, "ka", "かABC"), (false, "ka", "かABC")] {
+        let mut r = Rig::new();
+        r.cfg.live = true;
+        if pack {
+            r.table = Table::mac_default();
+            r.table.add_tuinazik_pack();
+        }
+        r.typ(keys);
+        for c in ['A', 'B', 'C'] {
+            r.key_m(Key::Char(c), Mods { shift: true, ..Default::default() });
+        }
+        let shown = r.view().text;
+        r.key(Key::Enter);
+        assert_eq!((shown.as_str(), r.out.as_str()), (want, want), "pack={pack}");
+    }
+    for s in ["kan", "kak", "nihon", "kakaky"] {
+        let mut r = Rig::new();
+        r.cfg.live = true;
+        r.typ(s);
+        let shown = r.view().text;
+        r.key(Key::Enter);
+        let want = shown.strip_suffix('n').map(|x| format!("{x}ん")).unwrap_or(shown);
+        assert_eq!(r.out, want, "{s}");
+    }
+}

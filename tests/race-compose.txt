@@ -19,4 +19,4 @@ key SPACE
 wait 150
 key BACK
 wait 150
-expect にほん
+expect 日本

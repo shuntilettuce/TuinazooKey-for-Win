@@ -807,12 +807,21 @@ fn package() -> R {
     let r = root();
     let top = r.clone();
     let out = r.join("dist/package");
+    // 配る物にビルドしたPCのパス (ユーザー名) を残さない
+    let home = std::env::var("USERPROFILE").map_err(e)?;
+    let remap = format!("--remap-path-prefix={}=src\u{1f}--remap-path-prefix={home}=home", plain(&r));
     // 配る物は必ずここで作り直す (前は作り置きを写していたので、32bitのDLLだけ古いアイコンのまま配られた)
     for args in [
         &["build", "--release", "-p", "tzk-tsf", "-p", "tuinazookey-setup"][..],
         &["build", "--release", "-p", "tzk-tsf", "--target", "i686-pc-windows-msvc"][..],
     ] {
-        let st = std::process::Command::new("cargo").args(args).env("CARGO_TARGET_DIR", r.join("target")).current_dir(&r).status().map_err(e)?;
+        let st = std::process::Command::new("cargo")
+            .args(args)
+            .env("CARGO_TARGET_DIR", plain(&r.join("target")))
+            .env("CARGO_ENCODED_RUSTFLAGS", &remap)
+            .current_dir(plain(&r))
+            .status()
+            .map_err(e)?;
         if !st.success() {
             return Err(format!("cargo {} が失敗した", args.join(" ")));
         }
@@ -845,6 +854,7 @@ fn package() -> R {
     copy(&r.join("crates/zenz/llama.cpp/LICENSE"), &out.join("LICENSE-llama.cpp.txt"))?;
     // Windows版のMIT。NOTICE.mdが参照する (MITは写しに著作権表示と許諾文を含める事を求める)
     copy(&r.join("LICENSE"), &out.join("LICENSE"))?;
+    let user = std::path::Path::new(&home).file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
     let mut total = 0u64;
     let mut stack = vec![out.clone()];
     while let Some(d) = stack.pop() {
@@ -853,6 +863,14 @@ fn package() -> R {
             if m.is_dir() {
                 stack.push(ent.path());
             } else {
+                let name = ent.file_name().to_string_lossy().to_lowercase();
+                if name.ends_with(".dll") || name.ends_with(".exe") {
+                    let b = std::fs::read(ent.path()).map_err(e)?.to_ascii_lowercase();
+                    let wide: Vec<u8> = user.encode_utf16().flat_map(|c| c.to_le_bytes()).collect();
+                    if !user.is_empty() && (b.windows(user.len()).any(|w| w == user.as_bytes()) || b.windows(wide.len()).any(|w| w == wide)) {
+                        return Err(format!("{} にユーザー名が残っている", plain(&ent.path())));
+                    }
+                }
                 total += m.len();
             }
         }
@@ -1146,9 +1164,10 @@ fn tables(args: &[String]) -> R {
 }
 
 /// 同梱するローマ字の表 (crates/core/data/romaji_tables.tsv) を作る。
-/// Mac版の本体から取り出した9個 (analysis/app_tables.tsvの #T0〜#T8) と、TUINAZIK・AZIK (前の版の #T0・#T9) を、名前の見出しで並べる。
-/// 見分け方: ACTは701行でDvorakの記号を使う。Mozcはzh→←。MS-IMEはkwa→くぁ。ことえりはcaが無い。
-/// かわせみ・EGBRIDGEはnn→ん (EGBRIDGEはwi→ゐ)。VJEはcu→きゅ。Macは341行でzh→←。
+/// Mac版の本体から取り出した9個 (analysis/app_tables.tsvの #T0〜#T8) と、TUINAZIK・AZIK・標準 (前の版の同名の物) を、名前の見出しで並べる。
+/// 見分け方: ACTは701行でDvorakの記号を使う。Mozcはzh→←。MS-IMEはkwa→くぁ。ATOKは241行でcaが無い (T3)。
+/// ことえりは310行でcaがある (T7)。かわせみ・EGBRIDGEはnn→ん (EGBRIDGEはwi→ゐ)。VJEはcu→きゅ。Macは341行でzh→←。
+/// 標準 (default) はMac版の標準ローマ字のベース (Windowsだけの綴りを足す前)。
 fn import_tables() -> R {
     let top = root().parent().unwrap().to_path_buf();
     let app = std::fs::read_to_string(top.join("analysis/app_tables.tsv")).map_err(e)?;
@@ -1173,18 +1192,20 @@ fn import_tables() -> R {
     // 前の版で名前を付けていれば、それを使う
     let tuinazik = find(&old, "T0").or_else(|_| find(&old, "tuinazik"))?;
     let azik = find(&old, "T9").or_else(|_| find(&old, "azik"))?;
+    let default = find(&old, "default")?;
     let order = [
         ("tuinazik", tuinazik),
         ("azik", azik),
         ("act", find(&app, "T0")?),
         ("mozc", find(&app, "T1")?),
         ("msime", find(&app, "T2")?),
-        ("kotoeri", find(&app, "T3")?),
+        ("kotoeri", find(&app, "T7")?),
         ("kawasemi", find(&app, "T4")?),
         ("egbridge", find(&app, "T5")?),
         ("vje", find(&app, "T6")?),
-        ("atok", find(&app, "T7")?),
+        ("atok", find(&app, "T3")?),
         ("mac", find(&app, "T8")?),
+        ("default", default),
     ];
     let mut out = String::from("# Tuinazookeyのローマ字の表。「#名前」の行から次の見出しまでが1つの表。\n# 形式: キーTAB出力。{any character} と {composition-separator} はazooKeyの書き方。\n");
     for (name, lines) in &order {

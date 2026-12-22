@@ -424,6 +424,11 @@ fn make_base_table(name: &str) -> Table {
     }
 }
 
+/// 入門パックを重ねる元の表。標準は、Windowsだけの綴りを足す前のMac版の表に重ねる。
+fn pack_base_table(name: &str) -> Table {
+    if name == "standard" { Table::mac_default() } else { make_base_table(name) }
+}
+
 /// いまの打鍵方式の表。設定が変わるまで作り直さない (1000行の表を毎打鍵つくらない)。
 pub fn table() -> Arc<Table> {
     static CACHE: Mutex<Option<(String, Arc<Table>)>> = Mutex::new(None);
@@ -434,7 +439,7 @@ pub fn table() -> Arc<Table> {
         let t = std::fs::metadata(custom_table_path()).and_then(|m| m.modified()).ok();
         name = format!("custom{t:?}");
     }
-    let pack = crate::settings::bool_of("tuinazik_pack", false) && tzk_core::romaji::tuinazik_pack_applies(&raw);
+    let pack = crate::settings::bool_of("tuinazik_pack", true) && tzk_core::romaji::tuinazik_pack_applies(&raw);
     let key = if pack { format!("{name}|pack") } else { name };
     let mut c = CACHE.lock().unwrap_or_else(|p| p.into_inner());
     if let Some((n, t)) = c.as_ref() {
@@ -442,11 +447,13 @@ pub fn table() -> Arc<Table> {
             return t.clone();
         }
     }
-    let mut base = make_base_table(&raw);
-    if pack {
+    let t = Arc::new(if pack {
+        let mut base = pack_base_table(&raw);
         base.add_tuinazik_pack();
-    }
-    let t = Arc::new(base);
+        base
+    } else {
+        make_base_table(&raw)
+    });
     *c = Some((key, t.clone()));
     t
 }
@@ -457,13 +464,11 @@ pub fn tuinazik_pack_pairs() -> Vec<(String, String)> {
     if !tzk_core::romaji::tuinazik_pack_applies(&name) {
         return Vec::new();
     }
-    let base = make_base_table(&name);
+    let base = pack_base_table(&name);
     let pack = tzk_core::romaji::tuinazik_pack();
-    let conflicts: Vec<bool> = pack.iter().map(|(k, _)| base.conflicts(k)).collect();
     pack.iter()
-        .zip(conflicts)
-        .filter(|(_, bad)| !*bad)
-        .map(|((k, v), _)| (k.clone(), v.clone()))
+        .filter(|(k, _)| !base.has_base_key(k))
+        .cloned()
         .collect()
 }
 

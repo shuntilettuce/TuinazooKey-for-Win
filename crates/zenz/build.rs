@@ -78,8 +78,9 @@ fn main() {
     if msvc {
         cfg.define("CMAKE_MSVC_RUNTIME_LIBRARY", "MultiThreadedDLL");
         // 既定の Release フラグが最適化なしになっていたので明示する。
-        cfg.define("CMAKE_C_FLAGS_RELEASE", "/O2 /Ob2 /DNDEBUG")
-            .define("CMAKE_CXX_FLAGS_RELEASE", "/O2 /Ob2 /DNDEBUG");
+        // __FILE__ にビルドしたPCのパス (ユーザー名) を残さない
+        let trim = format!("/O2 /Ob2 /DNDEBUG \"/d1trimfile:{}\\\\\"", std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default());
+        cfg.define("CMAKE_C_FLAGS_RELEASE", &trim).define("CMAKE_CXX_FLAGS_RELEASE", &trim);
         if x86 {
             // Visual Studio ジェネレータで 32 ビット (Win32) をターゲットにする。
             std::env::set_var("CMAKE_GENERATOR_PLATFORM", "Win32");

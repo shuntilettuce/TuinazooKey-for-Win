@@ -22,6 +22,7 @@ expect A
 key ESC
 key ESC
 clear
+set tuinazik_pack 0
 # 子音を2つ打って後ろを消し、母音を打つ
 type kk
 key BACK

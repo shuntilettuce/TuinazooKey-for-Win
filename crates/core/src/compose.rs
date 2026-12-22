@@ -454,14 +454,6 @@ fn push_unique(v: &mut Vec<Cand>, c: Cand) {
     v.push(c);
 }
 
-fn punct_map(c: char, style: u8) -> char {
-    match (c, style) {
-        ('。', 1) | ('。', 3) => '．',
-        ('、', 1) | ('、', 2) => '，',
-        _ => c,
-    }
-}
-
 impl Composer {
     pub fn new() -> Composer {
         Composer::default()
@@ -489,7 +481,7 @@ impl Composer {
     pub fn set_reading(&mut self, reading: &str) {
         self.reset();
         for ch in reading.chars() {
-            self.head.units.push(Unit { ch, keys_end: 0 });
+            self.head.units.push(Unit::new(ch, 0));
         }
     }
 
@@ -518,7 +510,7 @@ impl Composer {
         self.live_whole = false;
         self.head.keys.clear();
         for ch in text.chars() {
-            self.head.units.push(Unit { ch, keys_end: 0 });
+            self.head.units.push(Unit::new(ch, 0));
         }
         self.typed.clear();
     }
@@ -547,15 +539,6 @@ impl Composer {
             Some((self.head.keys.clone(), self.head.span_ends()))
         } else {
             None
-        }
-    }
-
-    fn map_punct(&mut self, style: u8) {
-        if style == 0 {
-            return;
-        }
-        for u in self.head.units.iter_mut() {
-            u.ch = punct_map(u.ch, style);
         }
     }
 
@@ -687,13 +670,17 @@ impl Composer {
     fn type_char(&mut self, c: char, shift: bool, svc: &mut Services) {
         // Shift+英字は大文字の英字をそのまま入れる (Mac版と同じ)
         if shift && c.is_ascii_alphabetic() {
-            self.head.flush(svc.table);
-            self.head.push_literal(c.to_ascii_uppercase());
+            if svc.table.mac_exact() {
+                // 打ちかけを確定せず、Mac版と同じく大文字を表に通す (続く英字はそのまま入る)
+                self.head.push(svc.table, c.to_ascii_uppercase());
+            } else {
+                self.head.flush(svc.table);
+                self.head.push_literal(c.to_ascii_uppercase());
+            }
             self.update_live(svc);
             return;
         }
-        self.head.push(svc.table, c);
-        self.map_punct(svc.cfg.punct);
+        self.head.push_styled(svc.table, c, svc.cfg.punct);
         self.update_live(svc);
         if self.tail.is_empty() && self.head.shown_pending().is_empty() && self.punct_ends(svc.cfg) {
             // 句読点での確定: そこまでを変換して確定する (ライブ変換の時はいま見えている形)
@@ -1007,7 +994,7 @@ impl Composer {
             self.live_segs.clear();
             self.live_fix = None;
             for ch in text.chars() {
-                self.head.units.push(Unit { ch, keys_end: 0 });
+                self.head.units.push(Unit::new(ch, 0));
             }
             self.reconv = Some(match key {
                 Key::Left => {
@@ -1114,11 +1101,19 @@ impl Composer {
                 self.reset();
             }
             Key::Enter => {
+                let settled = self.head.units.len();
                 self.head.flush(svc.table);
                 let reading = self.reading();
                 let out = if self.tail.is_empty() {
-                    let live = self.live.take();
-                    live.unwrap_or_else(|| self.head.kana())
+                    match self.live.take() {
+                        // ライブ変換の結果に入っていない打ちかけの字 (かABCのABC、kanのん) を足して確定する
+                        Some(l) if !self.live_whole => {
+                            let rest: String = self.head.units.iter().skip(settled).map(|u| u.ch).collect();
+                            format!("{l}{rest}")
+                        }
+                        Some(l) => l,
+                        None => self.head.kana(),
+                    }
                 } else {
                     reading.clone()
                 };
@@ -1899,7 +1894,7 @@ impl Composer {
         self.tail.clear();
         let n = keys.chars().count();
         for ch in reading.chars() {
-            self.head.units.push(Unit { ch, keys_end: n });
+            self.head.units.push(Unit::new(ch, n));
         }
         // 打ったキーが読みと合うなら残す (英字の打ち分けに使う)
         if self.head.units.len() == reading.chars().count() {

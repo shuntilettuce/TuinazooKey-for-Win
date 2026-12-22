@@ -13,4 +13,4 @@ wait 300
 key ctrl+shift+DOWN
 key ctrl+shift+DOWN
 key ENTER
-expect 箸
+expect 端
