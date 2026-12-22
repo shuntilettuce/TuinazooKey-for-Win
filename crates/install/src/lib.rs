@@ -379,17 +379,49 @@ pub fn cleanup_old_files(dir: &Path) {
 }
 
 /// 古い版のフォルダを消す。いま使う版とその1つ前、まだアプリが読み込んでいる版は残す。
+/// Windowsの登録が指すフォルダは消さず、いまの版の中身に置き換える。
 pub fn cleanup_versions(keep: &str) {
-    cleanup_versions_in(&app_dir(), keep);
+    cleanup_versions_in(&app_dir(), keep, &registered_paths());
 }
 
-fn cleanup_versions_in(app: &Path, keep: &str) {
+/// 機械側 (HKLM) の登録が指すファイル。最初に入れた時に1回だけ書かれ、版を上げても変わらない。
+/// 入力方式のアイコンと、管理者として動くアプリのDLLはここから読まれる。
+fn registered_paths() -> Vec<PathBuf> {
+    let tip = format!(r"Software\Microsoft\CTF\TIP\{CLSID_STR}\LanguageProfile\0x00000411\{PROFILE_STR}");
+    let com = format!(r"Software\Classes\CLSID\{CLSID_STR}\InprocServer32");
+    let wow = format!(r"Software\Classes\WOW6432Node\CLSID\{CLSID_STR}\InprocServer32");
+    [(tip, Some("IconFile")), (com, None), (wow, None)].iter().filter_map(|(k, n)| get_sz(HKEY_LOCAL_MACHINE, k, *n)).map(PathBuf::from).collect()
+}
+
+/// 登録が指すファイルを含む、appの直下のフォルダの名前。
+fn registered_dirs(app: &Path, files: &[PathBuf]) -> Vec<String> {
+    let base = format!("{}\\", app.display()).to_lowercase();
+    let mut v: Vec<String> = files
+        .iter()
+        .filter_map(|f| f.display().to_string().to_lowercase().strip_prefix(&base).and_then(|r| r.split('\\').next().map(str::to_string)))
+        .filter(|n| n.starts_with(|c: char| c.is_ascii_digit()))
+        .collect();
+    v.sort();
+    v.dedup();
+    v
+}
+
+fn cleanup_versions_in(app: &Path, keep: &str, registered: &[PathBuf]) {
+    let fixed = registered_dirs(app, registered);
+    for name in fixed.iter().filter(|n| *n != keep) {
+        let (cur, dir) = (app.join(keep), app.join(name));
+        if cur.join("tuinazookey.dll").exists() && !dll_in_use(&dir) {
+            remove_tree(&dir);
+            // 中身はハードリンクなので、置き場所は増えない
+            let _ = install_tree(&cur, &dir, Some(&cur));
+        }
+    }
     let Ok(rd) = std::fs::read_dir(app) else { return };
     let mut vers: Vec<(std::time::SystemTime, PathBuf)> = Vec::new();
     for e in rd.flatten() {
         let (path, name) = (e.path(), e.file_name().to_string_lossy().to_string());
         // 版の名前でない物 (落とした物を置く download など) は数えないし、消さない
-        if !path.is_dir() || name == keep || !name.starts_with(|c: char| c.is_ascii_digit()) {
+        if !path.is_dir() || name == keep || fixed.contains(&name.to_lowercase()) || !name.starts_with(|c: char| c.is_ascii_digit()) {
             continue;
         }
         if name.ends_with(".tmp") {
@@ -527,11 +559,35 @@ mod update_tests {
         }
         // 0.2.0 はアプリが読み込んだまま (書き込みを許さない開き方で代える)
         let held = std::fs::OpenOptions::new().read(true).share_mode(1).open(d.join("0.2.0/tuinazookey.dll")).unwrap();
-        cleanup_versions_in(&d, "0.2.4");
+        cleanup_versions_in(&d, "0.2.4", &[]);
         let left = |v: &str| d.join(v).join("tuinazookey.dll").exists();
         assert!(left("0.2.4") && left("0.2.3") && left("download") && left("0.2.0"));
         assert!(!left("0.2.2") && !left("0.2.1") && !left("0.2.5.tmp"));
         drop(held);
+        remove_tree(&d);
+    }
+
+    /// 登録が指す最初の版のフォルダは、消えていても今の版の中身で戻る。
+    #[test]
+    fn registered_version_is_kept_with_current_files() {
+        let d = temp("registered");
+        for v in ["0.2.1", "0.2.2", "0.2.3", "0.2.4"] {
+            std::fs::create_dir_all(d.join(v).join("x86")).unwrap();
+            std::fs::write(d.join(v).join("tuinazookey.dll"), v).unwrap();
+            std::fs::write(d.join(v).join("x86/tuinazookey.dll"), v).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        // 0.1.1は消えた後、よそのフォルダは対象外
+        let reg = [d.join("0.1.1\\x86\\tuinazookey.dll"), d.join("0.1.1\\tuinazookey.dll"), PathBuf::from("C:\\よそ\\0.1.0\\tuinazookey.dll")];
+        let read = |v: &str| std::fs::read_to_string(d.join(v)).unwrap_or_default();
+        for _ in 0..2 {
+            cleanup_versions_in(&d, "0.2.4", &reg);
+            assert_eq!((read("0.1.1/tuinazookey.dll").as_str(), read("0.1.1/x86/tuinazookey.dll").as_str()), ("0.2.4", "0.2.4"));
+            assert!(read("0.2.4/tuinazookey.dll") == "0.2.4" && read("0.2.3/tuinazookey.dll") == "0.2.3" && !d.join("0.2.1").exists() && !d.join("0.2.2").exists());
+        }
+        // 登録先が1つ前の版の時も、今の版の中身になる
+        cleanup_versions_in(&d, "0.2.4", &[d.join("0.2.3\\x86\\tuinazookey.dll")]);
+        assert_eq!(read("0.2.3/x86/tuinazookey.dll"), "0.2.4");
         remove_tree(&d);
     }
 
