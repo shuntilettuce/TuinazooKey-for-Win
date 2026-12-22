@@ -1,6 +1,6 @@
 ﻿[package]
 name = "tzk-core"
-version = "0.2.3"
+version = "0.2.4"
 edition = "2021"
 description = "Composition logic of Tuinazookey for Windows (no TSF)"
 

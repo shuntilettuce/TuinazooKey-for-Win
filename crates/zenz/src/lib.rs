@@ -261,12 +261,28 @@ pub struct Zenz {
     prev_tokens: Vec<i32>,
 }
 
+#[cfg(target_arch = "x86_64")]
+fn cpu_has(f: &str) -> bool {
+    match f {
+        "avx2" => is_x86_feature_detected!("avx2"),
+        "fma" => is_x86_feature_detected!("fma"),
+        "f16c" => is_x86_feature_detected!("f16c"),
+        "bmi2" => is_x86_feature_detected!("bmi2"),
+        _ => false,
+    }
+}
+
 impl Zenz {
     // モデルを読み込み、候補評価用のコンテキストを作る。
     // threads は生成とバッチ処理の両方に使うスレッド数。
     pub fn open(path: &Path, threads: i32) -> Result<Zenz, String> {
         if !path.is_file() {
             return Err(format!("モデルファイルが見つからない: {}", path.display()));
+        }
+        // x64のggmlはAVX2などの命令を前提にビルドしてある。無いCPUで呼ぶと本体ごと落ちるので、開く前に断る
+        #[cfg(target_arch = "x86_64")]
+        if !["avx2", "fma", "f16c", "bmi2"].iter().all(|f| cpu_has(f)) {
+            return Err("CPUがAVX2に対応していない".into());
         }
         let cpath = CString::new(path.to_string_lossy().as_bytes())
             .map_err(|_| "モデルパスに NUL 文字が含まれている".to_string())?;

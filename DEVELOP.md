@@ -99,7 +99,7 @@ cargo build -p tzk-tsf --release
 
 手順 (版を x.y.z にする時):
 
-1. 6つの`Cargo.toml`と`crates/setup/setup.rc`・`crates/tsf/res/tuinazookey.rc`の版を上げる
+1. 7つの`Cargo.toml`と`crates/setup/setup.rc`・`crates/tsf/res/tuinazookey.rc`の版を上げる
 2. `cargo build --release` → `xtask package`
 3. `dist\package` に入って `C:\Windows\System32\tar.exe -a -c -f ..\tuinazookey-v<版>-win64.zip *`。`-C dist\package .` で作ると中の名前が `./` で始まり、エクスプローラーの展開が「無効です」と言って開けない (0.2.1で起きた)
    - Git Bashの`tar.exe`はGNU tarで、`-a`でもzipを作らずtarになる。必ずWindowsのtar.exeを使う
