@@ -386,10 +386,9 @@ const TABS: &[Tab] = &[
                 icon: '\u{E950}',
                 name: "変換エンジン（shuntelligence）",
                 rows: &[
-                    r("変換モデル", Ctl::Popup { key: "model", def: "standard", opts: MODEL_OPTS }),
-                    note("変換にはshuntelligence Open v2を使い、AI変換(zenz)がオンの時はzenz-v3.2-smallで候補を選び直します。軽いモデルにすると、入力中のもたつきが改善されることがあります。"),
-                    t("AI変換 (zenz)", "zenz", true),
-                    Row { label: "AI変換の推論回数", ctl: Ctl::Popup { key: "zenz_limit", def: "5", opts: &[("1", "1"), ("2", "2"), ("3", "3"), ("5", "5"), ("10", "10")] }, indent: false, dep: None, when: Some(("zenz", "!0")) },
+                    r("変換モデル", Ctl::Popup { key: "model", def: "zenz", opts: MODEL_OPTS }),
+                    note("zenz：shuntelligence Open v2 (S9) が出した候補から、zenz-v3.2-smallが選び直します。Mac版と同じ変換の癖になります。shuntelligence：zenzを使わずに変換します。軽いモデルにすると、入力中のもたつきが改善されることがあります。"),
+                    Row { label: "zenzの推論回数", ctl: Ctl::Popup { key: "zenz_limit", def: "5", opts: &[("1", "1"), ("2", "2"), ("3", "3"), ("5", "5"), ("10", "10")] }, indent: false, dep: None, when: Some(("__zenz", "1")) },
                     r("誤字訂正", Ctl::Popup { key: "typo_fix", def: "1", opts: &[("オフ", "0"), ("候補", "1"), ("置換", "2")] }),
                     note("候補：打ち間違いを直した語を「もしかして」の候補に出します。置換：ライブ変換と変換の結果を直した形にします。"),
                     t("英字の打ち分け", "latin", false),
@@ -417,7 +416,7 @@ const TABS: &[Tab] = &[
     },
 ];
 
-const MODEL_OPTS: &[(&str, &str)] = &[("標準 (S9)", "standard"), ("軽い (XS6)", "light")];
+const MODEL_OPTS: &[(&str, &str)] = &[("zenz (zenz-v3.2-small)", "zenz"), ("shuntelligence 標準 (S9)", "standard"), ("shuntelligence 軽い (XS6)", "light")];
 
 fn info(id: u32) -> String {
     match id {
@@ -1420,6 +1419,9 @@ fn pack_state() -> &'static str {
 fn shown(row: &Row) -> bool {
     row.when
         .map(|(k, v)| {
+            if k == "__zenz" {
+                return crate::shared::zenz_selected() == (v == "1");
+            }
             if k == "__pack_state" {
                 let cur = pack_state();
                 return match v {

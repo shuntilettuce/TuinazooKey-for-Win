@@ -84,9 +84,23 @@ pub const MODELS: [(&str, &str, &str); 2] = [
     ("light", "軽い (XS6)", "shuntelligence-open-XS6.bin"),
 ];
 
+/// 設定の「変換モデル」の値。前の設定の値 purexs はXS6にする。無ければzenz
+fn model_setting() -> String {
+    match crate::settings::get("model").filter(|v| !v.is_empty()) {
+        Some(v) if v == "purexs" => "light".into(),
+        Some(v) => v,
+        None => "zenz".into(),
+    }
+}
+
+/// 変換モデルにzenzを選んでいるか。zenzはshuntelligence (S9) が出した候補から選び直す
+pub fn zenz_selected() -> bool {
+    model_setting() == "zenz"
+}
+
 pub fn model_name() -> String {
-    let cur = crate::settings::get("model").map(|v| if v == "purexs" { "light".to_string() } else { v });
-    MODELS.iter().find(|m| Some(m.0) == cur.as_deref()).unwrap_or(&MODELS[0]).2.into()
+    let cur = model_setting();
+    MODELS.iter().find(|m| m.0 == cur).unwrap_or(&MODELS[0]).2.into()
 }
 
 /// 裏のスレッドでエンジンを開く (まだなら)。
@@ -379,7 +393,7 @@ pub fn config() -> Config {
     c.show_synonyms = bool_of("show_synonyms", false);
     c.group_cands = bool_of("group_cands", false);
     c.space2 = c.punct_commit && bool_of("space2", false);
-    c.zenz = bool_of("zenz", true);
+    c.zenz = zenz_selected();
     c.zenz_limit = int_of("zenz_limit", 5).clamp(1, 10) as usize;
     // 配信モード: 学習せず、学習した候補と予測を出さない
     if bool_of("stream_mode", false) {
