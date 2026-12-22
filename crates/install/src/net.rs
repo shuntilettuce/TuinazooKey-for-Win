@@ -125,14 +125,24 @@ fn get(url: &str, mut f: impl FnMut(&[u8]) -> bool) -> Result<(), String> {
                 return Err(format!("サーバーが {status} を返しました"));
             }
             let mut quit = false;
+            let mut cut = false;
             loop {
                 let mut avail = 0u32;
-                if WinHttpQueryDataAvailable(req, &mut avail).is_err() || avail == 0 {
+                // 途中で切れたのを「終わり」と取り違えない
+                if WinHttpQueryDataAvailable(req, &mut avail).is_err() {
+                    cut = true;
+                    break;
+                }
+                if avail == 0 {
                     break;
                 }
                 let mut buf = vec![0u8; avail as usize];
                 let mut got = 0u32;
-                if WinHttpReadData(req, buf.as_mut_ptr() as *mut _, avail, &mut got).is_err() || got == 0 {
+                if WinHttpReadData(req, buf.as_mut_ptr() as *mut _, avail, &mut got).is_err() {
+                    cut = true;
+                    break;
+                }
+                if got == 0 {
                     break;
                 }
                 if !f(&buf[..got as usize]) {
@@ -145,6 +155,9 @@ fn get(url: &str, mut f: impl FnMut(&[u8]) -> bool) -> Result<(), String> {
             let _ = WinHttpCloseHandle(ses);
             if quit {
                 return Err("中止しました".into());
+            }
+            if cut {
+                return Err("通信が途中で切れました".into());
             }
             return Ok(());
         }
@@ -165,15 +178,17 @@ pub fn get_text(url: &str) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out).into_owned())
 }
 
-/// ファイルとして取る。取った量の合計を返す。
-pub fn get_file(url: &str, dst: &Path, mut progress: impl FnMut(u64)) -> Result<u64, String> {
+/// ファイルとして取る。取った量の合計を返す。progress が false を返したら中止する。
+pub fn get_file(url: &str, dst: &Path, mut progress: impl FnMut(u64) -> bool) -> Result<u64, String> {
     if let Some(d) = dst.parent() {
         std::fs::create_dir_all(d).map_err(|e| format!("保存先を作れません：{e}"))?;
     }
     if !url.starts_with("http") {
         std::fs::copy(url, dst).map_err(|e| format!("写せません：{e}"))?;
         let n = std::fs::metadata(dst).map(|m| m.len()).unwrap_or(0);
-        progress(n);
+        if !progress(n) {
+            return Err("中止しました".into());
+        }
         return Ok(n);
     }
     let mut file = std::fs::File::create(dst).map_err(|e| format!("保存先を作れません：{e}"))?;
@@ -186,8 +201,7 @@ pub fn get_file(url: &str, dst: &Path, mut progress: impl FnMut(u64)) -> Result<
             return false;
         }
         total += b.len() as u64;
-        progress(total);
-        true
+        progress(total)
     });
     if let Some(e) = err {
         return Err(e);

@@ -29,7 +29,7 @@ Tuinazookey for Windowsは、macOSの日本語入力azooKey-Desktopの非公式�
 
 Releaseの本文に`<!-- 更新の確認`から`-->`までの行を書くと、ページには出ずに確認の画面の変更点になります。無い時は本文の箇条書きを出します。0.1.1は`latest.tsv`で版を確かめるので、Releaseには`latest.tsv`も置きます。
 
-0.1.0から移る場合は、Releaseの`tuinazookey-update.exe`を実行してください。前の版の辞書とモデルをそのまま使い、変わったファイルだけを落とします。管理者の確認は出ません。
+0.1.0から移る場合は、Releaseの`tuinazookey-update.exe`を実行してください。配布の一式を落として入れ直すので、間の版を飛ばしても更新できます。管理者の確認は出ません。
 
 ## アンインストール
 

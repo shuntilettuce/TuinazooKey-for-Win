@@ -121,18 +121,31 @@ pub fn download_and_install(r: &Release, p: &Progress) -> Result<(), String> {
     if r.sha256.len() != 64 {
         return Err("配布のファイルの確かめ方（SHA-256）がリリースにありません".into());
     }
-    let dir = crate::app_dir().join("download");
-    crate::remove_tree(&dir);
-    std::fs::create_dir_all(&dir).map_err(|e| format!("置き場所を作れません：{e}"))?;
+    crate::remove_tree(&crate::app_dir().join("download"));
+    // 中止した前の回がまだ片付けの途中でも混ざらないように、回ごとに別のフォルダにする
+    let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    let dir = crate::app_dir().join("download").join(format!("{}-{ms}", std::process::id()));
+    let r = fetch_and_start(r, p, &dir);
+    if r.is_err() {
+        crate::remove_tree(&dir);
+    }
+    r
+}
+
+fn fetch_and_start(r: &Release, p: &Progress, dir: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("置き場所を作れません：{e}"))?;
     let zip = dir.join(&r.zip_name);
     p.text("配布のファイルを取得しています");
     p.set(0, r.size);
-    net::get_file(&r.zip_url, &zip, |n| p.set(n, r.size))?;
+    net::get_file(&r.zip_url, &zip, |n| {
+        p.set(n, r.size);
+        !p.cancelled()
+    })?;
     p.text("中身を確かめています...");
     if hash::sha256_file(&zip) != r.sha256 {
-        crate::remove_tree(&dir);
         return Err("配布のファイルの中身がリリースと違います".into());
     }
+    p.check()?;
     p.text("展開しています...");
     let x = dir.join("x");
     std::fs::create_dir_all(&x).map_err(|e| e.to_string())?;
@@ -151,6 +164,7 @@ pub fn download_and_install(r: &Release, p: &Progress) -> Result<(), String> {
         return Err("配布のファイルを展開できませんでした".into());
     }
     let setup = find(&x, "tuinazookey-setup.exe").ok_or("配布のファイルにインストーラーがありません")?;
+    p.commit()?;
     p.text("インストーラーを起動しています...");
     std::process::Command::new(&setup).current_dir(setup.parent().unwrap_or(&x)).spawn().map_err(|e| format!("インストーラーを起動できません：{e}"))?;
     Ok(())
@@ -219,7 +233,7 @@ mod e2e {
         assert_eq!(r.changes, vec!["偽の版"]);
         let p = crate::ui::Progress::new();
         super::download_and_install(&r, &p).unwrap();
-        assert!(crate::app_dir().join("download/x/sub/readme.txt").exists());
+        assert!(super::find(&crate::app_dir().join("download"), "readme.txt").is_some());
         // 中身を書き換えると断る
         let mut bad = r.clone();
         bad.sha256 = "0".repeat(64);

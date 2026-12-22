@@ -1,8 +1,7 @@
 //! 更新用のファイルを落として、新しい版を組み立てる。setup・更新の道具・アプリの中の更新から使う。
 //!
-//! 配布のzipは2つ。人が入れる一式 (tuinazookey-vX-win64.zip) と、更新が落とす
-//! 変わったファイルだけのzip (tzk-delta-X.zip、0.2.1までは tuinazookey-update-X.zip)。表が後者を指す。
-//! 前の版と同じファイルはハードリンクで済ませ、落とす量を増やさない。
+//! 表は配布の一式のzip (tuinazookey-vX-win64.zip) を指す。0.2.3までは1つ前の版との差分のzipを
+//! 指していて、版を飛ばした人は足りないファイルが出て更新できなかった。
 
 use crate::manifest::Manifest;
 use crate::ui::Progress;
@@ -34,71 +33,19 @@ pub fn apply(m: &Manifest, current: &Path, p: &Progress) -> Result<(), String> {
         return Ok(());
     }
     let tmp = crate::app_dir().join(format!("{}.tmp", m.version));
-    crate::remove_tree(&tmp);
-    std::fs::create_dir_all(&tmp).map_err(|e| format!("置き場所を作れません：{e}"))?;
-
-    // 変わったファイルのzipを落として、SHA-256を確かめて展開する
-    if let Some(_) = &m.zip {
-        let zip = crate::app_dir().join(format!("{}.zip", m.version));
-        let _ = std::fs::remove_file(&zip);
-        p.text("更新用のファイルを取得しています");
-        p.set(0, m.zip_size);
-        net::get_file(&m.zip_url(), &zip, |n| p.set(n, m.zip_size))?;
-        if hash::sha256_file(&zip) != m.zip_sha {
-            let _ = std::fs::remove_file(&zip);
-            crate::remove_tree(&tmp);
-            return Err("更新用のファイルの中身が更新の表と違います".into());
-        }
-        p.text("展開しています...");
-        let ok = std::process::Command::new("tar")
-            .args(["-xf"])
-            .arg(&zip)
-            .arg("-C")
-            .arg(&tmp)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false);
-        let _ = std::fs::remove_file(&zip);
-        if !ok {
-            crate::remove_tree(&tmp);
-            return Err("更新用のファイルを展開できませんでした".into());
-        }
+    let zip = crate::app_dir().join(format!("{}.zip", m.version));
+    let made = assemble(m, current, &tmp, &zip, p).and_then(|_| {
+        // 読み込めるか確かめてから置く
+        p.text("新しい版を確かめています...");
+        let dll = if cfg!(target_pointer_width = "64") { "tuinazookey.dll" } else { "x86/tuinazookey.dll" };
+        crate::self_test(&tmp.join(dll), &m.version)?;
+        // ここから先は切り替えなので、中止は効かない
+        p.commit()
+    });
+    if let Err(e) = made {
+        crate::remove_tree(&tmp);
+        return Err(e);
     }
-
-    // 1つずつ確かめる。zipに無い物は、前の版に同じ物があればハードリンクで済ませる
-    p.text("ファイルを確かめています...");
-    for e in &m.files {
-        let f = tmp.join(&e.path);
-        if f.exists() {
-            let n = std::fs::metadata(&f).map(|x| x.len()).unwrap_or(0);
-            if n != e.size || hash::sha256_file(&f) != e.sha {
-                crate::remove_tree(&tmp);
-                return Err(format!("{} の中身が更新の表と違います", e.path));
-            }
-            continue;
-        }
-        let old = current.join(&e.path);
-        let same = std::fs::metadata(&old).map(|x| x.len() == e.size).unwrap_or(false) && hash::sha256_file(&old) == e.sha;
-        if !same {
-            crate::remove_tree(&tmp);
-            return Err(format!("{} が更新用のファイルにありません。zipから入れ直してください", e.path));
-        }
-        if let Some(d) = f.parent() {
-            let _ = std::fs::create_dir_all(d);
-        }
-        // 同じ物はハードリンクで済ませる。Program Files からはハードリンクを作れないことが
-        // あるので、その時は写す
-        if std::fs::hard_link(&old, &f).is_err() {
-            std::fs::copy(&old, &f).map_err(|e| format!("{}: {e}", f.display()))?;
-        }
-    }
-
-    // 読み込めるか確かめてから置く
-    p.text("新しい版を確かめています...");
-    let dll = if cfg!(target_pointer_width = "64") { "tuinazookey.dll".to_string() } else { "x86/tuinazookey.dll".to_string() };
-    crate::self_test(&tmp.join(&dll), &m.version)?;
 
     crate::remove_tree(&target);
     std::fs::rename(&tmp, &target).map_err(|e| format!("新しい版を置けません：{e}"))?;
@@ -112,9 +59,107 @@ pub fn apply(m: &Manifest, current: &Path, p: &Progress) -> Result<(), String> {
     Ok(())
 }
 
+/// 表のとおりの一式を tmp に作る。登録や今の版には触らない。
+fn assemble(m: &Manifest, current: &Path, tmp: &Path, zip: &Path, p: &Progress) -> Result<(), String> {
+    crate::remove_tree(tmp);
+    std::fs::create_dir_all(tmp).map_err(|e| format!("置き場所を作れません：{e}"))?;
+
+    // 変わったファイルのzipを落として、SHA-256を確かめて展開する
+    if m.zip.is_some() {
+        let _ = std::fs::remove_file(zip);
+        p.text("更新用のファイルを取得しています");
+        p.set(0, m.zip_size);
+        let got = net::get_file(&m.zip_url(), zip, |n| {
+            p.set(n, m.zip_size);
+            !p.cancelled()
+        });
+        if let Err(e) = got {
+            let _ = std::fs::remove_file(zip);
+            return Err(e);
+        }
+        if hash::sha256_file(zip) != m.zip_sha {
+            let _ = std::fs::remove_file(zip);
+            return Err("更新用のファイルの中身が更新の表と違います".into());
+        }
+        p.text("展開しています...");
+        let ok = std::process::Command::new("tar")
+            .args(["-xf"])
+            .arg(zip)
+            .arg("-C")
+            .arg(tmp)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        let _ = std::fs::remove_file(zip);
+        if !ok {
+            return Err("更新用のファイルを展開できませんでした".into());
+        }
+    }
+
+    // 1つずつ確かめる。zipに無い物は、前の版に同じ物があればハードリンクで済ませる
+    p.text("ファイルを確かめています...");
+    for e in &m.files {
+        p.check()?;
+        let f = tmp.join(&e.path);
+        if f.exists() {
+            let n = std::fs::metadata(&f).map(|x| x.len()).unwrap_or(0);
+            if n != e.size || hash::sha256_file(&f) != e.sha {
+                return Err(format!("{} の中身が更新の表と違います", e.path));
+            }
+            continue;
+        }
+        let old = current.join(&e.path);
+        let same = std::fs::metadata(&old).map(|x| x.len() == e.size).unwrap_or(false) && hash::sha256_file(&old) == e.sha;
+        if !same {
+            return Err(format!("{} が更新用のファイルにありません。zipから入れ直してください", e.path));
+        }
+        if let Some(d) = f.parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        // 同じ物はハードリンクで済ませる。Program Files からはハードリンクを作れないことが
+        // あるので、その時は写す
+        if std::fs::hard_link(&old, &f).is_err() {
+            std::fs::copy(&old, &f).map_err(|e| format!("{}: {e}", f.display()))?;
+        }
+    }
+    Ok(())
+}
+
 fn same_path(a: &Path, b: &Path) -> bool {
     match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
         (Ok(x), Ok(y)) => x == y,
         _ => a == b,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 実物で確かめる: TZK_T_MANIFEST の表で、TZK_T_CURRENT (版を飛ばした古い版のフォルダ) から一式を作れるか。
+    #[test]
+    #[ignore]
+    fn assemble_from_skipped_version() {
+        let v = |k: &str| std::env::var(k).unwrap();
+        let m = Manifest::parse(&std::fs::read_to_string(v("TZK_T_MANIFEST")).unwrap()).unwrap();
+        let d = std::env::temp_dir().join(format!("tzk-skip-{}", std::process::id()));
+        let r = assemble(&m, Path::new(&v("TZK_T_CURRENT")), &d.join("tmp"), &d.join("a.zip"), &Progress::new());
+        crate::remove_tree(&d);
+        r.unwrap();
+    }
+
+    #[test]
+    fn cancelled_download_stops() {
+        let d = std::env::temp_dir().join(format!("tzk-cancel-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("x.zip"), "zip").unwrap();
+        let m = Manifest { version: "9.9.9".into(), base: d.display().to_string(), zip: Some("x.zip".into()), ..Default::default() };
+        let p = Progress::new();
+        p.cancel();
+        assert_eq!(assemble(&m, &d, &d.join("tmp"), &d.join("a.zip"), &p), Err("中止しました".into()));
+        assert!(!d.join("a.zip").exists());
+        crate::remove_tree(&d);
     }
 }

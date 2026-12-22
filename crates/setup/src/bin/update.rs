@@ -1,6 +1,6 @@
 //! 0.1.0 から新しい版へ移るための小さな更新の道具。
 //!
-//! 辞書とモデルは今ある物をそのまま使うので、落とすのは変わったファイルだけ。
+//! 配布の一式を落とすので、どの版からでも移れる。
 //! 置き場所とCLSIDの切り替えはアプリの中の更新と同じ処理を通す。
 //!
 //!   tuinazookey-update.exe           確認して、聞いてから入れる
@@ -75,7 +75,7 @@ fn run(yes: bool) -> Result<(), String> {
         let picked = ui::choose(
             "TuinazooKeyの更新",
             &format!("最新版（v{}）がリリースされています", m.version),
-            &format!("内容：\n{notes}\n\nインストールしますか？\n（辞書とモデルはそのまま使うので、通信量は変わる部分だけです）"),
+            &format!("内容：\n{notes}\n\nインストールしますか？（約{} MB）", (m.zip_size + 524_288) / 1_048_576),
             &[Choice { label: "はい", id: 1, default: true }, Choice { label: "あとで", id: 0, default: false }],
         );
         if picked != 1 {

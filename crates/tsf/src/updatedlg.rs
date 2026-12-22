@@ -137,7 +137,7 @@ pub fn progress(heading: &str, body: &str, work: impl FnOnce(&Progress) -> Resul
     let p = Arc::new(Progress::new());
     let result: Arc<Mutex<Option<Result<(), String>>>> = Arc::new(Mutex::new(None));
     let finished = Arc::new(AtomicBool::new(false));
-    {
+    let worker = {
         let (p, result, finished) = (p.clone(), result.clone(), finished.clone());
         std::thread::spawn(move || {
             let r = work(&p);
@@ -145,12 +145,14 @@ pub fn progress(heading: &str, body: &str, work: impl FnOnce(&Progress) -> Resul
                 *g = Some(r);
             }
             finished.store(true, Ordering::SeqCst);
-        });
-    }
-    let picked = show(heading, body, Some((p.clone(), finished)), &[("中止", Hit::Cancel, false)]);
-    if picked == Some(Hit::Cancel) || p.cancelled() {
+        })
+    };
+    show(heading, body, Some((p.clone(), finished)), &[("中止", Hit::Cancel, false)]);
+    if p.cancelled() {
         return Err("中止しました".into());
     }
+    // 切り替えに入った後で閉じられた時は、終わるまで待って本当の結果を返す
+    let _ = worker.join();
     result.lock().ok().and_then(|mut g| g.take()).unwrap_or_else(|| Err("終わりませんでした".into()))
 }
 

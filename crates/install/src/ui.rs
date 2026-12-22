@@ -4,7 +4,7 @@
 //! アプリのウィンドウの前に出せる。
 
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::Foundation::*;
@@ -32,13 +32,14 @@ pub struct Progress {
     done: AtomicU64,
     total: AtomicU64,
     label: Mutex<String>,
-    cancel: AtomicBool,
+    /// 0: 途中 (中止できる)、1: 中止した、2: 切り替えに入った (もう中止できない)
+    state: AtomicU8,
 }
 
 impl Progress {
     /// 仕事をする側で作る (tsfの更新ダイアログもこれを使う)。
     pub fn new() -> Progress {
-        Progress { done: AtomicU64::new(0), total: AtomicU64::new(0), label: Mutex::new(String::new()), cancel: AtomicBool::new(false) }
+        Progress { done: AtomicU64::new(0), total: AtomicU64::new(0), label: Mutex::new(String::new()), state: AtomicU8::new(0) }
     }
     pub fn set(&self, done: u64, total: u64) {
         self.done.store(done, Ordering::Relaxed);
@@ -50,7 +51,7 @@ impl Progress {
         }
     }
     pub fn cancelled(&self) -> bool {
-        self.cancel.load(Ordering::Relaxed)
+        self.state.load(Ordering::SeqCst) == 1
     }
     pub fn done(&self) -> u64 {
         self.done.load(Ordering::Relaxed)
@@ -58,8 +59,20 @@ impl Progress {
     pub fn total(&self) -> u64 {
         self.total.load(Ordering::Relaxed)
     }
+    /// 中止を頼む。もう切り替えに入っていたら効かない (cancelled() は false のまま)。
     pub fn cancel(&self) {
-        self.cancel.store(true, Ordering::SeqCst);
+        let _ = self.state.compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst);
+    }
+    /// 中止されていたら Err。仕事の区切りごとに見る。
+    pub fn check(&self) -> Result<(), String> {
+        if self.cancelled() { Err("中止しました".into()) } else { Ok(()) }
+    }
+    /// 登録の切り替えやインストーラーの起動の直前に呼ぶ。中止されていたら Err、通ったら以後の中止は効かない。
+    pub fn commit(&self) -> Result<(), String> {
+        match self.state.compare_exchange(0, 2, Ordering::SeqCst, Ordering::SeqCst) {
+            Err(1) => Err("中止しました".into()),
+            _ => Ok(()),
+        }
     }
     pub fn label(&self) -> String {
         self.label.lock().map(|g| g.clone()).unwrap_or_default()
@@ -128,10 +141,10 @@ pub fn choose(caption: &str, heading: &str, body: &str, choices: &[Choice]) -> u
 
 /// 仕事を別のスレッドで動かし、進捗を出しながら待つ。中止したら Err。
 pub fn progress(caption: &str, heading: &str, body: &str, work: impl FnOnce(&Progress) -> Result<(), String> + Send + 'static) -> Result<(), String> {
-    let p = Arc::new(Progress { done: AtomicU64::new(0), total: AtomicU64::new(0), label: Mutex::new(String::new()), cancel: AtomicBool::new(false) });
+    let p = Arc::new(Progress::new());
     let result: Arc<Mutex<Option<Result<(), String>>>> = Arc::new(Mutex::new(None));
     let finished = Arc::new(AtomicBool::new(false));
-    {
+    let worker = {
         let (p, result, finished) = (p.clone(), result.clone(), finished.clone());
         std::thread::spawn(move || {
             let r = work(&p);
@@ -139,14 +152,15 @@ pub fn progress(caption: &str, heading: &str, body: &str, work: impl FnOnce(&Pro
                 *g = Some(r);
             }
             finished.store(true, Ordering::SeqCst);
-        });
-    }
+        })
+    };
     let cancel = Choice { label: "中止", id: 2, default: false };
-    let done_flag = finished.clone();
     let _picked = open(caption, heading, body, &[cancel], Some((p.clone(), result.clone(), finished)));
-    if p.cancelled() || !done_flag.load(Ordering::SeqCst) {
+    if p.cancelled() {
         return Err("中止しました".into());
     }
+    // 切り替えに入った後で閉じられた時は、終わるまで待って本当の結果を返す
+    let _ = worker.join();
     result.lock().ok().and_then(|mut g| g.take()).unwrap_or_else(|| Err("終わりませんでした".into()))
 }
 
@@ -397,11 +411,11 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             D.with(|d| {
                 let mut g = d.borrow_mut();
                 if let Some(x) = g.as_mut() {
-                    if id == 2 {
-                        if let Some(p) = x.prog.clone() {
-                            p.cancel.store(true, Ordering::SeqCst);
-                            x.prog = None;
-                        }
+                    // 進み具合の窓のボタンは中止だけ
+                    if let Some(p) = x.prog.take() {
+                        p.cancel();
+                        x.picked = CLOSED;
+                    } else if id == 2 {
                         x.picked = CLOSED;
                     } else if let Some(c) = x.choices.get(idx) {
                         x.picked = c.id;
@@ -412,6 +426,11 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             LRESULT(0)
         }
         WM_CLOSE => {
+            D.with(|d| {
+                if let Some(p) = d.borrow_mut().as_mut().and_then(|x| x.prog.take()) {
+                    p.cancel();
+                }
+            });
             let _ = DestroyWindow(hwnd);
             LRESULT(0)
         }

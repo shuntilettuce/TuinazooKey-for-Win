@@ -91,12 +91,11 @@ cargo build -p tzk-tsf --release
 
 ## 更新の配布物
 
-リリースは版ごとに1つだけ。添付は4つ。
+リリースは版ごとに1つだけ。添付は3つ。
 
-1. `tuinazookey-v<版>-win64.zip` … 人が入れる一式
-2. `tzk-delta-<版>.zip` … 0.1.0・0.1.1の更新が落とす差分。人が展開する物ではないので、紛らわしくない名前にしてある (前の版と違うファイルだけ)
-3. `latest.tsv` … 更新の表。`version`・`base`・`page`・`zip`・`zipsize`・`zipsha`・`note`・`file`の行
-4. `tuinazookey-update.exe` … 0.1.0のように自動更新を持たない版から移る道具。毎回添付する
+1. `tuinazookey-v<版>-win64.zip` … 人が入れる一式。どの版からの更新もこれを落とす
+2. `latest.tsv` … 0.1.1の自動更新と`tuinazookey-update.exe`が読む更新の表。1のzipを指す。`version`・`base`・`page`・`zip`・`zipsize`・`zipsha`・`note`・`file`の行
+3. `tuinazookey-update.exe` … 0.1.0のように自動更新を持たない版から移る道具。毎回添付する
 
 手順 (版を x.y.z にする時):
 
@@ -104,19 +103,19 @@ cargo build -p tzk-tsf --release
 2. `cargo build --release` → `xtask package`
 3. `dist\package` に入って `C:\Windows\System32\tar.exe -a -c -f ..\tuinazookey-v<版>-win64.zip *`。`-C dist\package .` で作ると中の名前が `./` で始まり、エクスプローラーの展開が「無効です」と言って開けない (0.2.1で起きた)
    - Git Bashの`tar.exe`はGNU tarで、`-a`でもzipを作らずtarになる。必ずWindowsのtar.exeを使う
-4. `xtask manifest release-notes\<版>-loop.txt <zip> <前の版のフォルダ>`
+4. `xtask manifest release-notes\<版>-loop.txt <zip>`
    - 添付する前に `xtask release-check dist\tuinazookey-v<版>-win64.zip` を通す。初めての人の手順そのまま (エクスプローラーの仕組みで展開→展開したフォルダのsetup→入った版で打って変換・確定) を試す。通らなければ出さない
-   - 前の版のフォルダは`%LOCALAPPDATA%\TuinazooKey\app\<前の版>`。差分zipとlatest.tsvができる
-5. リリースに4つを添付する。Latestにする
+   - latest.tsvができる。0.2.3までは1つ前の版との差分のzip (`tzk-delta-<版>.zip`) を作って表から指していたが、版を飛ばした人の更新が「LICENSE が更新用のファイルにありません」で失敗したのでやめた
+5. リリースに3つを添付する。Latestにする
    - 添付した後に `xtask release-check v<版>-win` を通す。Releaseから実際に落として同じ手順を試す。終わったら `xtask deploy-dev` で開発中の版に戻す
 6. 本文は利用者が書く。勝手に書き換えない
 
-アプリは`releases/latest/download/latest.tsv`を読む。`TZK_UPDATE_URL`を付けると、その場所から読ませられる (試験用)。
+0.2.0からのアプリはReleaseの一覧 (api.github.com) から最新の版を探し、一式のzipを落としてsetupを起動する。0.1.1と`tuinazookey-update.exe`は`releases/latest/download/latest.tsv`を読む。`TZK_UPDATE_URL`を付けると、その場所から読ませられる (試験用)。
 
 ### 2026-12-13 に落ち着いた形
 
 - 版: 0.1.1 (`v0.1.1-win`)。中身は`5684f9d`
-- 添付: 上の4つ。0.1.0→0.1.1の差分は6.5MB
+- 添付: 一式・差分・latest.tsv・update.exeの4つ。0.1.0→0.1.1の差分は6.5MB
 - 置き場所: `%LOCALAPPDATA%\TuinazooKey\app\<版>`。登録はHKCUのCLSID (64bitと`WOW6432Node`)
 - 0.1.0のProgram Filesは版のフォルダを持たないので、版を0.0.0とみなして必ず更新させる
 - Program Filesからはハードリンクを作れないので、写しに切り替える

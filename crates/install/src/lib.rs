@@ -314,10 +314,11 @@ pub fn install_tree(src: &Path, dst: &Path, prev: Option<&Path>) -> Result<u64, 
             if let Some(d) = to.parent() {
                 std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
             }
+            // 残っていたファイルが前の版とのハードリンクだと、上書きが前の版まで変えてしまう
+            let _ = std::fs::remove_file(&to);
             let same = prev
                 .map(|p| p.join(&r))
-                .and_then(|p| std::fs::metadata(&p).ok().map(|x| (p.clone(), x.len())))
-                .map(|(p, len)| len == m.len() && std::fs::hard_link(&p, &to).is_ok())
+                .map(|p| same_content(&p, &from) && std::fs::hard_link(&p, &to).is_ok())
                 .unwrap_or(false);
             if !same {
                 if let Err(e) = std::fs::copy(&from, &to) {
@@ -335,6 +336,26 @@ pub fn install_tree(src: &Path, dst: &Path, prev: Option<&Path>) -> Result<u64, 
         }
     }
     Ok(n)
+}
+
+/// 2つのファイルの中身が同じか。大きさだけでは、同じ大きさで中身が違う物 (setupなど) を取り違える。
+fn same_content(a: &Path, b: &Path) -> bool {
+    use std::io::Read;
+    let (Ok(mut x), Ok(mut y)) = (std::fs::File::open(a), std::fs::File::open(b)) else { return false };
+    match (x.metadata(), y.metadata()) {
+        (Ok(m), Ok(n)) if m.is_file() && n.is_file() && m.len() == n.len() => {}
+        _ => return false,
+    }
+    let (mut p, mut q) = (vec![0u8; 1 << 20], vec![0u8; 1 << 20]);
+    loop {
+        let Ok(n) = x.read(&mut p) else { return false };
+        if n == 0 {
+            return matches!(y.read(&mut q), Ok(0));
+        }
+        if y.read_exact(&mut q[..n]).is_err() || p[..n] != q[..n] {
+            return false;
+        }
+    }
 }
 
 pub fn remove_tree(p: &Path) {
@@ -357,35 +378,43 @@ pub fn cleanup_old_files(dir: &Path) {
     }
 }
 
-/// 古い版のフォルダを消す (いま使う版と、その1つ前だけ残す)。
+/// 古い版のフォルダを消す。いま使う版とその1つ前、まだアプリが読み込んでいる版は残す。
 pub fn cleanup_versions(keep: &str) {
-    let Ok(rd) = std::fs::read_dir(app_dir()) else { return };
-    let mut vers: Vec<(std::time::SystemTime, PathBuf, String)> = rd
-        .flatten()
-        .filter(|e| e.path().is_dir())
-        .filter_map(|e| {
-            let name = e.file_name().to_string_lossy().to_string();
-            let t = e.metadata().ok()?.modified().ok()?;
-            Some((t, e.path(), name))
-        })
-        .collect();
-    vers.sort_by(|a, b| b.0.cmp(&a.0));
-    let mut kept = 0;
-    for (_, path, name) in vers {
-        if name == keep {
-            kept += 1;
+    cleanup_versions_in(&app_dir(), keep);
+}
+
+fn cleanup_versions_in(app: &Path, keep: &str) {
+    let Ok(rd) = std::fs::read_dir(app) else { return };
+    let mut vers: Vec<(std::time::SystemTime, PathBuf)> = Vec::new();
+    for e in rd.flatten() {
+        let (path, name) = (e.path(), e.file_name().to_string_lossy().to_string());
+        // 版の名前でない物 (落とした物を置く download など) は数えないし、消さない
+        if !path.is_dir() || name == keep || !name.starts_with(|c: char| c.is_ascii_digit()) {
             continue;
         }
         if name.ends_with(".tmp") {
             remove_tree(&path);
             continue;
         }
-        if kept < 2 {
-            kept += 1;
-            continue;
+        if let Ok(t) = e.metadata().and_then(|m| m.modified()) {
+            vers.push((t, path));
         }
-        remove_tree(&path);
     }
+    vers.sort_by(|a, b| b.0.cmp(&a.0));
+    for (_, path) in vers.into_iter().skip(1) {
+        // 開いたままのアプリは、このフォルダの本体と辞書をまだ使う
+        if !dll_in_use(&path) {
+            remove_tree(&path);
+        }
+    }
+}
+
+/// この版のDLLを読み込んでいるアプリがあるか (読み込まれているDLLは書き込み用に開けない)。
+fn dll_in_use(dir: &Path) -> bool {
+    ["tuinazookey.dll", "x86/tuinazookey.dll"].iter().any(|n| {
+        let f = dir.join(n);
+        f.exists() && std::fs::OpenOptions::new().write(true).open(&f).is_err()
+    })
 }
 
 // ------------------------------------------------------------------ 版の比較
@@ -457,5 +486,63 @@ pub fn cleanup_download() {
         .unwrap_or(false);
     if old {
         remove_tree(&d);
+    }
+}
+
+#[cfg(test)]
+mod update_tests {
+    use super::*;
+
+    fn temp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("tzk-install-{name}-{}", std::process::id()));
+        remove_tree(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn same_size_different_content_is_copied() {
+        let d = temp("same-size");
+        let (src, prev, dst) = (d.join("src"), d.join("prev"), d.join("dst"));
+        for (dir, setup) in [(&src, "new!"), (&prev, "old!")] {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::write(dir.join("setup.exe"), setup).unwrap();
+            std::fs::write(dir.join("dict"), "same").unwrap();
+        }
+        install_tree(&src, &dst, Some(&prev)).unwrap();
+        assert_eq!(std::fs::read_to_string(dst.join("setup.exe")).unwrap(), "new!");
+        assert_eq!(std::fs::read_to_string(dst.join("dict")).unwrap(), "same");
+        assert_eq!(std::fs::read_to_string(prev.join("setup.exe")).unwrap(), "old!");
+        remove_tree(&d);
+    }
+
+    #[test]
+    fn cleanup_keeps_previous_and_in_use() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let d = temp("cleanup");
+        for v in ["0.2.0", "0.2.1", "0.2.2", "0.2.3", "download", "0.2.4", "0.2.5.tmp"] {
+            std::fs::create_dir_all(d.join(v)).unwrap();
+            std::fs::write(d.join(v).join("tuinazookey.dll"), v).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        // 0.2.0 はアプリが読み込んだまま (書き込みを許さない開き方で代える)
+        let held = std::fs::OpenOptions::new().read(true).share_mode(1).open(d.join("0.2.0/tuinazookey.dll")).unwrap();
+        cleanup_versions_in(&d, "0.2.4");
+        let left = |v: &str| d.join(v).join("tuinazookey.dll").exists();
+        assert!(left("0.2.4") && left("0.2.3") && left("download") && left("0.2.0"));
+        assert!(!left("0.2.2") && !left("0.2.1") && !left("0.2.5.tmp"));
+        drop(held);
+        remove_tree(&d);
+    }
+
+    #[test]
+    fn cancel_and_commit_exclude_each_other() {
+        let p = ui::Progress::new();
+        p.cancel();
+        assert!(p.cancelled() && p.check().is_err() && p.commit().is_err());
+        let p = ui::Progress::new();
+        assert!(p.commit().is_ok());
+        p.cancel();
+        assert!(!p.cancelled());
     }
 }
