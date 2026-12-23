@@ -68,7 +68,7 @@ pub fn rgba(rgb: u32, a: f32) -> D2D1_COLOR_F {
 // ------------------------------------------------------------------ 描画の道具
 
 pub struct Gfx {
-    pub d2d: ID2D1Factory,
+    pub d2d: crate::ui::Keep<ID2D1Factory>,
     pub dw: IDWriteFactory,
     pub text: IDWriteTextFormat,
     pub small: IDWriteTextFormat,
@@ -91,7 +91,7 @@ impl Gfx {
                 text: fmt(18.0, DWRITE_FONT_WEIGHT_NORMAL)?,
                 small: fmt(11.0, DWRITE_FONT_WEIGHT_NORMAL)?,
                 num: fmt(9.0, DWRITE_FONT_WEIGHT_NORMAL)?,
-                d2d,
+                d2d: crate::ui::Keep::new(d2d),
                 dw,
             })
         }
@@ -133,7 +133,7 @@ pub fn present(hwnd: HWND, gfx: &Gfx, x: i32, y: i32, w: i32, h: i32, draw: impl
         };
         let old = SelectObject(mem, bmp);
         let props = D2D1_RENDER_TARGET_PROPERTIES {
-            r#type: D2D1_RENDER_TARGET_TYPE_DEFAULT,
+            r#type: crate::ui::target_type(),
             pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
             dpiX: 96.0,
             dpiY: 96.0,

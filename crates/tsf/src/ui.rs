@@ -4,6 +4,7 @@
 //! 色は候補ウィンドウと同じ (candwin::theme)。単位はすべてDIP (96 dpiの画素)。
 
 use std::mem::ManuallyDrop;
+use std::ops::Deref;
 use windows::core::{w, Interface, PCWSTR};
 use windows::Foundation::Numerics::Matrix3x2;
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT, WPARAM};
@@ -220,11 +221,11 @@ impl Pen<'_> {
     pub fn image(&self, i: Img, tint: u32, r: D2D_RECT_F, opacity: f32) {
         let rt = self.rt.as_raw() as usize;
         let key = (rt, i, tint);
-        let mut b = D2D_IMAGES.with(|m| m.borrow().get(&key).cloned());
+        let mut b = D2D_IMAGES.with(|m| m.borrow().get(&key).map(|k| (**k).clone()));
         if b.is_none() {
             let Some(src) = image(i, tint) else { return };
             let Ok(made) = (unsafe { self.rt.CreateBitmapFromWicBitmap(&src, None) }) else { return };
-            D2D_IMAGES.with(|m| m.borrow_mut().insert(key, made.clone()));
+            D2D_IMAGES.with(|m| m.borrow_mut().insert(key, Keep::new(made.clone())));
             b = Some(made);
         }
         unsafe {
@@ -287,7 +288,7 @@ fn img_bytes(i: Img) -> &'static [u8] {
 thread_local! {
     static IMAGES: std::cell::RefCell<std::collections::HashMap<(Img, u32), windows::Win32::Graphics::Imaging::IWICBitmap>> = std::cell::RefCell::new(Default::default());
     /// 描き先ごとに一度作った D2D の絵。20fps で同じコマを何度も貼るので作り直さない。
-    static D2D_IMAGES: std::cell::RefCell<std::collections::HashMap<(usize, Img, u32), ID2D1Bitmap>> = std::cell::RefCell::new(Default::default());
+    static D2D_IMAGES: std::cell::RefCell<std::collections::HashMap<(usize, Img, u32), Keep<ID2D1Bitmap>>> = std::cell::RefCell::new(Default::default());
 }
 
 /// 絵を乗算済みBGRAで読む (一度読んだものは覚える)。tint = 形はそのままに色を塗り替える (0 = そのまま)。
@@ -362,15 +363,55 @@ impl<T: Copy + PartialEq> Hits<T> {
     }
 }
 
+/// Direct2Dの部品を持つ入れ物。使い終われば普通に解放するが、アプリが終わる途中では解放しない。
+/// アプリの終わりには、ほかのスレッドとD3Dが先に止まってからスレッドの変数が片付けられる。そこで解放すると、
+/// GPUの無いPC (CPUで描く) ではアプリごと0xC000000Dで落ちる。メモリはWindowsが片付ける。
+pub struct Keep<T>(ManuallyDrop<T>);
+
+impl<T> Keep<T> {
+    pub fn new(v: T) -> Keep<T> {
+        Keep(ManuallyDrop::new(v))
+    }
+}
+
+impl<T> Deref for Keep<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        &self.0
+    }
+}
+
+impl<T> Drop for Keep<T> {
+    fn drop(&mut self) {
+        #[link(name = "ntdll", kind = "raw-dylib")]
+        extern "system" {
+            fn RtlDllShutdownInProgress() -> u8;
+        }
+        unsafe {
+            if RtlDllShutdownInProgress() == 0 {
+                ManuallyDrop::drop(&mut self.0);
+            }
+        }
+    }
+}
+
+/// 描き先の種類。TZK_SOFT_DRAWがある時は、GPUの無いPCと同じくCPUで描く (試験用)。
+pub fn target_type() -> D2D1_RENDER_TARGET_TYPE {
+    static SOFT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *SOFT.get_or_init(|| std::env::var_os("TZK_SOFT_DRAW").is_some()) {
+        D2D1_RENDER_TARGET_TYPE_SOFTWARE
+    } else {
+        D2D1_RENDER_TARGET_TYPE_DEFAULT
+    }
+}
+
 // ------------------------------------------------------------------ 普通のウィンドウの描き先
 
 pub struct Surface {
     pub hwnd: HWND,
-    pub d2d: ID2D1Factory,
+    pub d2d: Keep<ID2D1Factory>,
     pub dw: IDWriteFactory,
-    /// ウィンドウを閉じる時にreleaseで解放する。プロセスの終わりにスレッドの後始末で解放すると、
-    /// もう外れたD3Dの部品に触れて落ちるので、そこでは解放しない
-    rt: Option<ManuallyDrop<ID2D1HwndRenderTarget>>,
+    rt: Option<Keep<ID2D1HwndRenderTarget>>,
     fonts: Option<Fonts>,
 }
 
@@ -380,7 +421,7 @@ impl Surface {
             let d2d = D2D1CreateFactory::<ID2D1Factory>(D2D1_FACTORY_TYPE_SINGLE_THREADED, None).ok()?;
             let dw = DWriteCreateFactory::<IDWriteFactory>(DWRITE_FACTORY_TYPE_SHARED).ok()?;
             let fonts = fonts(&dw);
-            Some(Surface { hwnd, d2d, dw, rt: None, fonts })
+            Some(Surface { hwnd, d2d: Keep::new(d2d), dw, rt: None, fonts })
         }
     }
 
@@ -401,9 +442,9 @@ impl Surface {
             let _ = GetClientRect(self.hwnd, &mut rc);
             let size = D2D_SIZE_U { width: rc.right.max(1) as u32, height: rc.bottom.max(1) as u32 };
             if self.rt.is_none() {
-                let props = D2D1_RENDER_TARGET_PROPERTIES { dpiX: 96.0, dpiY: 96.0, ..Default::default() };
+                let props = D2D1_RENDER_TARGET_PROPERTIES { r#type: target_type(), dpiX: 96.0, dpiY: 96.0, ..Default::default() };
                 let hp = D2D1_HWND_RENDER_TARGET_PROPERTIES { hwnd: self.hwnd, pixelSize: size, presentOptions: D2D1_PRESENT_OPTIONS_NONE };
-                self.rt = self.d2d.CreateHwndRenderTarget(&props, &hp).ok().map(ManuallyDrop::new);
+                self.rt = self.d2d.CreateHwndRenderTarget(&props, &hp).ok().map(Keep::new);
             }
             let Some(rt) = self.rt.as_ref().map(|r| (**r).clone()) else { return };
             let Some(fonts) = self.fonts.as_ref() else { return };
@@ -430,9 +471,7 @@ impl Surface {
     }
 
     pub fn release(&mut self) {
-        if let Some(mut rt) = self.rt.take() {
-            unsafe { ManuallyDrop::drop(&mut rt) };
-        }
+        self.rt = None;
     }
 }
 
