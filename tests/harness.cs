@@ -35,7 +35,7 @@ class Harness
     [DllImport("user32.dll")] static extern uint MapVirtualKeyW(uint code, uint type);
     [DllImport("user32.dll")] static extern bool GetKeyboardState(byte[] s);
     [DllImport("user32.dll")] static extern bool SetKeyboardState(byte[] s);
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr LoadLibraryW(string path);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr LoadLibraryExW(string path, IntPtr zero, uint flags);
     [DllImport("kernel32.dll")] static extern IntPtr GetProcAddress(IntPtr m, string name);
     [DllImport("ole32.dll")] static extern int CoCreateInstance(ref Guid clsid, IntPtr outer, uint ctx, ref Guid iid, [MarshalAs(UnmanagedType.IUnknown)] out object o);
     [DllImport("ole32.dll")] static extern int CoRegisterClassObject(ref Guid clsid, IntPtr factory, uint ctx, uint flags, out uint cookie);
@@ -113,7 +113,8 @@ class Harness
         win.Loaded += (s, e) =>
         {
             box.Focus();
-            IntPtr m = LoadLibraryW(dll);
+            // COMと同じ読み方 (LOAD_WITH_ALTERED_SEARCH_PATH)。ARMのつなぐだけのDLLは、こう読まないと隣のDLLを見つけられない
+            IntPtr m = LoadLibraryExW(dll, IntPtr.Zero, 8);
             if (m == IntPtr.Zero) { say("FAIL load dll"); File.WriteAllText(outPath, log.ToString()); app.Shutdown(2); return; }
             // 登録されているDLL (普段使いの版) ではなく、引数のDLLをこのプロセスの中だけで使う。PCの登録は変えない
             var tip = new Guid("B3B0E2B4-6C2A-4B2E-9C6E-2B0F2E4D7A11");

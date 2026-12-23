@@ -1,7 +1,9 @@
 ﻿// 入れたDLLが、このプログラムと同じ種類 (ARM64・x64・x86) のアプリから読めるかを確かめる。
 //   probe.exe com          登録 (CLSID) からCOMで作る
+//   probe.exe strict       DLLの読み込み先をSystem32だけに絞ってから、comと同じことをする (ブラウザなどがする守り方)
 //   probe.exe load <DLL>   場所を指定して読み、版を聞く
 //   probe.exe tsf          画面の外のウィンドウで入力方式を選び、Windowsに登録から読み込ませる
+//   probe.exe window       tsfと同じウィンドウを、入力方式を選ばずに開いて閉じる (tsfが落ちた時に見比べる)
 // 読み込まれたtuinazookeyのDLLを全部出す。終了コード: 0 = 読めた
 using System;
 using System.Diagnostics;
@@ -19,7 +21,8 @@ interface ITfInputProcessorProfileMgr
 
 static class Probe
 {
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr LoadLibraryW(string path);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr LoadLibraryExW(string path, IntPtr zero, uint flags);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetDefaultDllDirectories(uint flags);
     [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr GetProcAddress(IntPtr m, string name);
     [DllImport("kernel32.dll")] static extern void GetNativeSystemInfo(byte[] info);
     [DllImport("kernel32.dll")] static extern void GetSystemInfo(byte[] info);
@@ -50,8 +53,9 @@ static class Probe
         byte[] me = new byte[64], pc = new byte[64];
         GetSystemInfo(me); GetNativeSystemInfo(pc);
         Console.WriteLine("{0}: process={1} system={2}", args[0], Arch(me), Arch(pc));
-        if (args[0] == "com")
+        if (args[0] == "com" || args[0] == "strict")
         {
+            if (args[0] == "strict") Console.WriteLine("  SetDefaultDllDirectories " + SetDefaultDllDirectories(0x800));
             var unk = new Guid("00000000-0000-0000-C000-000000000046");
             IntPtr o;
             int hr = CoCreateInstance(ref tip, IntPtr.Zero, 1, ref unk, out o);
@@ -60,7 +64,7 @@ static class Probe
         }
         if (args[0] == "load")
         {
-            IntPtr m = LoadLibraryW(args[1]);
+            IntPtr m = LoadLibraryExW(args[1], IntPtr.Zero, 8); // COMと同じ読み方
             Console.WriteLine("  LoadLibrary {0} err={1}", m != IntPtr.Zero, Marshal.GetLastWin32Error());
             if (m == IntPtr.Zero) return 1;
             IntPtr p = GetProcAddress(m, "TzkVersionString");
@@ -81,13 +85,16 @@ static class Probe
         win.Loaded += (s, e) =>
         {
             box.Focus();
+            if (args[0] == "window") { t.Start(); return; }
             var mgr = (ITfInputProcessorProfileMgr)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("33C53A50-F456-4884-B049-85FD643ECFED")));
             int hr = mgr.ActivateProfile(1, 0x0411, ref tip, ref profile, IntPtr.Zero, 0x10000000 | 0x4);
             Console.WriteLine("  ActivateProfile hr=0x{0:X8}", hr);
             t.Start();
         };
-        t.Tick += (s, e) => { t.Stop(); res = Modules() > 0 ? 0 : 1; app.Shutdown(res); };
+        t.Tick += (s, e) => { t.Stop(); res = Modules() > 0 || args[0] == "window" ? 0 : 1; app.Shutdown(res); };
         app.Run(win);
+        // ここまで来て終了コードが0でない時は、終わる時に落ちている
+        Console.WriteLine("  閉じた res={0}", res);
         return res;
     }
 }
