@@ -51,6 +51,12 @@ function Probe($arch, $arg, $n) {
     return $done -and $p.ExitCode -eq 0
 }
 
+if (-not $App) {
+    # 試験機は英語なので、利用者の言語を日本語にしてから入れる (日本語のPCに近づける)
+    $cmd = 'Set-WinUserLanguageList ja-JP -Force; Set-WinDefaultInputMethodOverride "0411:00000411"; (Get-WinUserLanguageList | ForEach-Object { "$($_.LanguageTag) $($_.InputMethodTips)" }) -join " / "'
+    & powershell.exe -NoProfile -OutputFormat Text -EncodedCommand ([Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($cmd))) 2>&1 | ForEach-Object { Say "  言語: $_" }
+}
+
 $g = '{B3B0E2B4-6C2A-4B2E-9C6E-2B0F2E4D7A11}'
 $installed = $false
 if (-not $App) {
@@ -109,11 +115,16 @@ function Screens($jobs, $parallel, $tag) {
             $env:TZK_DLL = if ($a -eq 'x86') { $dll32 } else { $dll64 }
             if (-not (Test-Path $env:TZK_DLL)) { continue }
             # 結果のファイルの名前がぶつからないように、台本を別の名前で写してから流す
-            Copy-Item "$repo\tests\$s" "$repo\tests\ci-$n.txt"
+            # 変換の本体は台本ごとに起こすので、読み終わる前に打たないように頭で待つ (読み終わる前は、かなだけの候補になる)
+            Set-Content "$repo\tests\ci-$n.txt" (@('wait 3000') + (Get-Content "$repo\tests\$s" -Encoding utf8)) -Encoding utf8
+            # 記録が混ざらないように、一時フォルダも台本ごとに分ける
+            New-Item -ItemType Directory -Force "$tmp\$n" | Out-Null
+            $env:TEMP = $env:TMP = "$tmp\$n"
             $env:TZK_HARNESS = "$Out\harness_$a.exe"
-            $env:TZK_TEST_USER = "$tmp\tzk-test-$n"
+            $env:TZK_TEST_USER = "$tmp\$n\tzk-test-$n"
             $p = Launch $Xtask "test-ui ci-$n.txt" "$Out\ui-$n.log"
             $null = $p.Handle
+            $env:TEMP = $env:TMP = $tmp
             $run += [pscustomobject]@{ Name = $n; Arch = $a; Script = $s; P = $p; T = Get-Date }
         }
         Start-Sleep -Milliseconds 200
@@ -121,6 +132,7 @@ function Screens($jobs, $parallel, $tag) {
             $time = Select-String "$Out\ui-$($r.Name).log" -Pattern '^TIMING (.*)' -Encoding utf8 | ForEach-Object { $_.Matches[0].Groups[1].Value }
             $res += [pscustomobject]@{ Name = $r.Name; Arch = $r.Arch; Script = $r.Script; Code = $r.P.ExitCode; Sec = [int]((Get-Date) - $r.T).TotalSeconds; Time = $time }
             Remove-Item "$repo\tests\ci-$($r.Name).txt", "$repo\tests\out_ci-$($r.Name).txt" -ErrorAction SilentlyContinue
+            Copy-Item "$tmp\$($r.Name)\tuinazookey.log" "$Out\log-$($r.Name).log" -ErrorAction SilentlyContinue
             $run = @($run | Where-Object { $_.Name -ne $r.Name })
         }
     }
@@ -129,6 +141,13 @@ function Screens($jobs, $parallel, $tag) {
 function Why($n) {
     Get-Content "$Out\ui-$n.log", "$Out\ui-$n.log.err" -Encoding utf8 | Where-Object { $_ -match 'FAIL|NG|timeout|hr=|exit=|error|失敗|試験に' } | Select-Object -First 12 | ForEach-Object { Say "       $_" }
 }
+# 見えないデスクトップの上で入力方式を選べるかを先に1本で見る。だめなら普通のデスクトップで1つずつ流す
+$first = New-Object System.Collections.Queue
+$first.Enqueue(@($archs[0], 'keys.txt'))
+$null = Screens $first 1 '-first'
+$way = (Select-String "$Out\ui-$($archs[0])-keys-first.log" -Pattern '^activate hr=(.*)' -Encoding utf8).Matches[0].Groups[1].Value
+Say "見えないデスクトップで入力方式を選ぶ: hr=$way"
+if ($way -ne '0') { $env:TZK_DESKTOP = 'default'; $Parallel = 1; Say '普通のデスクトップで1つずつ流す' }
 $res = @(Screens $jobs $Parallel '')
 # 落ちた物は、1つずつもう一度流す。同時に流した重さのせいか、いつも落ちるのかを分ける。2回目で通っても印を残す
 $again = New-Object System.Collections.Queue
@@ -144,7 +163,6 @@ foreach ($r in $res | Sort-Object Name) {
     Say '     2回目:'
     Why "$($r.Name)-2"
 }
-Copy-Item "$tmp\tuinazookey.log" $Out -ErrorAction SilentlyContinue
 
 if ($installed) {
     # ---- 上から入れ直す (本体が動いている時の更新と同じ形)、その後に削除

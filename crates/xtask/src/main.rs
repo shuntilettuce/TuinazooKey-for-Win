@@ -1140,9 +1140,12 @@ fn test_ui(args: &[String]) -> R {
         let name = HSTRING::from(desk_text.as_str());
         let desk = CreateDesktopW(&name, PCWSTR::null(), None, DESKTOP_CONTROL_FLAGS(0), 0x01FF, None).map_err(e)?;
         let mut desk_name: Vec<u16> = desk_text.encode_utf16().chain(Some(0)).collect();
+        // GitHubの試験機では、作ったデスクトップの上で入力方式を選べないことがある。人が使っていないPCなので、
+        // その時だけ普通のデスクトップで動かす (手元のPCでは、頼まれても普通のデスクトップには出さない)
+        let shown = std::env::var_os("GITHUB_ACTIONS").is_some() && std::env::var("TZK_DESKTOP").is_ok_and(|v| v == "default");
         let si = STARTUPINFOW {
             cb: std::mem::size_of::<STARTUPINFOW>() as u32,
-            lpDesktop: PWSTR(desk_name.as_mut_ptr()),
+            lpDesktop: if shown { PWSTR::null() } else { PWSTR(desk_name.as_mut_ptr()) },
             ..Default::default()
         };
         let mut pi = PROCESS_INFORMATION::default();
