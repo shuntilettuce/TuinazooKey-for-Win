@@ -29,7 +29,7 @@ pub fn apply(m: &Manifest, current: &Path, p: &Progress) -> Result<(), String> {
     }
     let target = crate::version_dir(&m.version);
     if same_path(&target, current) {
-        crate::set_install(&target.join("tuinazookey.dll"), &target.join("x86").join("tuinazookey.dll"))?;
+        crate::set_install(&target)?;
         return Ok(());
     }
     let tmp = crate::app_dir().join(format!("{}.tmp", m.version));
@@ -51,7 +51,7 @@ pub fn apply(m: &Manifest, current: &Path, p: &Progress) -> Result<(), String> {
     std::fs::rename(&tmp, &target).map_err(|e| format!("新しい版を置けません：{e}"))?;
 
     p.text("登録を切り替えています...");
-    crate::set_install(&target.join("tuinazookey.dll"), &target.join("x86").join("tuinazookey.dll"))?;
+    crate::set_install(&target)?;
     let setup = target.join("tuinazookey-setup.exe");
     crate::write_uninstall(&m.version, &setup);
     crate::cleanup_versions(&m.version);

@@ -1,0 +1,91 @@
+# 配布の一式を作り、ARM版Windowsとx64のWindowsに入れて確かめる。
+# 開発のPCはx64なので、ARM用のDLLは作れても動かせない。GitHubのARMの試験機 (windows-11-arm) を使う。
+name: 配布の一式の試験 (ARM・x64)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - arm-test
+
+env:
+  CARGO_BUILD_JOBS: 4
+
+jobs:
+  package:
+    name: 一式を作る
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      # 変換モデルと辞書はリポジトリに無いので、公開済みの配布物から取る
+      - name: モデルと辞書
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v0.2.4-win -R ${{ github.repository }} --pattern 'tuinazookey-v0.2.4-win64.zip' --dir rel
+          Expand-Archive rel\tuinazookey-v0.2.4-win64.zip rel\x
+          Copy-Item rel\x\assets . -Recurse
+      - run: rustup target add i686-pc-windows-msvc aarch64-pc-windows-msvc
+      - run: cargo build --release -p xtask
+      - run: .\target\release\xtask.exe package
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package
+          path: dist/package
+          compression-level: 1
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xtask
+          path: target/release/xtask.exe
+          retention-days: 3
+
+  screen:
+    name: 入れて打つ
+    needs: package
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-11-arm, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: rel
+      - shell: pwsh
+        run: .\tests\package.ps1 -Package "$pwd\rel\package" -Xtask "$pwd\rel\xtask\xtask.exe" -Out "$pwd\rel\out"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: result-${{ matrix.os }}
+          path: rel/out
+          retention-days: 7
+
+  core:
+    name: 変換の単体試験 (ARM)
+    needs: package
+    runs-on: windows-11-arm
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: package
+          path: rel/package
+      - shell: pwsh
+        run: |
+          Copy-Item rel\package\assets . -Recurse
+          if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
+            Invoke-WebRequest https://static.rust-lang.org/rustup/dist/aarch64-pc-windows-msvc/rustup-init.exe -OutFile rustup-init.exe
+            .\rustup-init.exe -y --profile minimal
+            $env:PATH += ";$env:USERPROFILE\.cargo\bin"
+          }
+          rustc -vV
+          rustup target add aarch64-pc-windows-msvc
+          cargo test --release --no-fail-fast -p tzk-kkc -p tzk-core -p tzk-install -p tzk-tsf --target aarch64-pc-windows-msvc

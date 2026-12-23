@@ -1324,6 +1324,10 @@ fn typo_does_not_override_user_dictionary_word() {
 }
 
 fn open_zenz() -> Option<tzk_zenz::Zenz> {
+    // ARM64のビルドにはzenzの計算が入っていない
+    if cfg!(target_arch = "aarch64") {
+        return None;
+    }
     let path = root().join("assets").join("zenz").join("ggml-model-Q5_K_M.gguf");
     if !path.is_file() {
         println!("モデルがないのでテストを飛ばす: {}", path.display());

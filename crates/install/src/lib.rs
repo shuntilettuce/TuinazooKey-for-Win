@@ -226,8 +226,42 @@ pub fn version_of_dll(p: &Path) -> Option<String> {
     }
 }
 
-/// CLIIDの登録を新しいDLLへ向ける。64bitと32bitを別々の場所に書く。
-pub fn set_install(dll64: &Path, dll32: &Path) -> Result<(), String> {
+/// ARMのPCで、64bitの登録に書くDLL。ARMのPCではARMのアプリもx64のアプリも同じ登録を見るので、
+/// どちらからも読めて、ARMなら `tuinazookey_arm64.dll`、x64なら `tuinazookey.dll` へつなぐ物を登録する。
+pub const DLL_ARM64X: &str = "tuinazookey_arm64x.dll";
+
+/// PCがARM64か。x64で作ったsetupもARMのPCで動く (エミュレーション) ので、自分の種類では決めない。
+pub fn native_arm64() -> bool {
+    use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+    use windows::Win32::System::Threading::GetCurrentProcess;
+    type Fn2 = unsafe extern "system" fn(HANDLE, *mut u16, *mut u16) -> BOOL;
+    const IMAGE_FILE_MACHINE_ARM64: u16 = 0xAA64;
+    unsafe {
+        // 古いWindows10には無い関数なので、名前で探す
+        let Some(p) = GetModuleHandleW(w!("kernel32.dll")).ok().and_then(|m| GetProcAddress(m, windows::core::s!("IsWow64Process2"))) else { return false };
+        let f: Fn2 = std::mem::transmute(p);
+        let (mut me, mut pc) = (0u16, 0u16);
+        f(GetCurrentProcess(), &mut me, &mut pc).as_bool() && pc == IMAGE_FILE_MACHINE_ARM64
+    }
+}
+
+/// この版のフォルダの中で、64bitの登録に書くDLL。
+pub fn dll64_in(dir: &Path) -> PathBuf {
+    dll64_for(dir, native_arm64())
+}
+
+fn dll64_for(dir: &Path, arm: bool) -> PathBuf {
+    let a = dir.join(DLL_ARM64X);
+    if arm && a.exists() {
+        a
+    } else {
+        dir.join("tuinazookey.dll")
+    }
+}
+
+/// CLSIDの登録を、この版のフォルダのDLLへ向ける。64bitと32bitを別々の場所に書く。
+pub fn set_install(dir: &Path) -> Result<(), String> {
+    let (dll64, dll32) = (dll64_in(dir), dir.join("x86").join("tuinazookey.dll"));
     let base = format!(r"Software\Classes\CLSID\{CLSID_STR}");
     set_sz(HKEY_CURRENT_USER, &base, None, NAME)?;
     set_sz(HKEY_CURRENT_USER, &format!("{base}\\InprocServer32"), None, &dll64.display().to_string())?;
@@ -443,7 +477,7 @@ fn cleanup_versions_in(app: &Path, keep: &str, registered: &[PathBuf]) {
 
 /// この版のDLLを読み込んでいるアプリがあるか (読み込まれているDLLは書き込み用に開けない)。
 fn dll_in_use(dir: &Path) -> bool {
-    ["tuinazookey.dll", "x86/tuinazookey.dll"].iter().any(|n| {
+    ["tuinazookey.dll", "x86/tuinazookey.dll", "tuinazookey_arm64.dll", DLL_ARM64X].iter().any(|n| {
         let f = dir.join(n);
         f.exists() && std::fs::OpenOptions::new().write(true).open(&f).is_err()
     })
@@ -524,6 +558,18 @@ pub fn cleanup_download() {
 #[cfg(test)]
 mod update_tests {
     use super::*;
+
+    /// ARMのPCだけ、つなぐDLLを登録する。つなぐDLLの無い古い一式ならx64のまま。
+    #[test]
+    fn arm_registers_the_bridge() {
+        let d = temp("arm");
+        std::fs::create_dir_all(&d).unwrap();
+        assert_eq!(dll64_for(&d, true), d.join("tuinazookey.dll"));
+        std::fs::write(d.join(DLL_ARM64X), "x").unwrap();
+        assert_eq!(dll64_for(&d, true), d.join(DLL_ARM64X));
+        assert_eq!(dll64_for(&d, false), d.join("tuinazookey.dll"));
+        remove_tree(&d);
+    }
 
     fn temp(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("tzk-install-{name}-{}", std::process::id()));

@@ -1,4 +1,4 @@
-// Tuinazookey の試験: 使っている人の画面のフォーカスを奪わずに動かす。
+﻿// Tuinazookey の試験: 使っている人の画面のフォーカスを奪わずに動かす。
 //   harness.exe <DLL のパス> <台本> <結果のファイル>
 // ウィンドウは画面の外に、前面に出さずに開く。キーは SendInput ではなく ITfKeystrokeMgr::KeyDown で、このウィンドウの中だけに渡す。
 // 台本の行:
@@ -60,12 +60,17 @@ class Harness
         SetKeyboardState(ks);
         uint scan = MapVirtualKeyW(vk, 0);
         var lp = new IntPtr((long)(1 | (scan << 16) | (repeat ? (1L << 30) : 0)));
+        var sw = System.Diagnostics.Stopwatch.StartNew();
         testKey(vk, lp);
+        keyMs.Add(sw.Elapsed.TotalMilliseconds);
         ks[vk] = 0;
         ks[0x10] = ks[0xA0] = ks[0x11] = ks[0xA2] = 0;
         ks[0x12] = ks[0xA4] = 0;
         SetKeyboardState(ks);
     }
+
+    // 1打ごとの、打ってから戻るまでの時間
+    static readonly List<double> keyMs = new List<double>();
 
     static readonly Dictionary<string, ushort> Names = new Dictionary<string, ushort> {
         {"SPACE",0x20},{"ENTER",0x0D},{"ESC",0x1B},{"BACK",0x08},{"TAB",0x09},{"LEFT",0x25},{"UP",0x26},{"RIGHT",0x27},{"DOWN",0x28},
@@ -137,6 +142,13 @@ class Harness
             if (steps.Count == 0)
             {
                 timer.Stop();
+                if (keyMs.Count > 0)
+                {
+                    keyMs.Sort();
+                    double sum = 0;
+                    foreach (var x in keyMs) sum += x;
+                    say(string.Format("TIMING {0}打 平均{1:0}ms 中央{2:0}ms 最大{3:0}ms", keyMs.Count, sum / keyMs.Count, keyMs[keyMs.Count / 2], keyMs[keyMs.Count - 1]));
+                }
                 say(string.Format("RESULT pass={0} fail={1}", passes, fails));
                 File.WriteAllText(outPath, log.ToString(), Encoding.UTF8);
                 app.Shutdown(fails == 0 ? 0 : 1);

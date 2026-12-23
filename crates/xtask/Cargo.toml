@@ -26,6 +26,8 @@ features = [
 ]
 
 [dependencies]
+# ARM64のコンパイラとリンカーの場所を探すのに使う
+cc = "1"
 lzfse_rust = "0.2"
 flate2 = "1"
 serde_json = "1"

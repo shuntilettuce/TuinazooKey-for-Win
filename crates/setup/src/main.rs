@@ -81,7 +81,7 @@ fn stop_hosts() {
 
 fn install(quiet: bool) -> Result<(), String> {
     let src = here();
-    for need in ["tuinazookey.dll", "x86/tuinazookey.dll", "tuinazookey-host.exe", "assets/kkc_lex_clean.bin", "data"] {
+    for need in ["tuinazookey.dll", "x86/tuinazookey.dll", "tuinazookey_arm64.dll", tzk_install::DLL_ARM64X, "tuinazookey-host.exe", "assets/kkc_lex_clean.bin", "data"] {
         if !src.join(need).exists() {
             // 更新用のzip (0.2.1までの tuinazookey-update-<版>.zip) にもsetupが入っていて、展開してそこから開く人がいた (2026-12-17)
             if src.join("tuinazookey.dll").exists() && !src.join("assets").exists() {
@@ -98,7 +98,7 @@ fn install(quiet: bool) -> Result<(), String> {
         remove_legacy();
     }
     let prev = tzk_install::apply::running_bundle();
-    log(&format!("install {VERSION} → {} (prev: {prev:?})", dst.display()));
+    log(&format!("install {VERSION} → {} (prev: {prev:?}, arm64: {})", dst.display(), tzk_install::native_arm64()));
     // 前の版の本体を止める (次の打鍵で新しい本体が起きる)
     stop_hosts();
     tzk_install::remove_tree(&dst);
@@ -116,7 +116,7 @@ fn install(quiet: bool) -> Result<(), String> {
         }
     }
     tzk_install::register_layout()?;
-    tzk_install::set_install(&dst.join("tuinazookey.dll"), &dst.join("x86").join("tuinazookey.dll"))?;
+    tzk_install::set_install(&dst)?;
     tzk_install::write_uninstall(VERSION, &dst.join("tuinazookey-setup.exe"));
     tzk_install::cleanup_versions(VERSION);
     let _ = std::fs::create_dir_all(tzk_install::user_dir());
@@ -233,7 +233,7 @@ fn tip_registered() -> bool {
 /// `--register-tip <版のフォルダ>` (管理者の権限で動く): 64bitと32bitのDLLを regsvr32 で登録する。
 fn register_tip(dir: &Path) -> Result<(), String> {
     let sys = PathBuf::from(std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into()));
-    for (reg, dll) in [(sys.join(r"System32\regsvr32.exe"), dir.join("tuinazookey.dll")), (sys.join(r"SysWOW64\regsvr32.exe"), dir.join(r"x86\tuinazookey.dll"))] {
+    for (reg, dll) in [(sys.join(r"System32\regsvr32.exe"), tzk_install::dll64_in(dir)), (sys.join(r"SysWOW64\regsvr32.exe"), dir.join(r"x86\tuinazookey.dll"))] {
         let st = std::process::Command::new(&reg).arg("/s").arg(&dll).status().map_err(|e| e.to_string())?;
         if !st.success() {
             return Err(format!("{}の登録ができませんでした（{st}）", dll.display()));

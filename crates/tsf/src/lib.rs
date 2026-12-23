@@ -202,9 +202,14 @@ const CATEGORIES: [GUID; 6] = [
 
 unsafe fn register() -> Result<()> {
     let path = dll_path();
+    // ARMのPCではつなぐDLLから呼ばれるが、ここで分かるのはつながった先の自分の場所なので、つなぐDLLの場所を引き直す
+    let com = match std::path::Path::new(&path).parent() {
+        Some(d) if cfg!(target_pointer_width = "64") => tzk_install::dll64_in(d).display().to_string(),
+        _ => path.clone(),
+    };
     let base = format!("SOFTWARE\\Classes\\CLSID\\{CLSID_STR}");
     if !reg_set(HKEY_LOCAL_MACHINE, &base, None, NAME)
-        || !reg_set(HKEY_LOCAL_MACHINE, &format!("{base}\\InprocServer32"), None, &path)
+        || !reg_set(HKEY_LOCAL_MACHINE, &format!("{base}\\InprocServer32"), None, &com)
         || !reg_set(HKEY_LOCAL_MACHINE, &format!("{base}\\InprocServer32"), Some("ThreadingModel"), "Apartment")
     {
         return Err(E_FAIL.into());

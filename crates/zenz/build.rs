@@ -29,6 +29,10 @@ fn main() {
 
     let target = std::env::var("TARGET").unwrap();
     let arch = std::env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
+    if arch == "aarch64" {
+        // ggml は MSVC の ARM64 に対応していない。計算の無いビルドにする (src/none.rs)
+        return;
+    }
     let msvc = target.contains("msvc");
     let x86_64 = arch == "x86_64";
     let x86 = arch == "x86";

@@ -20,6 +20,10 @@ use windows::Win32::System::Threading::*;
 const CLSID: &str = "{B3B0E2B4-6C2A-4B2E-9C6E-2B0F2E4D7A11}";
 
 fn root() -> PathBuf {
+    // ビルドしたPCと別のPCで試験だけを流す時は、リポジトリの場所を渡す
+    if let Some(d) = std::env::var_os("TZK_REPO") {
+        return PathBuf::from(d);
+    }
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
 }
 
@@ -803,6 +807,60 @@ fn deploy_dev() -> R {
     Ok(())
 }
 
+/// つなぐDLL (tuinazookey_arm64x.dll) を作る。中身の無いARM64XのDLLで、ARMのアプリから呼ばれたら
+/// tuinazookey_arm64.dll、x64のアプリから呼ばれたら tuinazookey.dll の同じ名前の関数へつなぐ。
+/// 作り方は https://learn.microsoft.com/windows/arm/arm64x-build の pure forwarder のとおり。
+fn arm64x_bridge(work: &Path, out: &Path) -> R {
+    const EXPORTS: [&str; 9] = [
+        "DllCanUnloadNow",
+        "DllGetClassObject",
+        "DllRegisterServer",
+        "DllUnregisterServer",
+        "TzkActivateOnCurrentThread",
+        "TzkTestKey",
+        "TzkTestKeyDownOnly",
+        "TzkTestSetting",
+        "TzkVersionString",
+    ];
+    std::fs::create_dir_all(work).map_err(e)?;
+    let run = |tool: &str, args: &[String]| -> R {
+        let t = cc::windows_registry::find_tool("aarch64-pc-windows-msvc", tool)
+            .ok_or("ARM64のビルドツールがない。Visual Studio Build Toolsの「MSVC ARM64/ARM64EC ビルドツール」を入れる")?;
+        let o = t.to_command().args(args).current_dir(plain(work)).output().map_err(e)?;
+        if !o.status.success() {
+            return Err(format!("{tool} が失敗した: {}", String::from_utf8_lossy(&o.stdout)));
+        }
+        Ok(())
+    };
+    let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    std::fs::write(work.join("empty.cpp"), "").map_err(e)?;
+    run("cl.exe", &a(&["/nologo", "/c", "/Foempty_arm64.obj", "empty.cpp"]))?;
+    run("cl.exe", &a(&["/nologo", "/c", "/arm64EC", "/Foempty_x64.obj", "empty.cpp"]))?;
+    for (arch, dll) in [("arm64", "tuinazookey_arm64"), ("x64", "tuinazookey")] {
+        let def: String = EXPORTS.iter().map(|f| format!("    {f} = {dll}.{f}\n")).collect();
+        std::fs::write(work.join(format!("{arch}.def")), format!("EXPORTS\n{def}")).map_err(e)?;
+        run("link.exe", &a(&["/lib", "/nologo", &format!("/machine:{arch}"), &format!("/def:{arch}.def"), &format!("/out:{arch}.lib")]))?;
+    }
+    run(
+        "link.exe",
+        &a(&[
+            "/nologo",
+            "/dll",
+            "/noentry",
+            "/Brepro",
+            "/machine:arm64x",
+            "/defArm64Native:arm64.def",
+            "/def:x64.def",
+            "empty_arm64.obj",
+            "empty_x64.obj",
+            &format!("/out:{}", tzk_install::DLL_ARM64X),
+            "arm64.lib",
+            "x64.lib",
+        ]),
+    )?;
+    copy(&work.join(tzk_install::DLL_ARM64X), out)
+}
+
 fn package() -> R {
     let r = root();
     let top = r.clone();
@@ -814,6 +872,8 @@ fn package() -> R {
     for args in [
         &["build", "--release", "-p", "tzk-tsf", "-p", "tuinazookey-setup"][..],
         &["build", "--release", "-p", "tzk-tsf", "--target", "i686-pc-windows-msvc"][..],
+        // ARMのPCのアプリに読み込ませるDLL (rustup target add aarch64-pc-windows-msvc が要る)
+        &["build", "--release", "-p", "tzk-tsf", "--lib", "--target", "aarch64-pc-windows-msvc"][..],
     ] {
         let st = std::process::Command::new("cargo")
             .args(args)
@@ -831,6 +891,8 @@ fn package() -> R {
     }
     copy(&r.join("target/release/tuinazookey.dll"), &out.join("tuinazookey.dll"))?;
     copy(&r.join("target/i686-pc-windows-msvc/release/tuinazookey.dll"), &out.join("x86/tuinazookey.dll"))?;
+    copy(&r.join("target/aarch64-pc-windows-msvc/release/tuinazookey.dll"), &out.join("tuinazookey_arm64.dll"))?;
+    arm64x_bridge(&r.join("target/arm64x"), &out.join(tzk_install::DLL_ARM64X))?;
     copy(&r.join("target/release/tuinazookey-setup.exe"), &out.join("tuinazookey-setup.exe"))?;
     copy(&r.join("target/release/tuinazookey-update.exe"), &out.join("tuinazookey-update.exe"))?;
     copy(&r.join("target/release/tuinazookey-host.exe"), &out.join("tuinazookey-host.exe"))?;
@@ -1033,7 +1095,11 @@ fn test_ui(args: &[String]) -> R {
     let tests = r.join("tests");
     let script = tests.join(script);
     let out = tests.join(format!("out_{}", script.file_name().unwrap().to_string_lossy()));
-    build_harness(&tests)?;
+    // TZK_HARNESSで、別の種類 (ARM64・32bit) にビルドした試験のアプリを使える
+    let harness = std::env::var_os("TZK_HARNESS").map(PathBuf::from);
+    if harness.is_none() {
+        build_harness(&tests)?;
+    }
     // 前の試験の本体を止める。暖まった本体が残ると、前の試験の利用者フォルダを見たまま
     // 新しい試験につながり、辞書を読み直したかを確かめられない。
     // TZK_TEST_USERで台本ごとの利用者フォルダを渡した時は、本体へのパイプも別になるので止めない
@@ -1062,7 +1128,7 @@ fn test_ui(args: &[String]) -> R {
     std::env::set_var("TZK_DEBUG", "1");
     let cmd = format!(
         "\"{}\" \"{}\" \"{}\" \"{}\"",
-        plain(&tests.join("harness.exe")),
+        plain(&harness.unwrap_or_else(|| tests.join("harness.exe"))),
         // TZK_DLLで別のDLLを試せる (入れた後のProgram FilesのDLLなど)
         std::env::var("TZK_DLL").unwrap_or_else(|_| plain(&r.join("dist/tuinazookey.dll"))),
         plain(&script),
@@ -1565,7 +1631,7 @@ fn release_check(args: &[String]) -> R {
         last = n;
         std::thread::sleep(std::time::Duration::from_millis(1000));
     }
-    for need in ["tuinazookey-setup.exe", "tuinazookey.dll", "tuinazookey-host.exe", "x86/tuinazookey.dll", "assets/kkc_lex_clean.bin", "assets/zenz/ggml-model-Q5_K_M.gguf", "data"] {
+    for need in ["tuinazookey-setup.exe", "tuinazookey.dll", "tuinazookey-host.exe", "x86/tuinazookey.dll", "tuinazookey_arm64.dll", tzk_install::DLL_ARM64X, "assets/kkc_lex_clean.bin", "assets/zenz/ggml-model-Q5_K_M.gguf", "data"] {
         if !out.join(need).exists() {
             return Err(format!("展開したフォルダに {need} がない"));
         }
