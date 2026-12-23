@@ -1,8 +1,8 @@
 //! 打鍵方式のプリセット (Mac版TuinazooKeyの18種)。
 //!
-//! 1つのプリセットは、ライブ変換・ローマ字の表・学習・もしかして候補・絵文字と顔文字の候補・予測・文節のキー操作 (ATOK式)・
+//! 1つのプリセットは、ライブ変換とその安定化・ローマ字の表・学習・句読点での区切り・もしかして候補・絵文字と顔文字の候補・文節のキー操作 (ATOK式)・
 //! Dvorakの読み替えの組み合わせ。キーの割り当てそのものは変えない (ATOK風の文節キーだけはATOK式に切り替わる)。
-//! 中身はMac版の説明文に書かれた組み合わせに合わせた。説明文が触れていない項目は、TuinazooKey標準の値のまま。
+//! 中身は本家2.797が当てる値と同じ。予測変換の設定は、本家と同じくどのプリセットも変えない。
 
 /// ローマ字の表の選び方。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -15,20 +15,50 @@ pub enum TableChoice {
     Named(&'static str),
 }
 
+/// 履歴学習の3通り (本家2.797と同じ)。設定の値は順に "1"・"0"・"2"。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Learn {
+    /// 学習する
+    On,
+    /// 学習を停止: 新しく覚えない。覚えた語は候補に出す
+    Stop,
+    /// 学習を無視: 覚えず、覚えた語も候補に出さない
+    Ignore,
+}
+
+impl Learn {
+    pub fn value(self) -> &'static str {
+        match self {
+            Learn::On => "1",
+            Learn::Stop => "0",
+            Learn::Ignore => "2",
+        }
+    }
+
+    pub fn from_value(v: Option<&str>) -> Learn {
+        match v {
+            Some("0") | Some("false") => Learn::Stop,
+            Some("2") => Learn::Ignore,
+            _ => Learn::On,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Preset {
     pub id: &'static str,
     pub name: &'static str,
     pub table: TableChoice,
     pub live: bool,
-    pub learn: bool,
+    /// ライブ変換の安定化
+    pub stable: bool,
+    pub learn: Learn,
     pub typo: bool,
     pub emoji: bool,
-    pub predict: bool,
     pub atok_keys: bool,
     pub dvorak: bool,
-    /// 句読点での確定 (None = 変えない)
-    pub punct_commit: Option<bool>,
+    /// 句読点で文を区切る
+    pub punct_commit: bool,
     pub about: &'static str,
 }
 
@@ -37,13 +67,13 @@ const BASE: Preset = Preset {
     name: "",
     table: TableChoice::Standard,
     live: true,
-    learn: true,
+    stable: true,
+    learn: Learn::On,
     typo: true,
     emoji: true,
-    predict: true,
     atok_keys: false,
     dvorak: false,
-    punct_commit: None,
+    punct_commit: false,
     about: "",
 };
 
@@ -54,7 +84,6 @@ pub const PRESETS: [Preset; 18] = [
         id: "tuinazookey",
         name: "TuinazooKey標準",
         table: Keep,
-        punct_commit: Some(false),
         about: "ライブ変換と文脈変換を使い、句読点では区切りません。ローマ字テーブルは変更しません。",
         ..BASE
     },
@@ -63,6 +92,7 @@ pub const PRESETS: [Preset; 18] = [
         id: "google",
         name: "Google日本語入力風",
         table: Named("mozc"),
+        punct_commit: true,
         about: "ライブ変換を使い、学習を強めにします。ローマ字テーブルはMozcの公開テーブルです。",
         ..BASE
     },
@@ -71,25 +101,28 @@ pub const PRESETS: [Preset; 18] = [
         name: "MS-IME風",
         table: Named("msime"),
         live: false,
+        stable: false,
         about: "ライブ変換を使わず、スペースで変換します。ローマ字テーブルは「日本語IME 2010ローマ字・かな対応表」にkwa→くぁ を足したものです。",
         ..BASE
     },
-    Preset { id: "mac", name: "Mac日本語入力風", table: Named("mac"), about: "ライブ変換を使います。ローマ字テーブルはmacOSの純正のルールです。", ..BASE },
+    Preset { id: "mac", name: "Mac日本語入力風", table: Named("mac"), punct_commit: true, about: "ライブ変換を使います。ローマ字テーブルはmacOSの純正のルールです。", ..BASE },
     Preset {
         id: "kotoeri",
         name: "ことえり風",
         table: Named("kotoeri"),
         live: false,
-        typo: false,
-        about: "ライブ変換も直しもない素朴な変換です。ローマ字テーブルは、かわせみver.1の「ことえりタイプ」です。",
+        stable: false,
+        about: "ライブ変換のない素朴な変換です。ローマ字テーブルは、かわせみver.1の「ことえりタイプ」です。",
         ..BASE
     },
     Preset {
         id: "atok",
         name: "ATOK風",
         table: Named("atok"),
-        live: false,
         atok_keys: true,
+        live: false,
+        stable: false,
+        punct_commit: true,
         about: "ライブ変換を使いません。矢印キーで文節の長さを変え、Shift＋矢印キーで文節を移ります。ローマ字テーブルはATOK12の対応表（ye→いぇ は現行のATOKに合わせた）。",
         ..BASE
     },
@@ -98,7 +131,8 @@ pub const PRESETS: [Preset; 18] = [
         name: "かわせみ風",
         table: Named("kawasemi"),
         live: false,
-        typo: false,
+        stable: false,
+        punct_commit: true,
         about: "辞書の変換が中心の軽い設定です。ローマ字テーブルは、かわせみver.1の「標準タイプ」（nnで「ん」）。",
         ..BASE
     },
@@ -107,6 +141,8 @@ pub const PRESETS: [Preset; 18] = [
         name: "EGBRIDGE風",
         table: Named("egbridge"),
         live: false,
+        stable: false,
+        punct_commit: true,
         about: "ライブ変換なしで、辞書と学習を中心にします。ローマ字テーブルは、かわせみver.1の「EGBRIDGE11タイプ」です。",
         ..BASE
     },
@@ -114,6 +150,8 @@ pub const PRESETS: [Preset; 18] = [
         id: "copilot",
         name: "Copilot Keyboard風",
         table: Named("msime"),
+        stable: false,
+        punct_commit: true,
         about: "ライブ変換と文脈変換を全部使います。ローマ字テーブルはMS-IMEと同じです。変換はこのPCの中で終わります。",
         ..BASE
     },
@@ -121,8 +159,9 @@ pub const PRESETS: [Preset; 18] = [
         id: "mozc",
         name: "Mozc風",
         table: Named("mozc"),
-        live: false,
-        about: "Mozcの空気です。ローマ字テーブルはMozcの公開テーブルです。",
+        learn: Learn::Stop,
+        punct_commit: true,
+        about: "Mozcの空気です。覚えた語は候補に出しますが、新しくは覚えません。ローマ字テーブルはMozcの公開テーブルです。",
         ..BASE
     },
     Preset { id: "azik", name: "純正AZIK風", table: Named("azik"), about: "純正のAZIKテーブルです。TUINAZIKとは割り当てが一部異なります。", ..BASE },
@@ -131,6 +170,7 @@ pub const PRESETS: [Preset; 18] = [
         name: "ACT風",
         table: Named("act"),
         dvorak: true,
+        punct_commit: true,
         about: "Dvorak配列の拡張ローマ字ACT（701規則）です。QWERTYのキーボードではDvorakとして読み替えます。",
         ..BASE
     },
@@ -139,7 +179,8 @@ pub const PRESETS: [Preset; 18] = [
         id: "ajax",
         name: "Ajax IME風",
         live: false,
-        learn: false,
+        stable: false,
+        learn: Learn::Ignore,
         emoji: false,
         about: "学習せず、絵文字・顔文字の候補も出さない質素な組み合わせです。標準ローマ字です（原典のテーブルは利用条件の都合で入れていません）。",
         ..BASE
@@ -148,8 +189,10 @@ pub const PRESETS: [Preset; 18] = [
         id: "ddskk",
         name: "ddskk風",
         live: false,
-        predict: false,
-        about: "ライブ変換も予測もない素の変換です。大文字で送り仮名を示すSKKの入力方式そのものは再現しません。",
+        stable: false,
+        typo: false,
+        emoji: false,
+        about: "ライブ変換も推測もない素の変換です。大文字で送り仮名を示すSKKの入力方式そのものは再現しません。",
         ..BASE
     },
     Preset {
@@ -157,16 +200,17 @@ pub const PRESETS: [Preset; 18] = [
         name: "VJE風",
         table: Named("vje"),
         live: false,
-        typo: false,
+        stable: false,
         emoji: false,
-        about: "ライブ変換も直しもなく、絵文字・顔文字も出さない骨太な変換です。ローマ字テーブルは、かわせみver.1の「VJEタイプ」（ca→か・ci→し・cu→きゅ）です。",
+        about: "ライブ変換がなく、絵文字・顔文字も出さない骨太な変換です。ローマ字テーブルは、かわせみver.1の「VJEタイプ」（ca→か・ci→し・cu→きゅ）です。",
         ..BASE
     },
     Preset {
         id: "matsutake",
         name: "松茸風",
         live: false,
-        learn: false,
+        stable: false,
+        learn: Learn::Ignore,
         typo: false,
         emoji: false,
         about: "学習すらしません。もしかして候補も絵文字・顔文字もない、変換だけの組み合わせです。",
@@ -182,12 +226,13 @@ pub fn find(id: &str) -> Option<&'static Preset> {
 pub struct Current<'a> {
     pub table: &'a str,
     pub live: bool,
-    pub learn: bool,
+    pub stable: bool,
+    pub learn: Learn,
     pub typo: bool,
     pub emoji: bool,
-    pub predict: bool,
     pub atok_keys: bool,
     pub dvorak: bool,
+    pub punct_commit: bool,
 }
 
 impl Preset {
@@ -202,7 +247,8 @@ impl Preset {
             && self.learn == c.learn
             && self.typo == c.typo
             && self.emoji == c.emoji
-            && self.predict == c.predict
+            && self.stable == c.stable
+            && self.punct_commit == c.punct_commit
             && self.atok_keys == c.atok_keys
             && self.dvorak == c.dvorak
     }

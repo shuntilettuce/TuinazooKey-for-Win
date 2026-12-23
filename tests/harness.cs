@@ -38,6 +38,8 @@ class Harness
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr LoadLibraryW(string path);
     [DllImport("kernel32.dll")] static extern IntPtr GetProcAddress(IntPtr m, string name);
     [DllImport("ole32.dll")] static extern int CoCreateInstance(ref Guid clsid, IntPtr outer, uint ctx, ref Guid iid, [MarshalAs(UnmanagedType.IUnknown)] out object o);
+    [DllImport("ole32.dll")] static extern int CoRegisterClassObject(ref Guid clsid, IntPtr factory, uint ctx, uint flags, out uint cookie);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int GetClassFn(ref Guid clsid, ref Guid iid, out IntPtr factory);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int ActivateFn();
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int TestKeyFn(uint vk, IntPtr lparam);
     static TestKeyFn testKey;
@@ -108,6 +110,13 @@ class Harness
             box.Focus();
             IntPtr m = LoadLibraryW(dll);
             if (m == IntPtr.Zero) { say("FAIL load dll"); File.WriteAllText(outPath, log.ToString()); app.Shutdown(2); return; }
+            // 登録されているDLL (普段使いの版) ではなく、引数のDLLをこのプロセスの中だけで使う。PCの登録は変えない
+            var tip = new Guid("B3B0E2B4-6C2A-4B2E-9C6E-2B0F2E4D7A11");
+            var iidFactory = new Guid("00000001-0000-0000-C000-000000000046");
+            IntPtr factory; uint cookie;
+            var getClass = (GetClassFn)Marshal.GetDelegateForFunctionPointer(GetProcAddress(m, "DllGetClassObject"), typeof(GetClassFn));
+            int gc = getClass(ref tip, ref iidFactory, out factory);
+            if (gc != 0 || CoRegisterClassObject(ref tip, factory, 1, 1, out cookie) != 0) { say("FAIL 引数のDLLを使わせられない"); File.WriteAllText(outPath, log.ToString()); app.Shutdown(2); return; }
             var f = (ActivateFn)Marshal.GetDelegateForFunctionPointer(GetProcAddress(m, "TzkActivateOnCurrentThread"), typeof(ActivateFn));
             say("activate hr=" + f());
             testKey = (TestKeyFn)Marshal.GetDelegateForFunctionPointer(GetProcAddress(m, "TzkTestKey"), typeof(TestKeyFn));

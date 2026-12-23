@@ -111,3 +111,11 @@ pub fn era_first_year(reading: &str) -> Vec<String> {
     };
     vec![format!("{name}元年"), format!("{year}年"), format!("{name}元年（{year}年）")]
 }
+
+/// 「しょうわ50ねん」→ 西暦。
+pub fn era_year(reading: &str) -> Option<String> {
+    const ERAS: [(&str, u32); 5] = [("れいわ", 2019), ("へいせい", 1989), ("しょうわ", 1926), ("たいしょう", 1912), ("めいじ", 1868)];
+    let (first, rest) = ERAS.iter().find_map(|(name, y)| Some((*y, reading.strip_prefix(name)?)))?;
+    let n: u32 = crate::text::half_width(rest.strip_suffix("ねん")?).parse().ok()?;
+    (1..=99).contains(&n).then(|| format!("{}年", first + n - 1))
+}

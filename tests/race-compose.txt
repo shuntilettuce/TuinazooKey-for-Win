@@ -13,10 +13,12 @@ key ESC
 wait 150
 expect 天気
 clear
-type nihon
-wait 150
+# 選んでいる時のBackspaceは、打ちかけに戻って1字消す
+type tenkigaii
+wait 600
 key SPACE
 wait 150
 key BACK
-wait 150
-expect 日本
+# zenzが選び直すまで待つ
+wait 1500
+expect 天気がい

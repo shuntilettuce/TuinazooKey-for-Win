@@ -1,0 +1,44 @@
+# 候補の選び方 (本家2.797と同じ): Spaceで先頭の文節から選び、→で決めて次へ、←で戻る
+wait 1200
+type watasihakyouhaisyaniikimasu
+wait 500
+key SPACE
+wait 200
+key RIGHT
+wait 200
+key LEFT
+wait 200
+# 最後まで決めると、確定せずに続けて打てる
+key RIGHT
+key RIGHT
+key RIGHT
+wait 200
+type ka
+wait 500
+key ENTER
+wait 200
+expect わたしは今日は医者に行きますか
+clear
+# 短い文は全体を1つで選ぶ。Shift+←で縮めると、その長さの候補だけになる
+type kyouhaame
+wait 500
+key SPACE
+wait 200
+key shift+LEFT
+wait 200
+key shift+RIGHT
+wait 200
+key ENTER
+wait 200
+expect 今日は雨
+clear
+# Backspaceは打ちかけに戻って1字消す
+type kyouhaame
+wait 500
+key SPACE
+key BACK
+key BACK
+wait 500
+key ENTER
+wait 200
+expect 今日は

@@ -1036,9 +1036,21 @@ fn test_ui(args: &[String]) -> R {
     build_harness(&tests)?;
     // 前の試験の本体を止める。暖まった本体が残ると、前の試験の利用者フォルダを見たまま
     // 新しい試験につながり、辞書を読み直したかを確かめられない。
-    stop_host();
+    // TZK_TEST_USERで台本ごとの利用者フォルダを渡した時は、本体へのパイプも別になるので止めない
+    // (普段使いの本体に触らず、いくつかの台本を同時に流せる。起こした本体は流した側で止める)
+    let own_user = std::env::var_os("TZK_TEST_USER").map(PathBuf::from);
+    match &own_user {
+        None => stop_host(),
+        // 下で丸ごと作り直すので、一時フォルダの下の「tzk-test-」で始まる所だけを受け付ける
+        Some(d) => {
+            let ok = d.parent() == Some(std::env::temp_dir().as_path()) && d.file_name().map(|n| n.to_string_lossy().starts_with("tzk-test-")).unwrap_or(false);
+            if !ok {
+                return Err(format!("TZK_TEST_USERは{}の下のtzk-test-…にする", std::env::temp_dir().display()));
+            }
+        }
+    }
     // 毎回まっさらな利用者フォルダで (設定・学習を前の試験から持ち越さない)
-    let user = std::env::temp_dir().join("tzk-test-user");
+    let user = own_user.unwrap_or_else(|| std::env::temp_dir().join("tzk-test-user"));
     let _ = std::fs::remove_dir_all(&user);
     std::fs::create_dir_all(&user).map_err(e)?;
     let snap = std::env::var("TZK_SNAP_DIR").map(PathBuf::from).unwrap_or_else(|_| std::env::temp_dir().join("tzk-snap"));
@@ -1057,9 +1069,11 @@ fn test_ui(args: &[String]) -> R {
         plain(&out)
     );
     unsafe {
-        let name = w!("tuinazookey-test");
-        let desk = CreateDesktopW(name, PCWSTR::null(), None, DESKTOP_CONTROL_FLAGS(0), 0x01FF, None).map_err(e)?;
-        let mut desk_name: Vec<u16> = "tuinazookey-test".encode_utf16().chain(Some(0)).collect();
+        // 同時に流しても入力の対象を取り合わないように、デスクトップは1回ごとに分ける
+        let desk_text = format!("tuinazookey-test-{}", std::process::id());
+        let name = HSTRING::from(desk_text.as_str());
+        let desk = CreateDesktopW(&name, PCWSTR::null(), None, DESKTOP_CONTROL_FLAGS(0), 0x01FF, None).map_err(e)?;
+        let mut desk_name: Vec<u16> = desk_text.encode_utf16().chain(Some(0)).collect();
         let si = STARTUPINFOW {
             cb: std::mem::size_of::<STARTUPINFOW>() as u32,
             lpDesktop: PWSTR(desk_name.as_mut_ptr()),

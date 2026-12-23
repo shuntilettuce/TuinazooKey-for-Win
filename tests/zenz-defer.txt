@@ -1,0 +1,114 @@
+# zenzの遅延: 打ってすぐの形と、手が止まった後の形
+wait 1500
+set model zenz
+wait 2500
+type kikaigakikaiwotukuru
+wait 60
+show
+wait 900
+show
+key ENTER
+wait 60
+show
+clear
+wait 60
+type kousyouganagabiiteiru
+wait 60
+show
+wait 900
+show
+key ENTER
+wait 60
+show
+clear
+wait 60
+type kaisyanotyousyokuwotoru
+wait 60
+show
+wait 900
+show
+key ENTER
+wait 60
+show
+clear
+wait 60
+type atuihontoatuihibi
+wait 60
+show
+wait 900
+show
+key ENTER
+wait 60
+show
+clear
+wait 60
+type kishagakishadekisyasita
+wait 60
+show
+wait 900
+show
+key ENTER
+wait 60
+show
+clear
+wait 60
+type tukemasu
+wait 60
+show
+wait 900
+show
+key ENTER
+wait 60
+show
+clear
+wait 60
+type hasidehasiwotukau
+wait 60
+show
+wait 900
+show
+key ENTER
+wait 60
+show
+clear
+wait 60
+type kyouhasigatunoyoteidesu
+wait 60
+show
+wait 900
+show
+key ENTER
+wait 60
+show
+clear
+wait 60
+type senseinohanasiwokiku
+wait 60
+show
+wait 900
+show
+key ENTER
+wait 60
+show
+clear
+wait 60
+type isigakatainoisi
+wait 60
+show
+wait 900
+show
+key ENTER
+wait 60
+show
+clear
+wait 60
+type kikaigakikaiwotukuru
+wait 100
+type hito
+wait 900
+show
+key ESC
+key ESC
+wait 100
+show
+clear

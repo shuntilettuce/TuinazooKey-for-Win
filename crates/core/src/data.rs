@@ -216,7 +216,8 @@ impl Data {
                 if f.len() < 3 || f[0].is_empty() || !f[0].chars().all(|c| ('ァ'..='ヶ').contains(&c) || c == 'ー') {
                     continue;
                 }
-                for (i, w) in f[2..].iter().enumerate() {
+                // 後ろの方の英語は意味が遠い (mac→レインコート) ので使わない
+                for (i, w) in f[2..].iter().take(3).enumerate() {
                     if w.is_empty() || !w.chars().all(|c| c.is_ascii_lowercase()) {
                         continue;
                     }

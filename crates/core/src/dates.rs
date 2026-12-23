@@ -119,49 +119,72 @@ fn date_for(reading: &str) -> Option<Date> {
         "いっさくじつ" => add_days(base, -2),
         "さきおととい" => add_days(base, -3),
         "あさって" => add_days(base, 2),
-        "らいしゅう" => add_days(base, 7),
-        "せんしゅう" => add_days(base, -7),
-        "らいげつ" => add_months(base, 1),
-        "せんげつ" => add_months(base, -1),
-        "こんげつ" => base,
-        "さらいげつ" => add_months(base, 2),
-        "せんせんげつ" => add_months(base, -2),
-        "らいねん" => Date { y: base.y + 1, ..base },
-        "さくねん" | "きょねん" => Date { y: base.y - 1, ..base },
-        "さらいねん" => Date { y: base.y + 2, ..base },
-        "おととし" => Date { y: base.y - 2, ..base },
-        "さきおととし" => Date { y: base.y - 3, ..base },
-        "ことし" | "今年" => base,
-        _ => return None,
+        _ => return weekday_date(reading, base),
     };
     Some(d)
 }
 
-/// Calendar candidates for a relative-date reading, most specific first.
+/// 「げつようび」→ 今日か、次に来るその曜日の日。
+fn weekday_date(reading: &str, base: Date) -> Option<Date> {
+    const NAMES: [&str; 7] = ["にちようび", "げつようび", "かようび", "すいようび", "もくようび", "きんようび", "どようび"];
+    let want = NAMES.iter().position(|n| *n == reading)?;
+    (0..7).map(|k| add_days(base, k)).find(|d| weekday(*d) == ["日", "月", "火", "水", "木", "金", "土"][want])
+}
+
+/// 月をさす読み (らいげつ)。
+fn month_for(reading: &str) -> Option<Date> {
+    let k = match reading {
+        "こんげつ" => 0,
+        "らいげつ" => 1,
+        "さらいげつ" => 2,
+        "せんげつ" => -1,
+        "せんせんげつ" => -2,
+        _ => return None,
+    };
+    Some(add_months(today(), k))
+}
+
+/// 年をさす読み (らいねん)。
+fn year_for(reading: &str) -> Option<Date> {
+    let k = match reading {
+        "ことし" | "今年" => 0,
+        "らいねん" => 1,
+        "さらいねん" => 2,
+        "さくねん" | "きょねん" => -1,
+        "おととし" => -2,
+        "さきおととし" => -3,
+        _ => return None,
+    };
+    let base = today();
+    Some(Date { y: base.y + k, ..base })
+}
+
+/// 日・月・年をさす読みの候補 (並びは本家2.797と同じ)。
 pub fn relative_candidates(reading: &str) -> Vec<String> {
+    let both = |d: Date, f: &dyn Fn(String) -> String| {
+        let mut v = vec![f(format!("{}年", d.y))];
+        if let Some((name, year)) = era(d) {
+            v.push(f(format!("{name}{year}年")));
+        }
+        v
+    };
+    if let Some(d) = year_for(reading) {
+        return both(d, &|y| y);
+    }
+    if let Some(d) = month_for(reading) {
+        return both(d, &|y| format!("{y}{}月", d.m));
+    }
     let Some(d) = date_for(reading) else {
         return Vec::new();
     };
-    let w = weekday(d);
-    let wl = weekday_long(d);
-    let mut out: Vec<String> = vec![
-        format!("{}年{}月{}日", d.y, d.m, d.d),
-        format!("{}年{}月{}日（{}）", d.y, d.m, d.d, w),
-        format!("{}年{}月{}日 {}", d.y, d.m, d.d, wl),
-        format!("{}/{:02}/{:02}", d.y, d.m, d.d),
-        format!("{}-{:02}-{:02}", d.y, d.m, d.d),
-        format!("{}月{}日", d.m, d.d),
-        format!("{}月{}日（{}）", d.m, d.d, w),
-        format!("{}月{}日 {}", d.m, d.d, wl),
-        format!("{}/{}", d.m, d.d),
-    ];
-    if let Some((name, year)) = era(d) {
-        out.insert(1, format!("{}{}年{}月{}日", name, year, d.m, d.d));
-        out.push(format!("{}{}年{}月{}日（{}）", name, year, d.m, d.d, w));
-        out.push(format!("{}{}年{}月{}日 {}", name, year, d.m, d.d, wl));
-    }
-    let mut seen = std::collections::HashSet::new();
-    out.retain(|s| seen.insert(s.clone()));
+    let (w, wl) = (weekday(d), weekday_long(d));
+    let md = format!("{}月{}日", d.m, d.d);
+    let days = |y: String| vec![format!("{y}{md}（{w}）"), format!("{y}{md}{wl}"), format!("{y}{md}")];
+    let mut out: Vec<String> = both(d, &|y| y).into_iter().flat_map(days).collect();
+    out.push(format!("{}/{:02}/{:02}", d.y, d.m, d.d));
+    out.push(format!("{}-{:02}-{:02}", d.y, d.m, d.d));
+    out.extend(days(String::new()));
+    out.push(format!("{}/{}", d.m, d.d));
     out
 }
 
@@ -240,7 +263,7 @@ mod tests {
         println!("today {} {:?}", weekday(t), got);
         assert_eq!(
             got.first().map(|s| s.as_str()),
-            Some(format!("{}年{}月{}日", t.y, t.m, t.d).as_str())
+            Some(format!("{}年{}月{}日（{}）", t.y, t.m, t.d, weekday(t)).as_str())
         );
         assert!(got.len() >= 9, "{:?}", got);
         assert!(got.iter().any(|s| s.contains(&format!("{}月{}日", t.m, t.d))));
@@ -248,7 +271,11 @@ mod tests {
             let want = format!("{}{}年{}月{}日", name, year, t.m, t.d);
             assert!(got.iter().any(|s| s == &want), "{:?}", got);
         }
-        assert!(relative_candidates("らいげつ").len() >= 9);
+        let m = relative_candidates("らいげつ");
+        assert_eq!(m.len(), 2, "{m:?}");
+        assert!(m[0].ends_with('月') && m[1].starts_with("令和"), "{m:?}");
+        assert!(relative_candidates("ことし")[0].ends_with('年'));
+        assert_eq!(relative_candidates("げつようび").len(), 12);
         assert!(relative_candidates("zzz").is_empty());
     }
 }

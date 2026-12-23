@@ -11,11 +11,11 @@ key F7
 expect トキョ
 key ESC
 key ESC
-# 文節を伸ばす
+# 文節を縮める
 type kokodehakimonowonugu
 key SPACE
 show
-key shift+RIGHT
+key shift+LEFT
 show
 key ENTER
 clear
@@ -25,9 +25,11 @@ key SPACE
 key SPACE
 key 3
 show
+key ENTER
 clear
 # 計算・郵便番号・ジャンル辞書
 type 12tasu32
+key SPACE
 key SPACE
 expect 44
 key ENTER
@@ -35,6 +37,7 @@ clear
 set show_postal 1
 type 1000001
 key SPACE
+key 6
 expect 東京都千代田区千代田
 key ENTER
 clear

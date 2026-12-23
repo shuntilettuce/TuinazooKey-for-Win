@@ -5,7 +5,9 @@
 // Send/Sync にはしていない。
 use std::ffi::{c_char, c_int, c_void, CString};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering};
 use std::sync::Once;
+use std::time::{Duration, Instant};
 
 mod ffi {
     use super::{c_char, c_int, c_void};
@@ -186,6 +188,41 @@ pub struct Selected {
     pub evaluations: usize,
 }
 
+// 計算を途中でやめる印。PCが重いと1回の decode が何秒もかかることがあるので、
+// ggml が計算の節目ごとに見に来て、時間切れか取り消しならそこでやめる。
+struct Stop {
+    base: Instant,
+    // base からのマイクロ秒。0 なら時間の上限なし
+    until: AtomicU64,
+    cancel: AtomicPtr<AtomicBool>,
+}
+
+impl Stop {
+    fn new() -> Box<Stop> {
+        Box::new(Stop { base: Instant::now(), until: AtomicU64::new(0), cancel: AtomicPtr::new(std::ptr::null_mut()) })
+    }
+
+    fn set(&self, budget: Option<Duration>, cancel: Option<&AtomicBool>) {
+        let until = budget.map(|d| (self.base.elapsed() + d).as_micros() as u64).unwrap_or(0);
+        self.until.store(until, Ordering::Relaxed);
+        self.cancel.store(cancel.map(|c| c as *const AtomicBool as *mut AtomicBool).unwrap_or(std::ptr::null_mut()), Ordering::Relaxed);
+    }
+
+    fn hit(&self) -> bool {
+        let until = self.until.load(Ordering::Relaxed);
+        if until != 0 && self.base.elapsed().as_micros() as u64 >= until {
+            return true;
+        }
+        let c = self.cancel.load(Ordering::Relaxed);
+        // set で渡した参照は、選び終わって set(None, None) に戻すまで生きている
+        !c.is_null() && unsafe { (*c).load(Ordering::Relaxed) }
+    }
+}
+
+unsafe extern "C" fn stop_callback(data: *mut c_void) -> bool {
+    (*(data as *const Stop)).hit()
+}
+
 // 空白を全角空白に置き換え、改行を消す。azooKey の ZenzContext.preprocessText と同じ。
 fn preprocess(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -259,6 +296,8 @@ pub struct Zenz {
     eos: i32,
     // 直前に decode したトークン列。次の decode で共通接頭辞の長さを求めるのに使う。
     prev_tokens: Vec<i32>,
+    // ggml に渡した印。ctx より長く生きる (Drop で ctx を先に閉じる)
+    stop: Box<Stop>,
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -349,6 +388,7 @@ impl Zenz {
         }
 
         let threads = threads.max(1);
+        let stop = Stop::new();
         let ctx = unsafe {
             let mut params = ffi::llama_context_default_params();
             params.n_ctx = N_CTX as u32;
@@ -358,6 +398,8 @@ impl Zenz {
             params.n_threads_batch = threads;
             params.flash_attn = true;
             params.no_perf = true;
+            params.abort_callback = stop_callback as unsafe extern "C" fn(*mut c_void) -> bool as *mut c_void;
+            params.abort_callback_data = &*stop as *const Stop as *mut c_void;
             ffi::llama_init_from_model(model, params)
         };
         if ctx.is_null() {
@@ -389,6 +431,7 @@ impl Zenz {
             bos,
             eos,
             prev_tokens: Vec::new(),
+            stop,
         })
     }
 
@@ -594,69 +637,10 @@ impl Zenz {
         Eval::Pass
     }
 
-    // \uEE01 の後ろを EOS まで greedy に生成する。プロンプトがすでに prefix を
-    // 含む場合は、prefix の続きから生成して prefix を付けた文字列を返す。
-    fn greedy_impl(
-        &mut self,
-        left_ctx: &str,
-        right_ctx: &str,
-        reading_hiragana: &str,
-        prefix: &str,
-        max_tokens: usize,
-    ) -> String {
-        let prompt = preprocess(&build_prompt(left_ctx, right_ctx, reading_hiragana));
-        let mut tokens = Vec::new();
-        tokens.push(self.bos);
-        tokens.extend(self.tokenize_text(&prompt));
-        let normalized_prefix = preprocess(prefix);
-        if !normalized_prefix.is_empty() {
-            tokens.extend(self.tokenize_text(&normalized_prefix));
-        }
-        let initial = tokens.len();
-
-        if max_tokens == 0 {
-            return prefix.to_string();
-        }
-        for _ in 0..max_tokens {
-            if tokens.len() >= N_CTX {
-                break;
-            }
-            let logits_start = tokens.len() - 1;
-            let prefix_cache = match self.decode_for_logits(&tokens, logits_start) {
-                Some(p) => p,
-                None => break,
-            };
-            let batch_idx = (tokens.len() - 1 - prefix_cache) as i32;
-            let logits = unsafe { ffi::llama_get_logits_ith(self.ctx, batch_idx) };
-            let max_token = match self.logits_argmax(logits) {
-                Some(t) => t,
-                None => break,
-            };
-            if max_token == self.eos {
-                break;
-            }
-            tokens.push(max_token);
-        }
-        let generated = self.decode_tokens(&tokens[initial..]);
-        format!("{prefix}{generated}")
-    }
-
-    // \uEE01 の後ろを EOS まで greedy に生成する。max_tokens は生成するトークン数の上限。
-    // select で nbest に制約を満たす候補がないときの最後の手段に使う。
-    pub fn greedy(
-        &mut self,
-        left_ctx: &str,
-        right_ctx: &str,
-        reading_hiragana: &str,
-        max_tokens: usize,
-    ) -> String {
-        self.greedy_impl(left_ctx, right_ctx, reading_hiragana, "", max_tokens)
-    }
-
     // 簡略化した Zenzai の候補選択。nbest はスコアの良い順に並んでいる前提。
     // nbest[0] から評価を始め、FixRequired なら返された prefix で始まる未評価の
-    // 候補のうち一番順位の良いものを評価する。候補が尽きたら prefix から greedy に
-    // 続きを生成する。評価回数は limit で打ち切る。
+    // 候補のうち一番順位の良いものを評価する。候補が尽きたら、モデルの望む文は nbest に
+    // 無いので from_nbest を None にして返す。評価回数は limit で打ち切る。
     pub fn select(
         &mut self,
         left_ctx: &str,
@@ -665,12 +649,45 @@ impl Zenz {
         nbest: &[String],
         limit: usize,
     ) -> Selected {
+        self.select_within(left_ctx, right_ctx, reading_hiragana, nbest, limit, None, None).unwrap_or_else(|| Selected {
+            text: nbest.first().cloned().unwrap_or_default(),
+            from_nbest: None,
+            evaluations: 0,
+        })
+    }
+
+    // select と同じ。budget を過ぎるか cancel が立ったら、計算の途中でもやめて None を返す。
+    #[allow(clippy::too_many_arguments)]
+    pub fn select_within(
+        &mut self,
+        left_ctx: &str,
+        right_ctx: &str,
+        reading_hiragana: &str,
+        nbest: &[String],
+        limit: usize,
+        budget: Option<Duration>,
+        cancel: Option<&AtomicBool>,
+    ) -> Option<Selected> {
+        self.stop.set(budget, cancel);
+        let r = self.select_inner(left_ctx, right_ctx, reading_hiragana, nbest, limit);
+        self.stop.set(None, None);
+        r
+    }
+
+    fn select_inner(
+        &mut self,
+        left_ctx: &str,
+        right_ctx: &str,
+        reading_hiragana: &str,
+        nbest: &[String],
+        limit: usize,
+    ) -> Option<Selected> {
         if nbest.is_empty() {
-            return Selected {
+            return Some(Selected {
                 text: String::new(),
                 from_nbest: None,
                 evaluations: 0,
-            };
+            });
         }
 
         let mut rejected = vec![false; nbest.len()];
@@ -679,31 +696,39 @@ impl Zenz {
         let mut evaluations = 0usize;
 
         loop {
+            if self.stop.hit() {
+                return None;
+            }
             if evaluations >= limit {
                 let idx = (0..nbest.len())
                     .find(|&i| !rejected[i] && nbest[i].starts_with(&constraint))
                     .unwrap_or(0);
-                return Selected {
+                return Some(Selected {
                     text: nbest[idx].clone(),
                     from_nbest: Some(idx),
                     evaluations,
-                };
+                });
             }
             evaluations += 1;
-            match self.evaluate(left_ctx, right_ctx, reading_hiragana, &nbest[current]) {
+            let e = self.evaluate(left_ctx, right_ctx, reading_hiragana, &nbest[current]);
+            // 途中でやめた計算の結果は使わない
+            if self.stop.hit() {
+                return None;
+            }
+            match e {
                 Eval::Pass => {
-                    return Selected {
+                    return Some(Selected {
                         text: nbest[current].clone(),
                         from_nbest: Some(current),
                         evaluations,
-                    };
+                    });
                 }
                 Eval::WholeResult { text } => {
-                    return Selected {
+                    return Some(Selected {
                         text,
                         from_nbest: None,
                         evaluations,
-                    };
+                    });
                 }
                 Eval::FixRequired { prefix } => {
                     rejected[current] = true;
@@ -713,23 +738,11 @@ impl Zenz {
                     {
                         Some(next) => current = next,
                         None => {
-                            let max_tokens = reading_hiragana
-                                .chars()
-                                .count()
-                                .saturating_add(16)
-                                .clamp(32, 128);
-                            let text = self.greedy_impl(
-                                left_ctx,
-                                right_ctx,
-                                reading_hiragana,
-                                &constraint,
-                                max_tokens,
-                            );
-                            return Selected {
-                                text,
+                            return Some(Selected {
+                                text: constraint,
                                 from_nbest: None,
                                 evaluations,
-                            };
+                            });
                         }
                     }
                 }

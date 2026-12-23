@@ -178,7 +178,7 @@ struct LatinTable {
 // 1 位の候補の語: 読みの終わりの位置・表記の長さ (UTF-16)・品詞の左右 ID
 struct SegInfo { int e, l16, lid, rid; };
 // 上位の経路 1 本 (候補の木の窓用): コストと語ごとの (読みの終わり, 表記)
-struct PathInfo { double c; std::vector<std::pair<int, ustr>> w; };
+struct PathInfo { double c; std::vector<std::pair<int, ustr>> w; std::vector<std::pair<int, int>> pos; };   // pos = 語ごとの品詞の左右 ID
 // 直前の nbest (1 位の区切りを取ったもの) の上位の経路。kkc_convert の終わりで kkc_engine に写す
 thread_local std::vector<PathInfo> tl_paths;
 
@@ -3005,8 +3005,11 @@ int nbest(const Lex& L, const std::vector<Edge>& E, int n, const float* u, doubl
         if (!seen.insert(surf).second) continue;
         if (segs) {
             if (res.empty()) tl_paths.clear();
-            PathInfo pi{f.c, {}};
-            for (auto it = path.rbegin(); it != path.rend(); ++it) pi.w.push_back({E[*it].e, E[*it].surf});
+            PathInfo pi{f.c, {}, {}};
+            for (auto it = path.rbegin(); it != path.rend(); ++it) {
+                pi.w.push_back({E[*it].e, E[*it].surf});
+                pi.pos.push_back({E[*it].lid, E[*it].rid});
+            }
             tl_paths.push_back(std::move(pi));
         }
         if (res.empty() && segs) {   // 1 位の語の区切り: (読みの終わりの位置, 表記の長さ UTF-16)
@@ -4857,6 +4860,18 @@ KKC_API int kkc_last_paths(kkc_engine* e, int pmax, double* costs, int32_t* coun
         np++;
     }
     return np;
+}
+
+// kkc_last_paths が返した経路の、語ごとの品詞の左右 ID (経路の順に続けて並べる)。kkc_last_paths のすぐ後に呼ぶ。返り値は書いた語の数
+KKC_API int kkc_last_paths_pos(kkc_engine* e, int pmax, int32_t* lids, int32_t* rids, int wcap) {
+    if (!e) return 0;
+    int np = 0, nw = 0;
+    for (const PathInfo& p : e->last_paths) {
+        if (np >= pmax || nw + int(p.pos.size()) > wcap) break;
+        for (auto& x : p.pos) { lids[nw] = x.first; rids[nw] = x.second; nw++; }
+        np++;
+    }
+    return nw;
 }
 
 KKC_API int kkc_last_segments(kkc_engine* e, int32_t* ends, int32_t* lens, int cap) {

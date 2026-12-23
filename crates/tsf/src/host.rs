@@ -4,9 +4,11 @@
 //! エンジンと学習はsharedのものを皆で使う (鍵で順番に)。
 //! 誰もつないでいない時間が続いたら終わる (次にDLLが起こす)。
 
-use std::sync::atomic::{AtomicUsize, Ordering};
-use tzk_core::compose::{Composer, Services};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use tzk_core::compose::{Composer, Key, Mods, Services, ZenzJob};
 use tzk_core::wire::{self, req, Reader, State, Writer};
+use tzk_core::Selected;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::{ipc, shared};
@@ -101,69 +103,268 @@ fn idle_watch() {
     }
 }
 
+/// 背景の zenz の選び直し1件。結果はスレッドが書き、REFINE が取りに来る。
+struct RefineSlot<T> {
+    generation: u64,
+    cancel: Arc<AtomicBool>,
+    done: Arc<Mutex<Option<Option<T>>>>,
+}
+
+/// REFINE を頼まれた時の状態。
+#[derive(Clone, Debug, PartialEq)]
+enum RefinePoll<T> {
+    Running,
+    Done(Option<T>),
+    Stale,
+}
+
+impl<T> RefineSlot<T> {
+    fn new(generation: u64) -> RefineSlot<T> {
+        RefineSlot { generation, cancel: Arc::new(AtomicBool::new(false)), done: Arc::new(Mutex::new(None)) }
+    }
+
+    fn cancel(&self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+}
+
+impl<T: Clone> RefineSlot<T> {
+    fn poll(&self, generation: u64) -> RefinePoll<T> {
+        if self.generation != generation {
+            return RefinePoll::Stale;
+        }
+        match &*self.done.lock().unwrap_or_else(|p| p.into_inner()) {
+            None => RefinePoll::Running,
+            Some(r) => RefinePoll::Done(r.clone()),
+        }
+    }
+}
+
+/// 走っている (か終わった) 選び直し1件と、その結果。
+struct RefineRun<J, T> {
+    job: J,
+    slot: RefineSlot<T>,
+}
+
+impl<J, T> RefineRun<J, T> {
+    fn new(job: J, slot: RefineSlot<T>) -> Self {
+        RefineRun { job, slot }
+    }
+
+    fn cancel(&self) {
+        self.slot.cancel();
+    }
+}
+
+/// REFINE が来た時の進み方。
+#[derive(Debug, PartialEq)]
+enum RefineStep<J, T> {
+    /// 新しく始める (前の物は古いので捨てた)
+    Start,
+    /// まだ背景の評価が終わっていない
+    Running,
+    /// 終わった (結果は None のこともある)
+    Done(J, Option<T>),
+}
+
+/// REFINE 1回分の状態遷移。古い世代の結果は印を立てて捨てる。
+fn refine_step<J, T: Clone>(run: &mut Option<RefineRun<J, T>>, generation: u64) -> RefineStep<J, T> {
+    let Some(r) = run.take() else { return RefineStep::Start };
+    match r.slot.poll(generation) {
+        RefinePoll::Running => {
+            *run = Some(r);
+            RefineStep::Running
+        }
+        RefinePoll::Done(res) => RefineStep::Done(r.job, res),
+        RefinePoll::Stale => {
+            r.cancel();
+            RefineStep::Start
+        }
+    }
+}
+
+#[derive(Default)]
+struct Conn {
+    comp: Composer,
+    refine: Option<RefineRun<ZenzJob, Selected>>,
+}
+
+impl Conn {
+    fn cancel_refine(&mut self) {
+        if let Some(r) = self.refine.take() {
+            r.cancel();
+        }
+    }
+}
+
+impl Drop for Conn {
+    fn drop(&mut self) {
+        self.cancel_refine();
+    }
+}
+
 fn serve(h: windows::Win32::Foundation::HANDLE) {
-    let mut comp = Composer::new();
+    let mut conn = Conn::default();
     while let Some(msg) = ipc::server_read(h) {
-        let Some(reply) = handle(&mut comp, &msg) else { break };
+        let Some(reply) = handle(&mut conn, &msg) else { break };
         if !ipc::server_write(h, &reply) {
             break;
         }
     }
+    conn.cancel_refine();
     ipc::close_server(h);
 }
 
-fn handle(comp: &mut Composer, msg: &[u8]) -> Option<Vec<u8>> {
+/// 打鍵が zenz を使うか。ライブ変換の打鍵は使わない (止まったら REFINE で選び直す)。
+fn key_needs_zenz(comp: &Composer, key: Key, m: Mods) -> bool {
+    let cfg = shared::config();
+    if !cfg.zenz {
+        return false;
+    }
+    if !cfg.live || comp.is_converting() {
+        return true;
+    }
+    // 字を足す・消す・確定するだけのキー以外は、変換を始めることがある
+    !matches!(key, Key::Char(_) | Key::Backspace | Key::Delete | Key::Enter | Key::Escape | Key::Home | Key::End) || m.ctrl
+}
+
+fn handle(conn: &mut Conn, msg: &[u8]) -> Option<Vec<u8>> {
     let mut r = Reader::new(msg);
     let mut w = Writer::default();
     let kind = r.u8()?;
+    if kind != req::REFINE {
+        conn.cancel_refine();
+    }
     if kind == req::HELLO {
         w.u32(wire::PROTO);
         return Some(w.0);
     }
     crate::settings::refresh_now();
+    let mut refine = 0u8;
     let ret = match kind {
         req::KEY => {
             let (key, m, left, right) = (r.key()?, r.mods()?, r.str()?, r.str()?);
-            with_svc(comp, &left, &right, |c, svc| c.key(key, m, svc))
+            let cfg = shared::config();
+            let use_zenz = key_needs_zenz(&conn.comp, key, m);
+            let zenz_defer = cfg.zenz && cfg.live;
+            let ret = with_svc(&mut conn.comp, &left, &right, use_zenz, zenz_defer, |c, svc| c.key(key, m, svc));
+            if conn.comp.take_refine_wanted() {
+                refine = 1;
+            }
+            ret
         }
         req::EXTRA => {
             let (english, left, right) = (r.bool()?, r.str()?, r.str()?);
-            with_svc(comp, &left, &right, |c, svc| c.extra(english, svc))
+            let z = shared::config().zenz;
+            with_svc(&mut conn.comp, &left, &right, z, false, |c, svc| c.extra(english, svc))
         }
         req::RECONVERT => {
             let (reading, left, right) = (r.str()?, r.str()?, r.str()?);
-            with_svc(comp, &left, &right, |c, svc| c.reconvert(&reading, svc));
+            let z = shared::config().zenz;
+            with_svc(&mut conn.comp, &left, &right, z, false, |c, svc| c.reconvert(&reading, svc));
             true
         }
         req::RESET => {
-            comp.reset();
+            conn.comp.reset();
             true
         }
         req::INSERT_TEXT => {
             let (text, left, right) = (r.str()?, r.str()?, r.str()?);
-            with_svc(comp, &left, &right, |c, svc| c.insert_text(&text, svc));
+            let z = shared::config().zenz;
+            with_svc(&mut conn.comp, &left, &right, z, false, |c, svc| c.insert_text(&text, svc));
+            true
+        }
+        req::REFINE => {
+            let (left, right) = (r.str()?, r.str()?);
+            refine = handle_refine(conn, &left, &right);
             true
         }
         _ => return None,
     };
     let cfg = shared::config();
-    let st = State { ret, commit: comp.take_commit(), last_reading: comp.last_reading().to_string(), empty: comp.is_empty(), converting: comp.is_converting(), view: comp.view(&cfg) };
+    let st = State {
+        ret,
+        commit: conn.comp.take_commit(),
+        last_reading: conn.comp.last_reading().to_string(),
+        empty: conn.comp.is_empty(),
+        converting: conn.comp.is_converting(),
+        refine,
+        view: conn.comp.view(&cfg),
+    };
     st.write(&mut w);
     Some(w.0)
 }
 
-fn with_svc<R>(comp: &mut Composer, left: &str, right: &str, f: impl FnOnce(&mut Composer, &mut Services) -> R) -> R {
+fn handle_refine(conn: &mut Conn, left: &str, right: &str) -> u8 {
+    let gen = conn.comp.generation();
+    match refine_step(&mut conn.refine, gen) {
+        RefineStep::Running => return 1,
+        RefineStep::Done(job, Some(sel)) => {
+            let changed = with_svc_flat(&mut conn.comp, left, right, |c, svc| c.apply_zenz(&job, &sel, svc));
+            return if changed { 2 } else { 0 };
+        }
+        RefineStep::Done(_, None) => return 0,
+        RefineStep::Start => {}
+    }
+    let job = with_svc(&mut conn.comp, left, right, false, false, |c, svc| c.zenz_job(svc));
+    let Some(job) = job else { return 0 };
+    let slot = spawn_refine(&job);
+    conn.refine = Some(RefineRun::new(job, slot));
+    1
+}
+
+/// 背景の選び直しをあきらめるまでの長さ (DLLが結果を待つ長さと同じ)。
+const REFINE_MAX: std::time::Duration = std::time::Duration::from_millis(2000);
+
+fn spawn_refine(job: &ZenzJob) -> RefineSlot<Selected> {
+    let slot = RefineSlot::new(job.generation);
+    let cancel = slot.cancel.clone();
+    let done = slot.done.clone();
+    let job = job.clone();
+    std::thread::spawn(move || {
+        let result = if cancel.load(Ordering::Relaxed) {
+            None
+        } else {
+            shared::with_zenz(true, |z| {
+                if cancel.load(Ordering::Relaxed) {
+                    return None;
+                }
+                z.and_then(|z| z.select_within(&job.left, &job.right, &job.reading, &job.nbest, job.limit, Some(REFINE_MAX), Some(&cancel)))
+            })
+        };
+        *done.lock().unwrap_or_else(|p| p.into_inner()) = Some(result);
+    });
+    slot
+}
+
+fn with_svc<R>(comp: &mut Composer, left: &str, right: &str, use_zenz: bool, zenz_defer: bool, f: impl FnOnce(&mut Composer, &mut Services) -> R) -> R {
     let cfg = shared::config();
     let table = shared::table();
     let data = shared::data();
     let mut hist = shared::history().lock().unwrap_or_else(|p| p.into_inner());
     let user = shared::user_words_cached();
     shared::with_engine_wait(|engine| {
-        shared::with_zenz(cfg.zenz && engine.is_some(), |zenz| {
-            let mut svc = Services { engine, data, hist: &mut hist, table: &table, cfg: &cfg, user: &user, left, right, typed: None, zenz };
+        if use_zenz {
+            shared::with_zenz_soon(cfg.zenz && engine.is_some(), |zenz| {
+                let mut svc = Services { engine, data, hist: &mut hist, table: &table, cfg: &cfg, user: &user, left, right, typed: None, zenz, zenz_defer };
+                f(comp, &mut svc)
+            })
+        } else {
+            let mut svc = Services { engine, data, hist: &mut hist, table: &table, cfg: &cfg, user: &user, left, right, typed: None, zenz: None, zenz_defer };
             f(comp, &mut svc)
-        })
+        }
     })
+}
+
+/// zenz もエンジンも要らない処理 (REFINE の結果を当てる) 用。
+fn with_svc_flat<R>(comp: &mut Composer, left: &str, right: &str, f: impl FnOnce(&mut Composer, &mut Services) -> R) -> R {
+    let cfg = shared::config();
+    let table = shared::table();
+    let data = shared::data();
+    let mut hist = shared::history().lock().unwrap_or_else(|p| p.into_inner());
+    let user = shared::user_words_cached();
+    let mut svc = Services { engine: None, data, hist: &mut hist, table: &table, cfg: &cfg, user: &user, left, right, typed: None, zenz: None, zenz_defer: false };
+    f(comp, &mut svc)
 }
 
 static PREFS_PROCESS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -226,4 +427,38 @@ fn any_window_shown() -> bool {
         let _ = EnumThreadWindows(GetCurrentThreadId(), Some(f), LPARAM(&mut seen as *mut bool as isize));
     }
     seen
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn host_key_refine_state_machine() {
+        let mut run: Option<RefineRun<&str, u8>> = None;
+        // 何も無ければ新しく始める (REFINE の返事は 1)
+        assert_eq!(refine_step(&mut run, 5), RefineStep::Start);
+        let slot = RefineSlot::new(5);
+        let flag = slot.cancel.clone();
+        run = Some(RefineRun::new("job", slot));
+        // 背景の評価中は待ち (1)
+        assert_eq!(refine_step(&mut run, 5), RefineStep::Running);
+        assert!(!flag.load(Ordering::Relaxed));
+        // 終わっていれば結果を当てる (変われば 2、無ければ 0)
+        *run.as_ref().unwrap().slot.done.lock().unwrap_or_else(|p| p.into_inner()) = Some(Some(9));
+        assert_eq!(refine_step(&mut run, 5), RefineStep::Done("job", Some(9)));
+        assert!(run.is_none());
+        let slot = RefineSlot::new(5);
+        *slot.done.lock().unwrap_or_else(|p| p.into_inner()) = Some(None);
+        run = Some(RefineRun::new("job", slot));
+        assert_eq!(refine_step(&mut run, 5), RefineStep::Done("job", None));
+        // キーで世代が進んだ古い結果は捨てる (印を立てて Start)
+        let slot = RefineSlot::new(5);
+        let flag = slot.cancel.clone();
+        *slot.done.lock().unwrap_or_else(|p| p.into_inner()) = Some(Some(9));
+        run = Some(RefineRun::new("old", slot));
+        assert_eq!(refine_step(&mut run, 6), RefineStep::Start);
+        assert!(flag.load(Ordering::Relaxed));
+        assert!(run.is_none());
+    }
 }

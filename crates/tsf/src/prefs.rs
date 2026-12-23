@@ -308,7 +308,7 @@ const TABS: &[Tab] = &[
                 icon: '\u{E7BE}',
                 name: "学習",
                 rows: &[
-                    r("履歴学習", Ctl::Popup { key: "learning", def: "1", opts: &[("学習する", "1"), ("学習しない", "0")] }),
+                    r("履歴学習", Ctl::Popup { key: "learning", def: "1", opts: &[("学習する", "1"), ("学習を停止", "0"), ("学習を無視", "2")] }),
                     r("履歴学習データ", Ctl::Button { label: "リセット", id: A_CLEAR_LEARN }),
                 ],
             },
@@ -350,7 +350,7 @@ const TABS: &[Tab] = &[
                     r("長休憩までのセット数", Ctl::Stepper { key: "pomo_sets", def: 4, min: 1, max: 12, step: 1, unit: "セット", scale: 1 }),
                     t("休憩と集中を自動でつなげる（自動継続）", "pomo_auto", false),
                     t("区切りの合図（声・チャイム）を鳴らす", "pomo_sound", true),
-                    t("区切りを全画面の告知でも知らせる", "pomo_fullscreen", false),
+                    t("区切りを全画面の告知でも知らせる", "pomo_fullscreen", true),
                     t("開始・区切りの知らせをWindowsの通知にも表示する", "pomo_notify", false),
                     t("巻物モニターにポモドーロを表示する（オフの間は、タイマーが動いている時だけ表示）", "pomo_show", true),
                     note("合図はこのプログラムが作るチャイムです。Mac版の声ファイルには対応していません。開始はCtrl+Shift+2、巻物のトマトのボタン、入力メニューから。"),
@@ -409,7 +409,7 @@ const TABS: &[Tab] = &[
                 name: "キー操作",
                 rows: &[
                     t("打っている間のCtrl+U・I・O・P・TをMS-IMEの割り当てにする（ひらがな・カタカナ・半角カナ・全角英数・半角英数）", "ctrl_msime", false),
-                    note("オフの時はazooKey-Desktopと同じ割り当てです。Ctrl+Pは候補の上、Ctrl+Iはカタカナで、Ctrl+U・O・Tはアプリに渡します。"),
+                    note("オフの時は本家と同じ割り当てです。Ctrl+Pは前の候補、Ctrl+IとCtrl+Oは文節の区切りを縮める・伸ばすキーで、Ctrl+UとCtrl+Tは何もしません。"),
                 ],
             },
         ],

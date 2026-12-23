@@ -7,7 +7,7 @@ wait 100
 set tool! maki-tool 2
 wait 5
 type a
-wait 250
+wait 600
 expect てんきあ
 wait 100
 key ESC

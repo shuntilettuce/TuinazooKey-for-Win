@@ -1,6 +1,6 @@
 [package]
 name = "tzk-zenz"
-version = "0.2.4"
+version = "0.2.5"
 edition = "2021"
 description = "Zenzai candidate evaluation with zenz-v3.2-small (llama.cpp)"
 

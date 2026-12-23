@@ -2,18 +2,17 @@ wait 1200
 # 候補をクリックして選ぶ (3 番目)
 type hashi
 key SPACE
-key SPACE
 set cand! 2
 wait 300
-expect 端
+expect 🌉
 key ENTER
-expect 端
+expect 🌉
 clear
 # 順位を上げると、次の変換で最初に出る
 # 幹事は3番目 (漢字の互換漢字の旧字体は候補に出さない)
 type kanji
 key SPACE
-key SPACE
+key DOWN
 key DOWN
 key ctrl+shift+UP
 key ctrl+shift+UP

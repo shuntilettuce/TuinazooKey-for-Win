@@ -141,7 +141,7 @@ fn advance() {
         _ => "休憩おわり！ 次いくで〜".to_string(),
     };
     announce(&text);
-    if crate::settings::bool_of("pomo_fullscreen", false) {
+    if crate::settings::bool_of("pomo_fullscreen", true) {
         alert(&text);
     }
 }

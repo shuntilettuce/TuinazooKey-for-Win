@@ -1,0 +1,551 @@
+# 本家 (Mac版2.797) に同じ打鍵を送って録った、1打ごとの見え方の形
+# 列: ライブ変換 (1=オン) / 打鍵 / 形。+=確定した、0=空、S=候補を選んでいる (<=前に決めた文節がある、>=後ろに残りがある)、_|=カーソルが終わり、|_=始め、_|_=途中
+0	kyouhaame<C-j>	_|
+0	kyouhaame<C-k><C-k>	_| _|
+0	kyouhaame<S-left>	S>
+0	kyouhaame<down><down>	S S
+0	kyouhaame<left><left>	S S
+0	kyouhaame<right>	S
+0	kyouhaame<space>2	_| +_|
+0	kyouhaame<space><C-;>	_| S
+0	kyouhaame<space><C-a>	_| |_
+0	kyouhaame<space><C-b>	_| _|_
+0	kyouhaame<space><C-d>	_| _|
+0	kyouhaame<space><C-e>	_| _|
+0	kyouhaame<space><C-f>	_| _|
+0	kyouhaame<space><C-i>	_| S>
+0	kyouhaame<space><C-j>	_| _|
+0	kyouhaame<space><C-k>	_| _|
+0	kyouhaame<space><C-l>	_| S
+0	kyouhaame<space><C-n>	_| S
+0	kyouhaame<space><C-p>	_| _|
+0	kyouhaame<space><F7>	_| _|
+0	kyouhaame<space><F9>	_| +0
+0	kyouhaame<space><S-left>	_| S>
+0	kyouhaame<space><S-right>	_| S>
+0	kyouhaame<space><bs>	_| _|
+0	kyouhaame<space><down>	_| S
+0	kyouhaame<space><enter>	_| +0
+0	kyouhaame<space><esc>	_| _|
+0	kyouhaame<space><esc><esc>	_| _| 0
+0	kyouhaame<space><left>	_| _|
+0	kyouhaame<space><right>	_| _|
+0	kyouhaame<space><space>2	_| S _|
+0	kyouhaame<space><space><C-;>	_| S S
+0	kyouhaame<space><space><C-a>	_| S S
+0	kyouhaame<space><space><C-b>	_| S S
+0	kyouhaame<space><space><C-d>	_| S _|
+0	kyouhaame<space><space><C-e>	_| S S>
+0	kyouhaame<space><space><C-f>	_| S _|
+0	kyouhaame<space><space><C-i>	_| S S>
+0	kyouhaame<space><space><C-j>	_| S S
+0	kyouhaame<space><space><C-k>	_| S S
+0	kyouhaame<space><space><C-l>	_| S S
+0	kyouhaame<space><space><C-n>	_| S S
+0	kyouhaame<space><space><C-p>	_| S S
+0	kyouhaame<space><space><F7>	_| S S
+0	kyouhaame<space><space><F9>	_| S +0
+0	kyouhaame<space><space><S-left>	_| S S>
+0	kyouhaame<space><space><S-right>	_| S S>
+0	kyouhaame<space><space><bs>	_| S _|
+0	kyouhaame<space><space><down>	_| S S
+0	kyouhaame<space><space><esc>	_| S _|
+0	kyouhaame<space><space><esc><esc><esc>	_| S _| _| 0
+0	kyouhaame<space><space><left>	_| S S
+0	kyouhaame<space><space><pgdn>	_| S S
+0	kyouhaame<space><space><right>	_| S _|
+0	kyouhaame<space><space><right><enter>	_| S _| +0
+0	kyouhaame<space><space><space><enter>	_| S S +0
+0	kyouhaame<space><space><tab>	_| S S
+0	kyouhaame<space><space><up>	_| S S
+0	kyouhaame<space><up>	_| _|
+0	kyouhaame<space>a	_| +_|
+0	kyouhaame<up>	_|
+0	kyouhaiitennkidesune<C-b><C-b>	_|_ _|_
+0	kyouhaiitennkidesune<C-b>ka	_|_ _|_ _|_
+0	kyouhaiitennkidesune<bs>	_|
+0	kyouhaiitennkidesune<bs><bs>	_| _|
+0	kyouhaiitennkidesune<space><space><right><esc><esc>	_| S> S< _| _|
+0	kyouhaiitennkidesune<space><space><right><esc><space>	_| S> S< _| S<
+0	kyouhaiitennkidesune<space><space><right><esc>a	_| S> S< _| +_|
+0	kyouhaiitennkidesune<space><space><right><right><bs>	_| S> S< _| _|
+0	kyouhaiitennkidesune<space><space><right><right><esc>	_| S> S< _| 0
+0	kyouhaiitennkidesune<space><space><right><right><left>	_| S> S< _| S<
+0	kyouhaiitennkidesune<space><space><right><right>a	_| S> S< _| _|
+1	<C-'>a	0 _|
+1	<C-,>a	0 _|
+1	<C-.>a	0 _|
+1	<C-/>a	0 _|
+1	<C-;>a	0 _|
+1	<C-[>a	0 _|
+1	<C-a>a	0 _|
+1	<C-b>a	0 _|
+1	<C-bs>a	0 _|
+1	<C-c>a	0 _|
+1	<C-d>a	0 _|
+1	<C-e>a	0 _|
+1	<C-f>a	0 _|
+1	<C-g>a	0 _|
+1	<C-h>a	0 _|
+1	<C-i>a	0 _|
+1	<C-j>a	0 _|
+1	<C-k>a	0 _|
+1	<C-l>a	0 _|
+1	<C-m>a	0 _|
+1	<C-n>a	0 _|
+1	<C-o>a	0 _|
+1	<C-p>a	0 _|
+1	<C-r>a	0 _|
+1	<C-space>a	0 _|
+1	<C-t>a	0 _|
+1	<C-u>a	0 _|
+1	<C-v>a	0 _|
+1	<C-w>a	0 _|
+1	<C-x>a	0 _|
+1	<C-y>a	0 _|
+1	<C-z>a	0 _|
+1	<F6>a	0 _|
+1	<F7>a	0 _|
+1	<F8>a	0 _|
+1	<F9>a	0 _|
+1	<S-down>a	0 _|
+1	<S-left>a	0 _|
+1	<S-right>a	0 _|
+1	<S-tab>a	0 _|
+1	<S-up>a	0 _|
+1	<bs>a	0 _|
+1	<del>a	0 _|
+1	<down>a	0 _|
+1	<end>a	0 _|
+1	<esc>a	0 _|
+1	<home>a	0 _|
+1	<left>a	0 _|
+1	<pgdn>a	0 _|
+1	<pgup>a	0 _|
+1	<right>a	0 _|
+1	<tab>a	0 _|
+1	<up>a	0 _|
+1	Watasi<C-'><C-'><C-'><C-'><C-'>	S S S S S
+1	Watasi<C-;><C-;><C-;><C-;><C-;>	S S S S S
+1	Watasi<C-j><C-j><C-j><C-j><C-j>	_| _| _| _| _|
+1	Watasi<C-k><C-k><C-k><C-k><C-k>	_| _| _| _| _|
+1	Watasi<C-l><C-l><C-l><C-l><C-l>	S S S S S
+1	Watasi<F10><F10><F10><F10><F10>	S S S S S
+1	Watasi<F6><F6><F6><F6><F6>	_| _| _| _| _|
+1	Watasi<F7><F7><F7><F7><F7>	_| _| _| _| _|
+1	Watasi<F8><F8><F8><F8><F8>	_| _| _| _| _|
+1	Watasi<F9><F9><F9><F9><F9>	+0 0 0 0 0
+1	iPhone<C-'><C-'><C-'><C-'><C-'>	S S S S S
+1	iPhone<C-;><C-;><C-;><C-;><C-;>	S S S S S
+1	iPhone<C-j><C-j><C-j><C-j><C-j>	_| _| _| _| _|
+1	iPhone<C-k><C-k><C-k><C-k><C-k>	_| _| _| _| _|
+1	iPhone<C-l><C-l><C-l><C-l><C-l>	S S S S S
+1	iPhone<F10><F10><F10><F10><F10>	S S S S S
+1	iPhone<F6><F6><F6><F6><F6>	_| _| _| _| _|
+1	iPhone<F7><F7><F7><F7><F7>	_| _| _| _| _|
+1	iPhone<F8><F8><F8><F8><F8>	_| _| _| _| _|
+1	iPhone<F9><F9><F9><F9><F9>	+0 0 0 0 0
+1	k<C-b>	|_
+1	k<space>	S
+1	ka<C-b>	|_
+1	ka<C-b><C-b>ki	|_ |_ _|_ _|_
+1	kyouhaame<C-'>	S
+1	kyouhaame<C-'><C-'><C-'>	S S S
+1	kyouhaame<C-,>	_|
+1	kyouhaame<C-,><C-,><C-,>	_| _| _|
+1	kyouhaame<C-.>	_|
+1	kyouhaame<C-.><C-.><C-.>	_| _| _|
+1	kyouhaame<C-/>	_|
+1	kyouhaame<C-/><C-/><C-/>	_| _| _|
+1	kyouhaame<C-;>	S
+1	kyouhaame<C-;><C-;><C-;>	S S S
+1	kyouhaame<C-;><C-l>	S S
+1	kyouhaame<C-[>	_|
+1	kyouhaame<C-[><C-[><C-[>	_| _| _|
+1	kyouhaame<C-a>	|_
+1	kyouhaame<C-a><C-a><C-a>	|_ |_ |_
+1	kyouhaame<C-b>	_|_
+1	kyouhaame<C-b>.	_|_ _|_
+1	kyouhaame<C-b><C-;>	_|_ S>
+1	kyouhaame<C-b><C-a>	_|_ |_
+1	kyouhaame<C-b><C-a>ka	_|_ |_ _|_ _|_
+1	kyouhaame<C-b><C-b><C-b>	_|_ _|_ _|_
+1	kyouhaame<C-b><C-b><C-b>ka	_|_ _|_ _|_ _|_ _|_
+1	kyouhaame<C-b><C-b><space>	_|_ _|_ S>
+1	kyouhaame<C-b><C-d>	_|_ _|
+1	kyouhaame<C-b><C-d><C-d>	_|_ _| _|
+1	kyouhaame<C-b><C-e>	_|_ _|
+1	kyouhaame<C-b><C-f>	_|_ _|
+1	kyouhaame<C-b><C-f><C-f>	_|_ _| _|
+1	kyouhaame<C-b><C-h>	_|_ _|_
+1	kyouhaame<C-b><C-i>	_|_ S>
+1	kyouhaame<C-b><C-j>	_|_ _|
+1	kyouhaame<C-b><C-k>	_|_ _|
+1	kyouhaame<C-b><C-l>	_|_ S>
+1	kyouhaame<C-b><C-o>	_|_ S
+1	kyouhaame<C-b><F7>	_|_ _|
+1	kyouhaame<C-b><F9>	_|_ +0
+1	kyouhaame<C-b><S-left>	_|_ S>
+1	kyouhaame<C-b><S-right>	_|_ S
+1	kyouhaame<C-b><bs>	_|_ _|_
+1	kyouhaame<C-b><bs><bs>	_|_ _|_ _|_
+1	kyouhaame<C-b><del>	_|_ _|
+1	kyouhaame<C-b><down>	_|_ S>
+1	kyouhaame<C-b><enter>	_|_ +0
+1	kyouhaame<C-b><esc>	_|_ 0
+1	kyouhaame<C-b><left>	_|_ S>
+1	kyouhaame<C-b><right>	_|_ S>
+1	kyouhaame<C-b><space>	_|_ S>
+1	kyouhaame<C-b><space><right>	_|_ S> S<
+1	kyouhaame<C-b>ka	_|_ _|_ _|_
+1	kyouhaame<C-b>ka<C-b>	_|_ _|_ _|_ _|_
+1	kyouhaame<C-c>	_|
+1	kyouhaame<C-c><C-c><C-c>	_| _| _|
+1	kyouhaame<C-d>	_|
+1	kyouhaame<C-d><C-d><C-d>	_| _| _|
+1	kyouhaame<C-e>	_|
+1	kyouhaame<C-e><C-e><C-e>	_| _| _|
+1	kyouhaame<C-f>	_|
+1	kyouhaame<C-f><C-f><C-f>	_| _| _|
+1	kyouhaame<C-g>	_|
+1	kyouhaame<C-g><C-g><C-g>	_| _| _|
+1	kyouhaame<C-h>	_|
+1	kyouhaame<C-h><C-h><C-h>	_| _| _|
+1	kyouhaame<C-i>	S>
+1	kyouhaame<C-i><C-i><C-i>	S> S> S>
+1	kyouhaame<C-j>	_|
+1	kyouhaame<C-j><C-b>	_| S
+1	kyouhaame<C-j><C-j><C-j>	_| _| _|
+1	kyouhaame<C-j><bs>	_| _|
+1	kyouhaame<C-j><enter>	_| +0
+1	kyouhaame<C-j><esc>	_| 0
+1	kyouhaame<C-j><left>	_| S
+1	kyouhaame<C-j>a	_| _|
+1	kyouhaame<C-k>	_|
+1	kyouhaame<C-k><C-k><C-k>	_| _| _|
+1	kyouhaame<C-k><esc>	_| 0
+1	kyouhaame<C-k>a	_| _|
+1	kyouhaame<C-l>	S
+1	kyouhaame<C-l><C-;>	S S
+1	kyouhaame<C-l><C-l><C-l>	S S S
+1	kyouhaame<C-l><bs>	S _|
+1	kyouhaame<C-l><enter>	S +0
+1	kyouhaame<C-l><esc>	S _|
+1	kyouhaame<C-l><right>	S _|
+1	kyouhaame<C-l><space>	S S
+1	kyouhaame<C-l>a	S +_|
+1	kyouhaame<C-m>	+0
+1	kyouhaame<C-m><C-m><C-m>	+0 0 0
+1	kyouhaame<C-n>	S
+1	kyouhaame<C-n><C-n><C-n>	S S S
+1	kyouhaame<C-o>	S>
+1	kyouhaame<C-o><C-o><C-o>	S> S> S>
+1	kyouhaame<C-p>	_|
+1	kyouhaame<C-p><C-p><C-p>	_| _| _|
+1	kyouhaame<C-q>	_|
+1	kyouhaame<C-q><C-q><C-q>	_| _| _|
+1	kyouhaame<C-r>	_|
+1	kyouhaame<C-r><C-r><C-r>	_| _| _|
+1	kyouhaame<C-space>	_|
+1	kyouhaame<C-space><C-space><C-space>	_| _| _|
+1	kyouhaame<C-t>	_|
+1	kyouhaame<C-t><C-t><C-t>	_| _| _|
+1	kyouhaame<C-u>	_|
+1	kyouhaame<C-u><C-u><C-u>	_| _| _|
+1	kyouhaame<C-v>	_|
+1	kyouhaame<C-v><C-v><C-v>	_| _| _|
+1	kyouhaame<C-w>	_|
+1	kyouhaame<C-w><C-w><C-w>	_| _| _|
+1	kyouhaame<C-x>	_|
+1	kyouhaame<C-x><C-x><C-x>	_| _| _|
+1	kyouhaame<C-y>	_|
+1	kyouhaame<C-y><C-y><C-y>	_| _| _|
+1	kyouhaame<C-z>	_|
+1	kyouhaame<C-z><C-z><C-z>	_| _| _|
+1	kyouhaame<F10><F10><F10>	S S S
+1	kyouhaame<F6>	_|
+1	kyouhaame<F6><F6><F6>	_| _| _|
+1	kyouhaame<F7>	_|
+1	kyouhaame<F7><F7><F7>	_| _| _|
+1	kyouhaame<F8>	_|
+1	kyouhaame<F8><F8><F8>	_| _| _|
+1	kyouhaame<F9>	+0
+1	kyouhaame<F9><F9><F9>	+0 0 0
+1	kyouhaame<F9>a	+0 _|
+1	kyouhaame<S-down>	S
+1	kyouhaame<S-down><S-down><S-down>	S S S
+1	kyouhaame<S-left>	S>
+1	kyouhaame<S-left><S-left><S-left>	S> S> S>
+1	kyouhaame<S-right>	S>
+1	kyouhaame<S-right><S-right><S-right>	S> S> S>
+1	kyouhaame<S-space>	S
+1	kyouhaame<S-space><S-space><S-space>	S S S
+1	kyouhaame<S-up>	_|
+1	kyouhaame<S-up><S-up><S-up>	_| _| _|
+1	kyouhaame<bs>	_|
+1	kyouhaame<bs><bs>	_| _|
+1	kyouhaame<bs><bs><bs>	_| _| _|
+1	kyouhaame<bs>a	_| _|
+1	kyouhaame<del>	_|
+1	kyouhaame<del><del><del>	_| _| _|
+1	kyouhaame<down>	S
+1	kyouhaame<down><down><down>	S S S
+1	kyouhaame<enter>a	+0 _|
+1	kyouhaame<esc>	0
+1	kyouhaame<esc><esc><esc>	0 0 0
+1	kyouhaame<left>	S
+1	kyouhaame<left><left><left>	S S S
+1	kyouhaame<right>	S
+1	kyouhaame<right><right><right>	S _| _|
+1	kyouhaame<space>.	S +_|
+1	kyouhaame<space>0	S +_|
+1	kyouhaame<space>1	S _|
+1	kyouhaame<space>3	S _|
+1	kyouhaame<space>9	S _|
+1	kyouhaame<space><C-'>	S S
+1	kyouhaame<space><C-,>	S S
+1	kyouhaame<space><C-.>	S S
+1	kyouhaame<space><C-/>	S S
+1	kyouhaame<space><C-;>	S S
+1	kyouhaame<space><C-[>	S S
+1	kyouhaame<space><C-a>	S S
+1	kyouhaame<space><C-b>	S S
+1	kyouhaame<space><C-bs>	S S
+1	kyouhaame<space><C-c>	S S
+1	kyouhaame<space><C-d>	S _|
+1	kyouhaame<space><C-e>	S S>
+1	kyouhaame<space><C-e><down>	S S> S
+1	kyouhaame<space><C-e><pgdn>	S S> S>
+1	kyouhaame<space><C-e><space><space>	S S> S S
+1	kyouhaame<space><C-f>	S _|
+1	kyouhaame<space><C-g>	S S
+1	kyouhaame<space><C-h>	S _|
+1	kyouhaame<space><C-i>	S S>
+1	kyouhaame<space><C-j>	S S
+1	kyouhaame<space><C-j><C-k>	S S S
+1	kyouhaame<space><C-j><enter>	S S +0
+1	kyouhaame<space><C-j><esc>	S S _|
+1	kyouhaame<space><C-j><right>	S S _|
+1	kyouhaame<space><C-j><space>	S S S
+1	kyouhaame<space><C-j><up>	S S S
+1	kyouhaame<space><C-k>	S S
+1	kyouhaame<space><C-k><C-k><C-k>	S S S S
+1	kyouhaame<space><C-l>	S S
+1	kyouhaame<space><C-m>	S +0
+1	kyouhaame<space><C-n>	S S
+1	kyouhaame<space><C-o>	S S>
+1	kyouhaame<space><C-p>	S S
+1	kyouhaame<space><C-q>	S S
+1	kyouhaame<space><C-r>	S S
+1	kyouhaame<space><C-space>	S S
+1	kyouhaame<space><C-t>	S S
+1	kyouhaame<space><C-u>	S S
+1	kyouhaame<space><C-v>	S S
+1	kyouhaame<space><C-w>	S S
+1	kyouhaame<space><C-x>	S S
+1	kyouhaame<space><C-y>	S S
+1	kyouhaame<space><C-z>	S S
+1	kyouhaame<space><F10>	S S
+1	kyouhaame<space><F10><F10>	S S S
+1	kyouhaame<space><F6>	S S
+1	kyouhaame<space><F7>	S S
+1	kyouhaame<space><F8>	S S
+1	kyouhaame<space><F9>	S +0
+1	kyouhaame<space><S-down>	S S
+1	kyouhaame<space><S-left>	S S>
+1	kyouhaame<space><S-right>	S S>
+1	kyouhaame<space><S-space>	S S
+1	kyouhaame<space><S-tab>	S S
+1	kyouhaame<space><S-up>	S S
+1	kyouhaame<space><bs>	S _|
+1	kyouhaame<space><del>	S _|
+1	kyouhaame<space><down>	S S
+1	kyouhaame<space><enter>a	S +0 _|
+1	kyouhaame<space><esc>	S _|
+1	kyouhaame<space><esc><esc><esc>	S _| 0 0
+1	kyouhaame<space><left>	S S
+1	kyouhaame<space><pgdn>	S S
+1	kyouhaame<space><pgdn>1	S S _|
+1	kyouhaame<space><pgdn>2	S S _|
+1	kyouhaame<space><pgdn><C-a>	S S S
+1	kyouhaame<space><pgdn><pgdn><pgdn><pgdn><pgdn><pgdn><pgdn><pgdn><pgdn><pgdn><pgdn><pgdn><pgdn><pgdn>	S S S> S> S> S> S> S> S> S> S> S> S> S> S>
+1	kyouhaame<space><pgdn><pgup><pgup>	S S S S
+1	kyouhaame<space><pgup>	S S
+1	kyouhaame<space><pgup><pgdn>	S S S
+1	kyouhaame<space><pgup><pgup><down>	S S S S
+1	kyouhaame<space><right>	S _|
+1	kyouhaame<space><space>..	S S +_| _|
+1	kyouhaame<space><space>00	S S +_| _|
+1	kyouhaame<space><space>11	S S _| _|
+1	kyouhaame<space><space>33	S S _| _|
+1	kyouhaame<space><space><C-'><C-'>	S S S S
+1	kyouhaame<space><space><C-,><C-,>	S S S S
+1	kyouhaame<space><space><C-.><C-.>	S S S S
+1	kyouhaame<space><space><C-/><C-/>	S S S S
+1	kyouhaame<space><space><C-;>	S S S
+1	kyouhaame<space><space><C-;><C-;>	S S S S
+1	kyouhaame<space><space><C-[><C-[>	S S S S
+1	kyouhaame<space><space><C-a><C-a>	S S S S
+1	kyouhaame<space><space><C-b><C-b>	S S S S
+1	kyouhaame<space><space><C-bs><C-bs>	S S S S
+1	kyouhaame<space><space><C-c><C-c>	S S S S
+1	kyouhaame<space><space><C-d><C-d>	S S _| _|
+1	kyouhaame<space><space><C-e><C-e>	S S S> S>
+1	kyouhaame<space><space><C-f><C-f>	S S _| _|
+1	kyouhaame<space><space><C-g><C-g>	S S S S
+1	kyouhaame<space><space><C-h><C-h>	S S _| _|
+1	kyouhaame<space><space><C-i><C-i>	S S S> S>
+1	kyouhaame<space><space><C-j><C-j>	S S S S
+1	kyouhaame<space><space><C-k><C-k>	S S S S
+1	kyouhaame<space><space><C-l><C-l>	S S S S
+1	kyouhaame<space><space><C-m><C-m>	S S +0 0
+1	kyouhaame<space><space><C-n><C-n>	S S S S
+1	kyouhaame<space><space><C-o><C-o>	S S S> S>
+1	kyouhaame<space><space><C-p><C-p>	S S S S
+1	kyouhaame<space><space><C-q><C-q>	S S S S
+1	kyouhaame<space><space><C-r><C-r>	S S S S
+1	kyouhaame<space><space><C-space><C-space>	S S S S
+1	kyouhaame<space><space><C-t><C-t>	S S S S
+1	kyouhaame<space><space><C-u><C-u>	S S S S
+1	kyouhaame<space><space><C-v><C-v>	S S S S
+1	kyouhaame<space><space><C-w><C-w>	S S S S
+1	kyouhaame<space><space><C-x><C-x>	S S S S
+1	kyouhaame<space><space><C-y><C-y>	S S S S
+1	kyouhaame<space><space><C-z><C-z>	S S S S
+1	kyouhaame<space><space><F6><F6>	S S S S
+1	kyouhaame<space><space><F7><F7>	S S S S
+1	kyouhaame<space><space><F8><F8>	S S S S
+1	kyouhaame<space><space><F9><F9>	S S +0 0
+1	kyouhaame<space><space><S-down><S-down>	S S S S
+1	kyouhaame<space><space><S-left><S-left>	S S S> S>
+1	kyouhaame<space><space><S-right><S-right>	S S S> S>
+1	kyouhaame<space><space><S-space><S-space>	S S S S
+1	kyouhaame<space><space><S-tab><S-tab>	S S S S
+1	kyouhaame<space><space><S-up><S-up>	S S S S
+1	kyouhaame<space><space><bs><bs>	S S _| _|
+1	kyouhaame<space><space><del><del>	S S _| _|
+1	kyouhaame<space><space><down><down>	S S S S
+1	kyouhaame<space><space><esc><esc>	S S _| 0
+1	kyouhaame<space><space><left><left>	S S S S
+1	kyouhaame<space><space><pgdn><pgdn>	S S S S>
+1	kyouhaame<space><space><pgup><pgup>	S S S S
+1	kyouhaame<space><space><right><right>	S S _| _|
+1	kyouhaame<space><space><space>1	S S S _|
+1	kyouhaame<space><space><tab><tab>	S S S S
+1	kyouhaame<space><space><up><up>	S S S S
+1	kyouhaame<space><space>??	S S +_| _|
+1	kyouhaame<space><space>aa	S S +_| _|
+1	kyouhaame<space><tab>	S S
+1	kyouhaame<space><up>	S S
+1	kyouhaame<space><up><C-a>	S S S
+1	kyouhaame<space><up><C-e>	S S S>
+1	kyouhaame<space><up><S-left>	S S S>
+1	kyouhaame<space><up><up>1	S S S _|
+1	kyouhaame<space><up><up>3	S S S _|
+1	kyouhaame<space><up><up><down><down><down>	S S S S S S
+1	kyouhaame<space><up><up><enter>	S S S +0
+1	kyouhaame<space><up><up><right>	S S S _|
+1	kyouhaame<space><up><up><up><up><up><up><up><up><space><space>	S S S S S S S S S S S
+1	kyouhaame<space>?	S +_|
+1	kyouhaame<space>a	S +_|
+1	kyouhaame<up>	_|
+1	kyouhaame<up><up><up>	_| _| _|
+1	kyouhaiitennkidesune<space><right><right>.	S> S< _| _|
+1	kyouhaiitennkidesune<space><right><right>.a	S> S< _| _| _|
+1	kyouhaiitennkidesune<space><right><right><C-;>	S> S< _| S
+1	kyouhaiitennkidesune<space><right><right><C-a>	S> S< _| _|
+1	kyouhaiitennkidesune<space><right><right><C-b>	S> S< _| S<
+1	kyouhaiitennkidesune<space><right><right><C-b><C-b>	S> S< _| S< S>
+1	kyouhaiitennkidesune<space><right><right><C-d>	S> S< _| _|
+1	kyouhaiitennkidesune<space><right><right><C-e>	S> S< _| _|
+1	kyouhaiitennkidesune<space><right><right><C-i>	S> S< _| S<>
+1	kyouhaiitennkidesune<space><right><right><C-j>	S> S< _| _|
+1	kyouhaiitennkidesune<space><right><right><C-k>	S> S< _| _|
+1	kyouhaiitennkidesune<space><right><right><C-l>	S> S< _| S
+1	kyouhaiitennkidesune<space><right><right><C-o>	S> S< _| S<
+1	kyouhaiitennkidesune<space><right><right><F7>	S> S< _| _|
+1	kyouhaiitennkidesune<space><right><right><S-left>	S> S< _| S<>
+1	kyouhaiitennkidesune<space><right><right><S-right>	S> S< _| S<
+1	kyouhaiitennkidesune<space><right><right><bs>	S> S< _| _|
+1	kyouhaiitennkidesune<space><right><right><bs><bs>	S> S< _| _| _|
+1	kyouhaiitennkidesune<space><right><right><enter>	S> S< _| +0
+1	kyouhaiitennkidesune<space><right><right><esc>	S> S< _| 0
+1	kyouhaiitennkidesune<space><right><right><left>	S> S< _| S<
+1	kyouhaiitennkidesune<space><right><right><left><space>	S> S< _| S< S<
+1	kyouhaiitennkidesune<space><right><right><tab>	S> S< _| _|
+1	kyouhaiitennkidesune<space><right><right><up>	S> S< _| _|
+1	kyouhaiitennkidesune<space><right><right>a	S> S< _| _|
+1	kyouhaiitennkidesune<space><right><right>ka	S> S< _| _| _|
+1	kyouhaiitennkidesune<space><right><right>ka<bs><bs>	S> S< _| _| _| _| _|
+1	kyouhaiitennkidesune<space><right><right>ka<enter>	S> S< _| _| _| +0
+1	kyouhaiitennkidesune<space><right><right>ka<esc>	S> S< _| _| _| 0
+1	kyouhaiitennkidesune<space><right><right>ka<left>	S> S< _| _| _| S<>
+1	kyouhaiitennkidesune<space><right><right>ka<space>	S> S< _| _| _| S<
+1	kyouhaiitennkidesune<space><right><right>ka<space><left>	S> S< _| _| _| S< S<>
+1	kyouhaiitennkidesune<space><space><right>0	S> S> S< +_|
+1	kyouhaiitennkidesune<space><space><right>2	S> S> S< _|
+1	kyouhaiitennkidesune<space><space><right>9	S> S> S< _|
+1	kyouhaiitennkidesune<space><space><right><C-;>	S> S> S< S<
+1	kyouhaiitennkidesune<space><space><right><C-a>	S> S> S< S>
+1	kyouhaiitennkidesune<space><space><right><C-d>	S> S> S< _|
+1	kyouhaiitennkidesune<space><space><right><C-e>	S> S> S< S<>
+1	kyouhaiitennkidesune<space><space><right><C-j>	S> S> S< S<
+1	kyouhaiitennkidesune<space><space><right><C-k>	S> S> S< S<
+1	kyouhaiitennkidesune<space><space><right><C-l>	S> S> S< S<
+1	kyouhaiitennkidesune<space><space><right><F7>	S> S> S< S<
+1	kyouhaiitennkidesune<space><space><right><F9>	S> S> S< +0
+1	kyouhaiitennkidesune<space><space><right><S-left>	S> S> S< S<>
+1	kyouhaiitennkidesune<space><space><right><S-left><S-left>	S> S> S< S<> S<>
+1	kyouhaiitennkidesune<space><space><right><S-right>	S> S> S< S<>
+1	kyouhaiitennkidesune<space><space><right><bs><bs>	S> S> S< _| _|
+1	kyouhaiitennkidesune<space><space><right><bs><space>	S> S> S< _| S<
+1	kyouhaiitennkidesune<space><space><right><bs>ka	S> S> S< _| _| _|
+1	kyouhaiitennkidesune<space><space><right><esc>	S> S> S< _|
+1	kyouhaiitennkidesune<space><space><right><esc><C-b>	S> S> S< _| _|_
+1	kyouhaiitennkidesune<space><space><right><esc><C-j>	S> S> S< _| _|
+1	kyouhaiitennkidesune<space><space><right><esc><bs>	S> S> S< _| _|
+1	kyouhaiitennkidesune<space><space><right><esc><enter>	S> S> S< _| +0
+1	kyouhaiitennkidesune<space><space><right><esc><esc>	S> S> S< _| 0
+1	kyouhaiitennkidesune<space><space><right><esc><left>	S> S> S< _| S>
+1	kyouhaiitennkidesune<space><space><right><esc><space>	S> S> S< _| S<
+1	kyouhaiitennkidesune<space><space><right><esc><space><left>	S> S> S< _| S< S>
+1	kyouhaiitennkidesune<space><space><right><esc>ka	S> S> S< _| +_| _|
+1	kyouhaiitennkidesune<space><space><right><left><S-left>	S> S> S< S> S>
+1	kyouhaiitennkidesune<space><space><right><left><esc>	S> S> S< S> _|_
+1	kyouhaiitennkidesune<space><space><right><left><esc><space>	S> S> S< S> _|_ S>
+1	kyouhaiitennkidesune<space><space><right><left><right>	S> S> S< S> S<
+1	kyouhaiitennkidesune<space><space><right><left>a	S> S> S< S> _|_
+1	kyouhaiitennkidesune<space><space><right><space><left><enter>	S> S> S< S< S> +0
+1	kyouhaiitennkidesune<space><space><right><space><left><right>	S> S> S< S< S> S<
+1	kyouhaiitennkidesune<space><space><right><space><left><space><right>	S> S> S< S< S> S> S<
+1	kyouham<C-b>	_|_
+1	kyouham<C-b>a	_|_ _|_
+1	kyouham<C-j>	_|
+1	kyouham<space>	S>
+1	kyouhan<C-b>	_|_
+1	kyouhan<C-j>	_|
+1	kyouhan<enter>	+0
+1	kyouhan<space>	S
+1	watasi<C-'><C-'><C-'><C-'><C-'><C-'>	S S S S S S
+1	watasi<C-;><C-;><C-;><C-;><C-;><C-;>	S S S S S S
+1	watasi<C-j><C-j><C-j><C-j><C-j><C-j>	_| _| _| _| _| _|
+1	watasi<C-k><C-k><C-k><C-k><C-k><C-k>	_| _| _| _| _| _|
+1	watasi<C-l><C-l><C-l><C-l><C-l><C-l>	S S S S S S
+1	watasi<F10><F10><F10><F10><F10><F10>	S S S S S S
+1	watasi<F6><F6><F6><F6><F6><F6>	_| _| _| _| _| _|
+1	watasi<F7><F7><F7><F7><F7><F7>	_| _| _| _| _| _|
+1	watasi<F8><F8><F8><F8><F8><F8>	_| _| _| _| _| _|
+1	watasi<F9><F9><F9><F9><F9><F9>	+0 0 0 0 0 0
+1	watasi<space><C-'><C-'><C-'><C-'><C-'>	S S S S S S
+1	watasi<space><C-;><C-;><C-;><C-;><C-;>	S S S S S S
+1	watasi<space><C-j><C-j><C-j><C-j><C-j>	S S S S S S
+1	watasi<space><C-k><C-k><C-k><C-k><C-k>	S S S S S S
+1	watasi<space><C-l><C-l><C-l><C-l><C-l>	S S S S S S
+1	watasi<space><F10><F10><F10><F10><F10>	S S S S S S
+1	watasi<space><F6><F6><F6><F6><F6>	S S S S S S
+1	watasi<space><F7><F7><F7><F7><F7>	S S S S S S
+1	watasi<space><F8><F8><F8><F8><F8>	S S S S S S
+1	watasinonamae<S-left>ha	S> _|_ _|_
+1	watasinonamae<bs><bs><bs>	_| _| _|
+1	watasinonamae<left>ha<enter>	S +_| _| +0
+1	watasinonamaehanakanodesu<C-i><C-i><C-i><C-o><C-o><C-b><C-f><enter>	S> S> S> S> S> S> S< +0

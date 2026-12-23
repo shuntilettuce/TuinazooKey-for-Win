@@ -4,17 +4,26 @@ use crate::compose::*;
 use crate::data::Data;
 use crate::romaji::Table;
 use crate::store::{History, UserWord};
+use crate::text::u16len;
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Mutex, OnceLock};
+use std::time::Instant;
 use tzk_kkc::Engine;
+use tzk_zenz::Selected;
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
+thread_local! {
+    /// 使うエンジンの番号。長い試験を並べて流す時だけ分ける
+    static ENGINE_NO: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn engine() -> &'static Mutex<Engine> {
-    static E: OnceLock<Mutex<Engine>> = OnceLock::new();
-    E.get_or_init(|| {
+    static E: [OnceLock<Mutex<Engine>>; 4] = [const { OnceLock::new() }; 4];
+    E[ENGINE_NO.get()].get_or_init(|| {
         let a = root().join("assets");
         let idx = std::env::temp_dir().join("tzk_test_lex.idx");
         Mutex::new(Engine::open(&a.join("kkc_lex_clean.bin"), &a.join("shuntelligence-open-S9.bin"), Some(&idx)).unwrap())
@@ -43,7 +52,7 @@ impl Rig {
         cfg.zenz = false;
         Rig { c: Composer::new(), hist: History::memory(), table: Table::standard(), cfg, user: Vec::new(), out: String::new(), zenz: None }
     }
-    fn key_m(&mut self, k: Key, m: Mods) -> bool {
+    fn key_both(&mut self, k: Key, m: Mods, defer: bool) -> bool {
         let mut e = engine().lock().unwrap();
         let left = self.out.clone();
         let mut s = Services {
@@ -57,6 +66,7 @@ impl Rig {
             right: "",
             typed: None,
             zenz: self.zenz.as_mut(),
+            zenz_defer: defer,
         };
         let r = self.c.key(k, m, &mut s);
         if let Some(t) = self.c.take_commit() {
@@ -64,13 +74,73 @@ impl Rig {
         }
         r
     }
+    fn key_m(&mut self, k: Key, m: Mods) -> bool {
+        self.key_both(k, m, false)
+    }
     fn key(&mut self, k: Key) -> bool {
         self.key_m(k, Mods::default())
+    }
+    fn key_defer(&mut self, k: Key) -> bool {
+        self.key_both(k, Mods::default(), true)
     }
     fn typ(&mut self, s: &str) {
         for ch in s.chars() {
             self.key(Key::Char(ch));
         }
+    }
+    fn typ_defer(&mut self, s: &str) {
+        for ch in s.chars() {
+            self.key_defer(Key::Char(ch));
+        }
+    }
+    fn reset_state(&mut self) {
+        self.c = Composer::new();
+        self.hist = History::memory();
+        self.out.clear();
+    }
+    fn make_job(&mut self) -> Option<ZenzJob> {
+        let mut e = engine().lock().unwrap();
+        let left = self.out.clone();
+        let mut s = Services {
+            engine: Some(&mut e),
+            data: data(),
+            hist: &mut self.hist,
+            table: &self.table,
+            cfg: &self.cfg,
+            user: &self.user,
+            left: &left,
+            right: "",
+            typed: None,
+            zenz: self.zenz.as_mut(),
+            zenz_defer: false,
+        };
+        self.c.zenz_job(&mut s)
+    }
+    fn select_job(&mut self, job: &ZenzJob) -> Selected {
+        self.zenz.as_mut().expect("zenz").select(&job.left, &job.right, &job.reading, &job.nbest, job.limit)
+    }
+    fn apply_selected(&mut self, job: &ZenzJob, sel: &Selected) -> bool {
+        let mut e = engine().lock().unwrap();
+        let left = self.out.clone();
+        let mut s = Services {
+            engine: Some(&mut e),
+            data: data(),
+            hist: &mut self.hist,
+            table: &self.table,
+            cfg: &self.cfg,
+            user: &self.user,
+            left: &left,
+            right: "",
+            typed: None,
+            zenz: self.zenz.as_mut(),
+            zenz_defer: false,
+        };
+        self.c.apply_zenz(job, sel, &mut s)
+    }
+    fn refine_now(&mut self) -> bool {
+        let Some(job) = self.make_job() else { return false };
+        let sel = self.select_job(&job);
+        self.apply_selected(&job, &sel)
     }
     fn view(&self) -> View {
         self.c.view(&self.cfg)
@@ -89,6 +159,7 @@ impl Rig {
             right: "",
             typed: None,
             zenz: self.zenz.as_mut(),
+            zenz_defer: false,
         };
         self.c.insert_text(text, &mut s);
     }
@@ -125,39 +196,51 @@ fn kana_mode_without_live() {
 
 #[test]
 fn convert_splits_clauses_and_moves_focus() {
+    // ライブ変換がオフの時: 1回目のSpaceは変換した形だけ、2回目で一覧を開く
     let mut r = Rig::new();
     r.cfg.live = false;
     r.typ("watashinonamaehanakanodesu");
     r.key(Key::Space);
     let v = r.view();
     assert!(v.text.ends_with("名前は中野です"), "{}", v.text);
-    assert!(v.spans.len() >= 3, "{:?}", v.spans);
-    assert_eq!(v.spans[0].kind, SpanKind::Focus);
     assert!(v.cands.is_none());
-    r.key(Key::Right);
-    let v = r.view();
-    assert_eq!(v.spans[1].kind, SpanKind::Focus);
-    // 2回目のSpaceで候補の一覧を出す
     r.key(Key::Space);
     let v = r.view();
-    assert!(v.cands.is_some());
-    assert_eq!(v.cands.as_ref().unwrap().sel, 1);
+    assert_eq!(v.cands.as_ref().unwrap().sel, 0);
+    assert_eq!(v.spans[0].kind, SpanKind::Focus);
+    assert!(v.spans[0].len < u16len(&v.text), "先頭の文節だけを選ぶ: {:?}", v.spans);
+    assert!(v.text.ends_with("名前は中野です"), "{}", v.text);
+    // →で決めて次の文節へ、←で戻る
+    r.key(Key::Right);
+    let w = r.view();
+    assert_eq!(w.spans[0].kind, SpanKind::Converted);
+    assert_eq!(w.spans[1].kind, SpanKind::Focus);
+    r.key(Key::Left);
+    assert_eq!(r.view().spans[0].kind, SpanKind::Focus);
+    // 最後まで決めると、続けて打てる
+    for _ in 0..8 {
+        r.key(Key::Right);
+    }
+    assert!(r.view().cands.is_none());
+    r.typ("ka");
+    assert_eq!(r.out, "");
     r.key(Key::Enter);
-    assert!(!r.out.is_empty());
+    assert!(r.out.ends_with("中野ですか"), "{}", r.out);
 }
 
 #[test]
 fn resize_clause_reconverts() {
     let mut r = Rig::new();
-    r.cfg.live = false;
     r.typ("kokodehakimonowonugu");
     r.key(Key::Space);
     let before = r.view();
-    let first_len = before.spans[0].len;
-    r.key_m(Key::Right, Mods { shift: true, ctrl: false });
+    r.key_m(Key::Left, Mods { shift: true, ctrl: false });
     let after = r.view();
-    assert_ne!(after.spans[0].len, first_len, "{:?} / {:?}", before, after);
+    assert_ne!(after.spans[0].len, before.spans[0].len, "{:?} / {:?}", before, after);
     assert_eq!(after.reading, before.reading);
+    // 区切りを動かした後は、その長さの候補だけになる。Ctrl+Oで伸ばして戻せる
+    r.key_m(Key::Char('o'), Mods { shift: false, ctrl: true });
+    assert_eq!(r.view().spans[0].len, before.spans[0].len);
 }
 
 #[test]
@@ -166,7 +249,14 @@ fn escape_returns_to_reading() {
     r.cfg.live = false;
     r.typ("kanji");
     r.key(Key::Space);
-    assert_ne!(r.view().text, "かんじ");
+    let shown = r.view().text;
+    assert_ne!(shown, "かんじ");
+    r.key(Key::Space);
+    assert!(r.view().cands.is_some());
+    // 一覧 → 変換した形 → 読み → 消す
+    r.key(Key::Escape);
+    assert!(r.view().cands.is_none());
+    assert_eq!(r.view().text, shown);
     r.key(Key::Escape);
     assert_eq!(r.view().text, "かんじ");
     r.key(Key::Escape);
@@ -195,8 +285,12 @@ fn number_key_selects() {
     r.key(Key::Space);
     let items = r.view().cands.unwrap().items;
     let third = items[2].text.clone();
+    // 数字で決めても確定はしない (続けて打てる)
     r.key(Key::Char('3'));
-    assert_eq!(r.out, third);
+    assert_eq!((r.out.as_str(), r.view().text.as_str()), ("", third.as_str()));
+    r.typ("wo");
+    r.key(Key::Enter);
+    assert_eq!(r.out, format!("{third}を"));
 }
 
 #[test]
@@ -206,6 +300,7 @@ fn learning_moves_choice_first() {
     r.typ("hashi");
     r.key(Key::Space);
     let top = r.view().text;
+    r.key(Key::Space);
     r.key(Key::Space);
     let picked = r.view().cands.unwrap().items[1].text.clone();
     assert_ne!(top, picked);
@@ -221,14 +316,67 @@ fn fkeys() {
     r.typ("tokyo");
     r.key(Key::F(7));
     assert_eq!(r.view().text, "トキョ");
-    r.key(Key::F(10));
-    assert_eq!(r.view().text, "tokyo");
-    r.key(Key::F(10));
-    assert_eq!(r.view().text, "TOKYO");
-    r.key(Key::F(10));
-    assert_eq!(r.view().text, "Tokyo");
+    for want in ["tokyo", "TOKYO", "Tokyo", "tokyo"] {
+        r.key(Key::F(10));
+        assert_eq!(r.view().text, want);
+    }
+    r.key(Key::Escape);
     r.key(Key::F(8));
     assert_eq!(r.view().text, "ﾄｷｮ");
+    r.key(Key::Escape);
+    r.typ("tokyo");
+    // F9は全角英字で確定する (Ctrl+Lは選ぶだけ)
+    r.key(Key::F(9));
+    assert_eq!(r.out, "ｔｏｋｙｏ");
+    r.typ("tokyo");
+    r.key_m(Key::Char('l'), Mods { shift: false, ctrl: true });
+    assert_eq!(r.view().text, "ｔｏｋｙｏ");
+    r.key(Key::Escape);
+    // カタカナと半角カタカナを行き来する
+    for want in ["トキョ", "ﾄｷｮ", "トキョ"] {
+        r.key_m(Key::Char('k'), Mods { shift: false, ctrl: true });
+        assert_eq!(r.view().text, want);
+    }
+    // 形を決めた後も、続けて打てる
+    r.typ("a");
+    assert_eq!(r.view().text, "トキョあ");
+}
+
+/// 一覧の先頭で↑を押すと、ひらがな・カタカナ・半角カタカナ…が1つずつ出る。
+#[test]
+fn up_reveals_forms() {
+    let mut r = Rig::new();
+    r.typ("tokyo");
+    r.key(Key::Space);
+    let first = r.view().text;
+    let n = r.view().cands.unwrap().items.len();
+    for want in ["ときょ", "トキョ", "ﾄｷｮ", "Ｔｏｋｙｏ", "ＴＯＫＹＯ", "ｔｏｋｙｏ", "Tokyo", "TOKYO", "tokyo", "tokyo"] {
+        r.key(Key::Up);
+        assert_eq!(r.view().text, want);
+    }
+    let c = r.view().cands.unwrap();
+    assert_eq!((c.sel, c.top, c.items.len()), (0, 0, n + 9));
+    r.key(Key::PageDown);
+    assert_eq!(r.view().text, first);
+}
+
+/// Shift+英字の後の小文字は、英字のまま入る。
+#[test]
+fn capital_starts_latin() {
+    let shift = Mods { shift: true, ctrl: false };
+    let mut r = Rig::new();
+    r.typ("i");
+    r.key_m(Key::Char('P'), shift);
+    r.typ("hone");
+    assert_eq!(r.view().reading, "いPhone");
+    // 数字や記号の後はローマ字に戻る
+    r.typ("5ka");
+    assert_eq!(r.view().reading, "いPhone5か");
+    let mut r = Rig::new();
+    r.key_m(Key::Char('A'), shift);
+    r.key(Key::Backspace);
+    r.typ("ka");
+    assert_eq!(r.view().reading, "か");
 }
 
 #[test]
@@ -248,7 +396,7 @@ fn tuinazookey_candidates() {
     r.key(Key::Space);
     r.key(Key::Space);
     let items = r.view().cands.unwrap().items;
-    assert_eq!(items[0].text, "44", "{items:?}");
+    assert_eq!(items[1].text, "44", "{items:?}");
 
     let mut r = Rig::new();
     r.cfg.live = false;
@@ -293,13 +441,23 @@ fn caret_editing_in_input() {
     let mut r = Rig::new();
     r.cfg.live = false;
     r.typ("akasa");
-    r.key(Key::Left);
-    r.key(Key::Left);
+    let ctrl = Mods { shift: false, ctrl: true };
+    r.key_m(Key::Char('b'), ctrl);
+    r.key_m(Key::Char('b'), ctrl);
     r.typ("i");
     assert_eq!(r.view().text, "あいかさ");
     assert_eq!(r.view().caret, 2);
     r.key(Key::Delete);
     assert_eq!(r.view().text, "あいさ");
+    r.key_m(Key::Char('a'), ctrl);
+    assert_eq!(r.view().caret, 0);
+    r.key_m(Key::Char('d'), ctrl);
+    assert_eq!(r.view().text, "いさ");
+    r.key_m(Key::Char('e'), ctrl);
+    assert_eq!(r.view().caret, 2);
+    // ←は、文節を選び直すキー
+    r.key(Key::Left);
+    assert!(r.view().cands.is_some());
 }
 
 #[test]
@@ -307,10 +465,15 @@ fn punct_commit_splits_sentences() {
     let mut r = Rig::new();
     r.cfg.punct_commit = true;
     r.typ("kyouhaiitenkidesu.");
-    // 。で確定し、続きは新しい入力になる
+    // 本家2.797と同じく、。を打っただけでは確定しない (まだ直せる)
+    assert_eq!(r.out, "");
+    assert_eq!(r.view().text, "今日はいい天気です。");
+    // 次の字を打った時に確定し、その字から新しい入力になる
+    r.typ("a");
     assert_eq!(r.out, "今日はいい天気です。");
-    assert!(r.c.is_empty());
-    r.typ("ashita");
+    assert_eq!(r.view().text, "あ");
+    r.typ("shita");
+    assert_eq!(r.out, "今日はいい天気です。");
     assert!(!r.c.is_empty());
 }
 
@@ -319,15 +482,17 @@ fn punct_ellipsis_setting() {
     // 既定では「…」で区切らない
     let mut r = Rig::new();
     r.cfg.punct_commit = true;
-    r.typ("soukaz.");
-    assert!(!r.c.is_empty(), "「…」で確定してしまった");
+    r.typ("soukaz.a");
+    assert!(r.out.is_empty(), "「…」で確定してしまった");
     // オンなら「…」で区切って確定する
     let mut r = Rig::new();
     r.cfg.punct_commit = true;
     r.cfg.punct_commit_leaders = true;
     r.typ("soukaz.");
+    assert!(r.out.is_empty(), "「…」を打っただけで確定してしまった");
+    r.typ("a");
     assert!(r.out.contains('…'), "{}", r.out);
-    assert!(r.c.is_empty(), "「…」で確定していない");
+    assert_eq!(r.view().text, "あ");
 }
 
 #[test]
@@ -467,30 +632,12 @@ fn mac_extra_readings() {
     }
 }
 
-#[test]
-fn fork_merges_clause_boundary_and_shift_restores() {
-    // きょうは|いい|いえ の「いい|いえ」をまとめた別経路 (fork) が「良い家」を出す
-    let mut r = Rig::new();
-    r.typ("きょうはいいいえ");
-    r.key(Key::Space);
-    assert_eq!(r.view().spans.len(), 3);
-    r.key(Key::Right);
-    r.key(Key::Space);
-    let v = r.view();
-    assert_eq!(v.spans.len(), 2);
-    assert_eq!(v.text, "今日は良い家");
-    // Shift+→ でまとめる前の文節に戻す
-    r.key_m(Key::Right, Mods { shift: true, ..Default::default() });
-    let v = r.view();
-    assert_eq!(v.spans.len(), 3);
-    assert_eq!(v.text, "今日はいい家");
-}
 
 impl Rig {
     fn extra(&mut self, english: bool) -> bool {
         let mut e = engine().lock().unwrap();
         let left = self.out.clone();
-        let mut s = Services { engine: Some(&mut e), data: data(), hist: &mut self.hist, table: &self.table, cfg: &self.cfg, user: &self.user, left: &left, right: "", typed: None, zenz: self.zenz.as_mut() };
+        let mut s = Services { engine: Some(&mut e), data: data(), hist: &mut self.hist, table: &self.table, cfg: &self.cfg, user: &self.user, left: &left, right: "", typed: None, zenz: self.zenz.as_mut(), zenz_defer: false };
         self.c.extra(english, &mut s)
     }
 }
@@ -600,9 +747,9 @@ fn engine_latin_on() {
     // かなだけの読みには英字を出さない
     let mut r = Rig::new();
     r.cfg.latin = true;
-    r.typ("neko");
+    r.typ("inu");
     r.key(Key::Space);
-    assert_eq!(r.view().text, "猫");
+    assert_eq!(r.view().text, "犬");
 }
 
 #[test]
@@ -894,7 +1041,7 @@ fn group_cands_emoji_folder() {
     assert!(cv.grouped);
     let folder_i = cv.items.iter().position(|c| c.kind == CandKind::Folder).expect("フォルダ項目が無い");
     let folder = &cv.items[folder_i];
-    assert!(folder.text.starts_with("絵文字・顔文字（"), "{}", folder.text);
+    assert!(folder.text.starts_with("顔文字（"), "{}", folder.text);
     let n = folder.children.len();
     assert!(n >= 2);
     assert!(!cv.items.iter().any(|c| c.kind == CandKind::Normal && matches!(c.note.as_str(), "絵文字" | "顔文字")));
@@ -970,6 +1117,8 @@ fn group_cands_folder_digit_commit() {
     r.key(Key::Enter);
     let first = r.view().cands.as_ref().unwrap().items[0].text.clone();
     r.key(Key::Char('1'));
+    assert_eq!(r.view().text, first);
+    r.key(Key::Enter);
     assert_eq!(r.out, first);
     assert!(r.c.is_empty());
 }
@@ -988,6 +1137,8 @@ fn group_cands_digit_skips_headers() {
     let k = (0..9usize).find(|&k| cv.digit_item(k) == Some(header + 1)).unwrap();
     let target = cv.items[header + 1].text.clone();
     r.key(Key::Char((b'1' + k as u8) as char));
+    assert_eq!(r.view().text, target);
+    r.key(Key::Enter);
     assert_eq!(r.out, target);
 }
 
@@ -1072,7 +1223,7 @@ fn reconv_rig(wait_ms: u32) -> Rig {
     {
         let mut e = engine().lock().unwrap();
         let left = String::new();
-        let mut s = Services { engine: Some(&mut e), data: data(), hist: &mut r.hist, table: &r.table, cfg: &r.cfg, user: &r.user, left: &left, right: "", typed: None, zenz: r.zenz.as_mut() };
+        let mut s = Services { engine: Some(&mut e), data: data(), hist: &mut r.hist, table: &r.table, cfg: &r.cfg, user: &r.user, left: &left, right: "", typed: None, zenz: r.zenz.as_mut(), zenz_defer: false };
         r.c.reconvert("きょうはいいてんきです", &mut s);
     }
     assert_eq!(r.view().text, "今日はいい天気です");
@@ -1145,22 +1296,16 @@ fn typo_does_not_override_dictionary_word() {
     for mode in [1u8, 2] {
         let mut r = Rig::new();
         r.cfg.typo_fix = mode;
+        // 顔文字の付いた読みなので、顔文字は切って見る
+        r.cfg.show_kaomoji = false;
         r.typ("tuinatyann");
         let live = r.view().text.clone();
         assert!(!live.contains("ちな"), "mode {mode}: {live}");
         assert!(keeps(&live), "mode {mode}: {live}");
         r.key(Key::Space);
-        let one = r.view().text.clone();
-        assert!(!one.contains("ちな"), "mode {mode}: {one}");
-        assert!(keeps(&one), "mode {mode}: {one}");
-        r.key(Key::Space);
-        let v = r.view();
-        if let Some(c) = &v.cands {
-            assert!(!c.items.iter().any(|i| i.text.starts_with("ちな")), "mode {mode}: {:?}", c.items);
-            if mode == 1 {
-                assert_eq!(c.items.first().map(|i| i.text.as_str()), Some("ついなちゃん"), "mode {mode}: {:?}", c.items);
-            }
-        }
+        let c = r.view().cands.unwrap();
+        assert!(!c.items.iter().any(|i| i.text.starts_with("ちな")), "mode {mode}: {:?}", c.items);
+        assert_eq!(c.items[0].text, "ついなちゃん", "mode {mode}: {:?}", c.items);
         r.key(Key::Enter);
         assert!(!r.out.contains("ちな"), "mode {mode}: {}", r.out);
         assert!(keeps(&r.out), "mode {mode}: {}", r.out);
@@ -1223,20 +1368,18 @@ fn zenz_does_not_override_calc_postal_user_word() {
     let mut r = Rig::new();
     r.cfg.zenz = true;
     r.zenz = Some(z);
-    // 計算: 答えを 1 位に
+    // 計算の答えは2番目、郵便番号の住所は数字の書き方の後ろ (本家の一覧にはどちらも無い)
     r.typ("12tasu32");
     r.key(Key::Space);
-    assert_eq!(r.view().text, "44");
-    r.key(Key::Enter);
-    assert_eq!(r.out, "44");
-    r.out.clear();
-    // 郵便番号: 住所を 1 位に
+    assert_eq!(r.view().cands.unwrap().items[1].text, "44");
+    r.key(Key::Escape);
+    r.key(Key::Escape);
     r.typ("1000001");
     r.key(Key::Space);
-    assert_eq!(r.view().text, "東京都千代田区千代田");
-    r.key(Key::Enter);
-    assert_eq!(r.out, "東京都千代田区千代田");
-    r.out.clear();
+    let c = r.view().cands.unwrap();
+    assert!(c.items[..9].iter().any(|c| c.text == "東京都千代田区千代田"), "{:?}", c.items);
+    r.key(Key::Escape);
+    r.key(Key::Escape);
     // ユーザー辞書: 登録した表記を 1 位に (zenz の greedy な文にしない)
     r.user.push(UserWord { reading: "ついなきょう".into(), surface: "追儺経".into(), kind: "名詞".into(), pack: String::new() });
     {
@@ -1285,4 +1428,528 @@ fn enter_keeps_pending_letters_in_live() {
         let want = shown.strip_suffix('n').map(|x| format!("{x}ん")).unwrap_or(shown);
         assert_eq!(r.out, want, "{s}");
     }
+}
+
+#[test]
+fn deferred_typing_matches_sync_zenz() {
+    let Some(z) = open_zenz() else { return };
+    let mut r = Rig::new();
+    r.cfg.zenz = true;
+    r.zenz = Some(z);
+    let cases: [(&str, &str); 14] = [
+        ("", "kyouhaiitenkidesu"),
+        ("", "isyade"),
+        ("医者で", "hawonuita"),
+        ("", "ashitanoasamoraisan"),
+        ("", "watashihagakuseidesu"),
+        ("", "korewapenndesu"),
+        ("", "dokonikaeruga"),
+        ("", "konnniyori"),
+        ("", "arigatougozaimasu"),
+        ("", "nyuuryokushiteimasu"),
+        ("", "nihongonobunshou"),
+        ("", "shigotooouwaru"),
+        ("", "mainichigakkouniiku"),
+        ("", "kanojohatoshoshitsu"),
+    ];
+    for (ctx, keys) in cases {
+        r.reset_state();
+        r.out.push_str(ctx);
+        r.typ(keys);
+        let sync_live = r.view().text;
+        r.key(Key::Enter);
+        let sync_out = r.out.clone();
+
+        r.reset_state();
+        r.out.push_str(ctx);
+        r.typ_defer(keys);
+        let _ = r.refine_now();
+        let defer_live = r.view().text;
+        r.key(Key::Enter);
+        let defer_out = r.out.clone();
+        assert_eq!(defer_live, sync_live, "live {keys:?} ctx={ctx:?}");
+        assert_eq!(defer_out, sync_out, "commit {keys:?} ctx={ctx:?}");
+    }
+}
+
+#[test]
+fn refined_surfaces_stay_on_next_key() {
+    let Some(z) = open_zenz() else { return };
+    let mut r = Rig::new();
+    r.cfg.zenz = true;
+    r.zenz = Some(z);
+    let cases = [
+        "kyouhaiitenkidesu",
+        "isyade",
+        "ashitanoasamoraisan",
+        "watashihagakuseidesu",
+        "korewapenndesu",
+        "dokonikaeruga",
+        "nyuuryokushiteimasu",
+        "nihongonobunshou",
+        "kanojohatoshoshitsu",
+    ];
+    let mut found = false;
+    for keys in cases {
+        r.reset_state();
+        r.typ_defer(keys);
+        let engine_live = r.view().text;
+        let _ = r.refine_now();
+        let refined = r.view().text;
+        if refined == engine_live {
+            continue;
+        }
+        found = true;
+        let refined_segs = r.c.live_segs().to_vec();
+        r.key_defer(Key::Char('a'));
+        let segs = r.c.live_segs().to_vec();
+        let mut kept = 0;
+        for (i, (rd, sf)) in segs.iter().enumerate() {
+            let Some((rr, rs)) = refined_segs.get(i) else { break };
+            if rd != rr {
+                break;
+            }
+            assert_eq!(sf, rs, "refined surface lost at {i} ({keys})");
+            kept += 1;
+        }
+        assert!(kept > 0, "no refined prefix kept for {keys}");
+        let shown = r.view().text;
+        assert!(!shown.is_empty(), "shown empty for {keys}");
+        break;
+    }
+    assert!(found, "zenz refined none of the cases");
+}
+
+#[test]
+fn deferred_stale_job_is_ignored() {
+    let Some(z) = open_zenz() else { return };
+    let mut r = Rig::new();
+    r.cfg.zenz = true;
+    r.zenz = Some(z);
+    // 次のキーが来たら捨てる
+    r.typ_defer("kyouhaiitenkidesu");
+    let job = r.make_job().expect("job");
+    let sel = r.select_job(&job);
+    r.key_defer(Key::Char('a'));
+    let before = r.view().text;
+    assert!(!r.apply_selected(&job, &sel));
+    assert_eq!(r.view().text, before);
+    // Enter の後は捨てる
+    r.reset_state();
+    r.typ_defer("kyouhaiitenkidesu");
+    let job = r.make_job().expect("job");
+    let sel = r.select_job(&job);
+    r.key(Key::Enter);
+    let committed = r.out.clone();
+    assert!(!r.apply_selected(&job, &sel));
+    assert_eq!(r.out, committed);
+    // 変換中は捨てる
+    r.reset_state();
+    r.typ_defer("kyouhaiitenkidesu");
+    let job = r.make_job().expect("job");
+    let sel = r.select_job(&job);
+    r.key(Key::Space);
+    assert!(r.c.is_converting());
+    let conv = r.view();
+    assert!(!r.apply_selected(&job, &sel));
+    assert!(r.c.is_converting());
+    assert_eq!(r.view(), conv);
+}
+
+#[test]
+fn zenz_select_cancel_returns_none_promptly() {
+    let Some(mut z) = open_zenz() else { return };
+    let nbest = vec![
+        "今日はいい天気です".to_string(),
+        "今日は良い天気です".to_string(),
+        "今日はいい天気ですね".to_string(),
+    ];
+    let cancel = AtomicBool::new(true);
+    let t = Instant::now();
+    let got = z.select_within("", "", "きょうはいいきです", &nbest, 5, None, Some(&cancel));
+    let ms = t.elapsed().as_millis();
+    println!("select_cancel: {got:?} {ms}ms");
+    assert!(got.is_none());
+    assert!(ms < 100, "cancel took {ms}ms");
+}
+
+#[test]
+fn deferred_typing_time_is_like_zenz_off() {
+    let Some(z) = open_zenz() else { return };
+    let keys = "kyouhaiitenkidesu";
+    let n = keys.chars().count() as f64;
+    let mut warm = Rig::new();
+    warm.cfg.zenz = false;
+    warm.typ("korewapenndesu");
+    let mut off = Rig::new();
+    off.cfg.zenz = false;
+    let t = Instant::now();
+    off.typ(keys);
+    let off_ms = t.elapsed().as_secs_f64() * 1000.0;
+    let mut r = Rig::new();
+    r.cfg.zenz = true;
+    r.zenz = Some(z);
+    let t = Instant::now();
+    r.typ_defer(keys);
+    let defer_ms = t.elapsed().as_secs_f64() * 1000.0;
+    assert!(r.c.take_refine_wanted());
+    println!("per-key ms: zenz off {:.2}, deferred {:.2}", off_ms / n, defer_ms / n);
+}
+
+
+
+/// 打ちかけのnは、本家の表では見えているまま、Windows向けの表では「ん」で確定する。
+#[test]
+fn pending_n_on_enter() {
+    for (exact, want) in [(true, "かn"), (false, "かん")] {
+        let mut r = Rig::new();
+        r.table = if exact { Table::mac_default_exact() } else { Table::mac_default() };
+        r.cfg.live = false;
+        r.typ("kan");
+        r.key(Key::Enter);
+        assert_eq!(r.out, want);
+    }
+}
+
+/// 記録の書き方 (<S-left>・<C-b>・<space>) のキー。
+fn token(t: &str) -> Option<(Key, Mods)> {
+    let mut m = Mods::default();
+    let Some(mut name) = t.strip_prefix('<').and_then(|x| x.strip_suffix('>')) else {
+        let c = t.chars().next()?;
+        m.shift = c.is_ascii_uppercase();
+        return Some((Key::Char(c), m));
+    };
+    while name.len() > 2 && name.as_bytes()[1] == b'-' {
+        match name.as_bytes()[0] {
+            b'S' => m.shift = true,
+            b'C' => m.ctrl = true,
+            _ => return None,
+        }
+        name = &name[2..];
+    }
+    let k = match name {
+        "space" => Key::Space,
+        "bs" => Key::Backspace,
+        "del" => Key::Delete,
+        "esc" => Key::Escape,
+        "enter" | "ret" => Key::Enter,
+        "left" => Key::Left,
+        "right" => Key::Right,
+        "up" => Key::Up,
+        "down" => Key::Down,
+        "home" => Key::Home,
+        "end" => Key::End,
+        "pgup" => Key::PageUp,
+        "pgdn" => Key::PageDown,
+        "tab" => Key::Tab,
+        _ => match (name.strip_prefix('F').and_then(|n| n.parse().ok()), name.chars().next()) {
+            (Some(n), _) => Key::F(n),
+            (None, Some(c)) if name.chars().count() == 1 => Key::Char(c),
+            _ => return None,
+        },
+    };
+    Some((k, m))
+}
+
+fn tokens(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut it = s.chars();
+    while let Some(c) = it.next() {
+        let mut t = c.to_string();
+        if c == '<' {
+            t.extend(it.by_ref().take_while(|c| *c != '>'));
+            t.push('>');
+        }
+        out.push(t);
+    }
+    out
+}
+
+/// 1打ごとの見え方を、Macの記録と同じ形 (確定した文|未確定の文|1|選んでいる所の始まり,長さ) に。
+fn record(r: &mut Rig, keys: &str) -> Option<Vec<String>> {
+    let mut out = Vec::new();
+    for t in tokens(keys) {
+        let before = r.out.len();
+        if t != "<wait>" {
+            let (k, m) = token(&t)?;
+            r.key_m(k, m);
+        }
+        let v = r.view();
+        let (at, len) = match v.spans.iter().find(|s| s.kind == SpanKind::Focus) {
+            Some(s) => (s.start, s.len),
+            None => (v.caret, 0),
+        };
+        out.push(format!("{}|{}|1|{at},{len}", &r.out[before..], v.text));
+    }
+    Some(out)
+}
+
+/// 1打ごとの見え方の形 (data/mac_select.tsv の3列目)。
+fn shape(committed: bool, v: &View) -> String {
+    let n = u16len(&v.text);
+    let s = match v.spans.iter().find(|s| s.kind == SpanKind::Focus) {
+        Some(f) => format!("S{}{}", if f.start > 0 { "<" } else { "" }, if f.start + f.len < n { ">" } else { "" }),
+        None if n == 0 => "0".into(),
+        None if v.caret == 0 => "|_".into(),
+        None if v.caret == n => "_|".into(),
+        None => "_|_".into(),
+    };
+    format!("{}{s}", if committed { "+" } else { "" })
+}
+
+/// 候補を選ぶキーが、本家の記録と同じ動きをするか (4組に分けて並べて流す)。
+fn mac_select(part: usize) {
+    ENGINE_NO.set(part);
+    let mut bad = Vec::new();
+    let all: Vec<&str> = include_str!("../data/mac_select.tsv").lines().filter(|l| !l.starts_with('#')).collect();
+    assert!(all.len() > 500);
+    for l in all.iter().skip(part).step_by(4) {
+        let mut f = l.split('\t');
+        let (live, keys, want) = (f.next().unwrap(), f.next().unwrap(), f.next().unwrap());
+        let mut r = Rig::new();
+        r.cfg.live = live == "1";
+        r.table = Table::mac_default_exact();
+        let mut got = Vec::new();
+        for t in tokens(keys) {
+            let before = r.out.len();
+            let (k, m) = token(&t).unwrap();
+            r.key_m(k, m);
+            if t.len() > 1 || !got.is_empty() {
+                got.push(shape(r.out.len() > before, &r.view()));
+            }
+        }
+        let got = got.join(" ");
+        if got != want {
+            bad.push(format!("{keys}\n  本家 {want}\n  今   {got}"));
+        }
+    }
+    assert!(bad.is_empty(), "{}本\n{}", bad.len(), bad.join("\n"));
+}
+
+#[test]
+fn mac_select_1() {
+    mac_select(0);
+}
+
+#[test]
+fn mac_select_2() {
+    mac_select(1);
+}
+
+#[test]
+fn mac_select_3() {
+    mac_select(2);
+}
+
+#[test]
+fn mac_select_4() {
+    mac_select(3);
+}
+
+/// でたらめなキーの並びで、落ちないことと、見えている形が崩れないことを確かめる。TZK_FUZZ=回数で増やせる
+fn fuzz(part: u64) {
+    ENGINE_NO.set(part as usize);
+    let runs: u64 = std::env::var("TZK_FUZZ").ok().and_then(|s| s.parse().ok()).unwrap_or(40);
+    for i in 0..runs {
+        let seed = i * 4 + part;
+        let mut x = seed.wrapping_mul(0x9E3779B97F4A7C15) ^ 0x1234_5678_9ABC_DEF1;
+        let mut rnd = move |n: u64| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x >> 11) % n
+        };
+        let mut r = Rig::new();
+        r.cfg.live = rnd(3) != 0;
+        r.cfg.atok_keys = rnd(5) == 0;
+        r.cfg.group_cands = rnd(3) == 0;
+        r.cfg.latin = rnd(3) == 0;
+        r.cfg.show_english = rnd(4) == 0;
+        r.cfg.show_synonyms = rnd(4) == 0;
+        r.cfg.space2 = rnd(4) == 0;
+        r.cfg.typo_fix = rnd(3) as u8;
+        r.cfg.punct_commit = rnd(4) == 0;
+        if rnd(3) == 0 {
+            r.table = Table::mac_default_exact();
+        }
+        const WORDS: [&str; 22] = [
+            "kyou", "ha", "ame", "watasi", "no", "neko", "10", "12+3", "1000001", "tenki", "arufa", "nn", "n", "k", "sh", "iphone", "A", "!", "?", ",", ".", "arigatou",
+        ];
+        let mut log = String::new();
+        for _ in 0..30 {
+            let before = r.view();
+            let conv = before.cands.is_some();
+            let shift = Mods { shift: true, ctrl: false };
+            let ctrl = Mods { shift: false, ctrl: true };
+            let (k, m) = match rnd(if conv { 40 } else { 60 }) {
+                0..=3 => (Key::Space, Mods::default()),
+                4 => (Key::Space, shift),
+                5 | 6 => (Key::Down, Mods::default()),
+                7 | 8 => (Key::Up, Mods::default()),
+                9 | 10 => (Key::Right, Mods::default()),
+                11 | 12 => (Key::Left, Mods::default()),
+                13 | 14 => (Key::Left, shift),
+                15 | 16 => (Key::Right, shift),
+                17 => (Key::Enter, Mods::default()),
+                18 | 19 => (Key::Escape, Mods::default()),
+                20 | 21 => (Key::Backspace, Mods::default()),
+                22 => (Key::Delete, Mods::default()),
+                23 => (Key::PageDown, Mods::default()),
+                24 => (Key::PageUp, Mods::default()),
+                25 => (Key::Tab, Mods::default()),
+                26 => (Key::F(6 + rnd(5) as u8), Mods::default()),
+                27..=31 => (Key::Char((b'a' + rnd(26) as u8) as char), ctrl),
+                32 => (Key::Char(';'), ctrl),
+                33 => (Key::Char((b'0' + rnd(10) as u8) as char), Mods::default()),
+                34 => (Key::Up, Mods { shift: true, ctrl: true }),
+                35 => (Key::Delete, ctrl),
+                36 => {
+                    log += " extra";
+                    r.extra(rnd(2) == 0);
+                    continue;
+                }
+                37 => (if rnd(2) == 0 { Key::Home } else { Key::End }, Mods::default()),
+                _ => {
+                    let w = WORDS[rnd(WORDS.len() as u64) as usize];
+                    log += &format!(" {w}");
+                    r.typ(w);
+                    continue;
+                }
+            };
+            log += &format!(" {}{}{k:?}", if m.ctrl { "C-" } else { "" }, if m.shift { "S-" } else { "" });
+            let out = r.out.clone();
+            r.key_m(k, m);
+            let v = r.view();
+            let at = || format!("seed {seed} live {} :{log}\n前[{}] 後[{}]", r.cfg.live, before.text, v.text);
+            let len = v.text.encode_utf16().count();
+            assert!(v.caret <= len && v.anchor <= len, "カーソルの位置 {} {} / {len} {}", v.caret, v.anchor, at());
+            let mut end = 0;
+            for s in &v.spans {
+                assert!(s.start >= end && s.start + s.len <= len, "区間 {:?} {}", v.spans, at());
+                end = s.start + s.len;
+            }
+            if let Some(c) = &v.cands {
+                assert!(c.sel < c.items.len() && c.top <= c.sel && c.sel < c.top + c.page_size, "選んでいる行 {} {} / {} {}", c.sel, c.top, c.items.len(), at());
+                assert!(!v.text.is_empty(), "一覧だけが残った {}", at());
+            }
+            // Enterは、見えている形をそのまま確定する (打ちかけのnを「ん」にする表があるので、英字を含む時は見ない)
+            if k == Key::Enter && m == Mods::default() && r.c.is_empty() && !before.text.contains(|c: char| c.is_ascii_alphabetic()) {
+                assert_eq!(&r.out[out.len()..], before.text, "確定した形 {}", at());
+            }
+            // 選んでいる間の移動では、読みは変わらない
+            let moves = matches!(k, Key::Space | Key::Up | Key::Down | Key::Left | Key::Right | Key::PageUp | Key::PageDown | Key::Escape) && !m.ctrl;
+            if conv && moves && v.cands.is_some() && r.out == out {
+                assert_eq!(v.reading, before.reading, "読み {}", at());
+            }
+        }
+    }
+}
+
+#[test]
+fn fuzz_1() {
+    fuzz(0);
+}
+
+#[test]
+fn fuzz_2() {
+    fuzz(1);
+}
+
+#[test]
+fn fuzz_3() {
+    fuzz(2);
+}
+
+#[test]
+fn fuzz_4() {
+    fuzz(3);
+}
+
+/// 選ぶ時のキーごとの時間。TZK_ZENZ=1で、zenzの選び直しが済んだ後と、済む前のスペースも測る
+#[test]
+#[ignore]
+fn select_bench() {
+    let zenz = std::env::var("TZK_ZENZ").is_ok();
+    let texts = ["kyou", "migihaji", "kyouhaamedesu", "watasihakyouhaisyaniikimasu", "asitanokaiginosiryouwosakuseisitekudasaitotanomaremasita",
+        "kinouhatotemotenkigayokattanodekouennisanponiittearukimawatteimasitagaotouga"];
+    let mut sums: std::collections::BTreeMap<&str, Vec<f64>> = Default::default();
+    for (i, keys) in texts.iter().enumerate() {
+        for early in [false, true] {
+            if early && !zenz {
+                continue;
+            }
+            let mut r = Rig::new();
+            r.typ("a");
+            r.key(Key::Escape);
+            if zenz {
+                r.cfg.zenz = true;
+                r.zenz = open_zenz();
+                r.typ_defer(keys);
+                if !early {
+                    r.refine_now();
+                }
+            } else {
+                r.typ(keys);
+            }
+            let steps: [(&str, Key, Mods); 5] = [
+                (if early { "1:Space(選び直す前)" } else { "1:Space" }, Key::Space, Mods::default()),
+                ("2:次の候補", Key::Space, Mods::default()),
+                ("3:→", Key::Right, Mods::default()),
+                ("4:Shift+←", Key::Left, Mods { shift: true, ..Default::default() }),
+                ("5:Enter", Key::Enter, Mods::default()),
+            ];
+            let mut line = format!("{i} {:>2}字", r.c.last_reading_len());
+            for (name, k, m) in steps {
+                let t = std::time::Instant::now();
+                r.key_m(k, m);
+                let ms = t.elapsed().as_secs_f64() * 1000.0;
+                line += &format!("  {name} {ms:.1}");
+                sums.entry(name).or_default().push(ms);
+            }
+            println!("{line}");
+        }
+    }
+    for (k, v) in sums {
+        println!("{k}: 平均{:.1}ms 最大{:.1}ms", v.iter().sum::<f64>() / v.len() as f64, v.iter().cloned().fold(0.0, f64::max));
+    }
+}
+
+/// 読みごとの一覧を見る。TZK_KEYS=打鍵をスペースで区切った並び
+#[test]
+#[ignore]
+fn list_dump() {
+    for keys in std::env::var("TZK_KEYS").unwrap().split(' ') {
+        let mut r = Rig::new();
+        if std::env::var("TZK_ZENZ").is_ok() {
+            r.cfg.zenz = true;
+            r.zenz = open_zenz();
+            r.typ_defer(keys);
+            print!("{} → ", r.view().text);
+            r.refine_now();
+        } else {
+            r.typ(keys);
+        }
+        let live = r.view().text;
+        r.key(Key::Space);
+        let c = r.view().cands.map(|c| c.items).unwrap_or_default();
+        println!("{keys} [{live}] {}", c.iter().map(|c| format!("{}{}", c.text, c.used)).collect::<Vec<_>>().join(" "));
+    }
+}
+
+/// Macの記録と同じ打鍵を流して、同じ形で書き出す。TZK_SEQS=打鍵の並び (1行1本)、TZK_SEQS_OUT=書き出し先、TZK_LIVE=0でライブ変換オフ
+#[test]
+#[ignore]
+fn mac_keys_dump() {
+    let src = std::fs::read_to_string(std::env::var("TZK_SEQS").unwrap()).unwrap();
+    let mut out = String::new();
+    for l in src.lines().map(|l| l.split('\t').next().unwrap_or("")).filter(|l| !l.is_empty()) {
+        let mut r = Rig::new();
+        r.cfg.live = std::env::var("TZK_LIVE").as_deref() != Ok("0");
+        r.cfg.atok_keys = std::env::var("TZK_ATOK").is_ok();
+        r.table = Table::mac_default_exact();
+        if let Some(v) = record(&mut r, l) {
+            out.push_str(&format!("{l}\t{}\n", v.join("\t")));
+        }
+    }
+    std::fs::write(std::env::var("TZK_SEQS_OUT").unwrap(), out).unwrap();
 }

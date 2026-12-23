@@ -1,6 +1,6 @@
 ﻿wait 1200
 set live 0
-# カタカナ: Ctrl+K (Mac版) と Ctrl+I (WindowsのIME)
+# カタカナ: Ctrl+K。もう一度押すと半角
 type ka
 wait 200
 key ctrl+K
@@ -10,15 +10,17 @@ key ESC
 key ESC
 clear
 type ka
-key ctrl+I
+key ctrl+K
+key ctrl+K
 wait 300
-expect カ
+expect ｶ
 key ESC
 key ESC
 clear
-# Shift+英字は大文字のまま
+# Shift+英字は大文字のまま。続く小文字も英字
 key shift+A
-expect A
+type ka
+expect Aka
 key ESC
 key ESC
 clear

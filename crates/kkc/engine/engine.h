@@ -97,6 +97,8 @@ KKC_API int kkc_last_segments(kkc_engine* e, int32_t* ends, int32_t* lens, int c
 // 表記の長さ lens (UTF-16)、表記は text に続けて書く。返り値は経路の数。kkc_convert のすぐ後に同じスレッドで呼ぶ
 KKC_API int kkc_last_paths(kkc_engine* e, int pmax, double* costs, int32_t* counts, int32_t* ends, int32_t* lens, int wcap,
                            uint16_t* text, int tcap);
+// その経路の語ごとの品詞の左右 ID (経路の順に続けて並べる)。kkc_last_paths のすぐ後に呼ぶ
+KKC_API int kkc_last_paths_pos(kkc_engine* e, int pmax, int32_t* lids, int32_t* rids, int wcap);
 
 // 直前の kkc_convert の 1 位の候補の語ごとの品詞の左右 ID (辞書の ID。辞書に無い語は名詞の ID)。返り値は語の数。
 // PC 版が文節 (自立語 + 付属語) の区切りを決めるのに使う

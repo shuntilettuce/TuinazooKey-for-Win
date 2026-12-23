@@ -1,0 +1,419 @@
+//! 候補の一覧を作る (本家2.797の並び)。
+//!
+//! 読み全体を1つで選ぶ時 (短い文・区切りを動かした時) は、
+//!   全体の変換 → カタカナ・ひらがな → 読みの先頭の一部の語 (長い順)
+//! 長い文の時は、先頭の文節の候補を前に足す。
+//! 日付・顔文字・英字と、その後ろの文字種の形は、読み全体が当たった時だけ前に出る。
+
+use super::*;
+
+/// 読み全体を1つで選ぶ字数。これより長い文は先頭の文節から選ぶ
+/// (本家の46文の記録: 11字までの文はほとんどが全体、12字の「今日はいい天気ですね」からは文節)
+const WHOLE_LEN: usize = 11;
+/// 先頭の文節の候補の数
+const FIRSTS: usize = 5;
+/// 先頭の一部の語を引く長さの上限
+const PREFIX_LEN: usize = 10;
+
+/// 読み (units) の候補の一覧。clauses はいま見えている変換、edited は区切りを自分で動かしたか。
+/// `svc.left`・`svc.right` はこの読みの左右の文にしておく。
+pub(super) fn build(svc: &mut Services, units: &[Uc], clauses: &[Clause], edited: bool) -> Vec<Cand> {
+    let reading: String = units.iter().map(|u| u.ch).collect();
+    let v = raw(svc, units, &reading, clauses, edited);
+    let mut v = apply_ranks(svc.hist, units, v);
+    let r: Vec<char> = reading.chars().collect();
+    let mut learned: Vec<(usize, Vec<String>)> = Vec::new();
+    for c in v.iter_mut() {
+        if !learned.iter().any(|(u, _)| *u == c.used) {
+            let rd: String = r.iter().take(c.used).collect();
+            learned.push((c.used, svc.hist.get(&rd).to_vec()));
+        }
+        c.learned = learned.iter().any(|(u, w)| *u == c.used && w.contains(&c.text));
+    }
+    if svc.cfg.group_cands {
+        v = group_candidates(v);
+    }
+    v
+}
+
+/// 順位の段で並べ直す。上げた語は同じ長さの候補の先頭へ (▲▲ が ▲ より前)、下げた語は最後へ (Mac版と同じ)。
+pub(super) fn apply_ranks(hist: &History, units: &[Uc], mut v: Vec<Cand>) -> Vec<Cand> {
+    let r: Vec<char> = units.iter().map(|u| u.ch).collect();
+    let mut lens: Vec<usize> = v.iter().map(|c| c.used).collect();
+    lens.sort_unstable();
+    lens.dedup();
+    for u in lens {
+        let rd: String = r.iter().take(u).collect();
+        let at: Vec<usize> = (0..v.len()).filter(|&i| v[i].used == u && v[i].kind == CandKind::Normal).collect();
+        for &i in &at {
+            v[i].rank = hist.rank(&rd, &v[i].text);
+        }
+        if at.iter().all(|&i| v[i].rank == 0) {
+            continue;
+        }
+        let mut own: Vec<Cand> = at.iter().map(|&i| v[i].clone()).collect();
+        own.sort_by_key(|c| -c.rank);
+        for (i, c) in at.into_iter().zip(own) {
+            v[i] = c;
+        }
+    }
+    v
+}
+
+/// 候補を足す。同じ長さの同じ表記があれば、注釈だけを移す。
+fn push(v: &mut Vec<Cand>, c: Cand) {
+    if c.text.is_empty() {
+        return;
+    }
+    if let Some(e) = v.iter_mut().find(|x| x.text == c.text && x.used == c.used) {
+        if e.note.is_empty() && !c.note.is_empty() {
+            e.note = c.note;
+        }
+        return;
+    }
+    v.push(c);
+}
+
+/// at 番目に入れる。すでに後ろにあれば引き上げ、前にあれば何もしない。入れたらtrue
+fn raise(v: &mut Vec<Cand>, at: usize, c: Cand) -> bool {
+    let at = at.min(v.len());
+    if let Some(i) = v.iter().position(|x| x.text == c.text && x.used == c.used) {
+        if i < at {
+            return false;
+        }
+        v.remove(i);
+    }
+    v.insert(at.min(v.len()), c);
+    true
+}
+
+fn raw(svc: &mut Services, units: &[Uc], reading: &str, clauses: &[Clause], edited: bool) -> Vec<Cand> {
+    let cfg = svc.cfg;
+    let data = svc.data;
+    let n = units.len();
+    let left = svc.left;
+    let right = svc.right;
+    #[allow(unused_mut)]
+    let mut top = surfaces(clauses);
+    let first = clauses.first().map(|c| (c.surface.clone(), c.reading.chars().count())).unwrap_or_default();
+    let learned = if cfg.hide_learned { Vec::new() } else { svc.hist.get(reading).to_vec() };
+    // 読み切れない英字で終わる時 (今日はm) は、そこまでの文節から選ぶ
+    let cut = reading.chars().last().map(|c| c.is_ascii_alphabetic()).unwrap_or(false);
+    let latin = match svc.engine.as_deref_mut() {
+        Some(e) if cfg.latin => latin_hit(e, svc.typed.as_ref(), reading),
+        _ => None,
+    };
+    let whole = edited || latin.is_some() || clauses.len() <= 1 || (n <= WHOLE_LEN && !cut) || !learned.is_empty() || svc.hist.top_ranked(reading).is_some();
+
+    // 前に選んだ表記・順位を上げた表記から始める
+    let mut v: Vec<Cand> = Vec::new();
+    if whole && clauses.len() > 1 {
+        if let Some(s) = svc.hist.top_ranked(reading) {
+            push(&mut v, Cand::plain(s).used(n));
+        }
+        if cfg.learn {
+            if let Some(s) = learned.first() {
+                push(&mut v, Cand::plain(s.clone()).used(n));
+            }
+        }
+    }
+    let mut firsts: Vec<Cand> = Vec::new();
+    let mut words: Vec<Cand> = Vec::new();
+    if let Some(e) = svc.engine.as_deref_mut() {
+        if !right.is_empty() {
+            e.set_right_ctx(right);
+        }
+        // エンジンの打ち間違いの直しは、この一覧を作る時だけ入れる。ライブ変換・最初の変換・文節の区切りには入れない。
+        // 直した読みで区切ると、文節の読みと打った読みがずれて表示が崩れるため。
+        // エンジンは直した語を印なしで普通の結果に混ぜて返すので、直しを切った結果と入れた結果を比べ、
+        // 入れた時にだけ出た語を直しとみなす
+        prime(e, cfg, svc.table, svc.typed.as_ref(), reading, false);
+        #[allow(unused_mut)]
+        let mut res = e.convert(left, reading, 40);
+        let sugg = e.last_suggest();
+        let paths = if whole { Vec::new() } else { e.last_paths(10) };
+        for p in &paths {
+            let Some(c) = path_phrases(reading, p).into_iter().next() else { continue };
+            push(&mut firsts, Cand::plain(c.surface.clone()).used(c.reading.chars().count()));
+        }
+        firsts.retain(|c| c.used < n);
+        firsts.truncate(FIRSTS);
+        // 上位の経路が同じ先頭の文節ばかりの時は、その文節だけを変換した候補で埋める
+        if !whole {
+            for s in e.convert(left, &clauses[0].reading, FIRSTS + 3) {
+                if firsts.len() < FIRSTS && s != clauses[0].reading {
+                    push(&mut firsts, Cand::plain(s).used(first.1));
+                }
+            }
+        }
+        #[cfg(test)]
+        if let Some(x) = EXT_CANDS.with(|m| m.borrow().get(reading).cloned()) {
+            if let Some(t) = x.first() {
+                top = t.clone();
+            }
+            res = x;
+        }
+        push(&mut v, Cand::plain(top.clone()).used(n));
+        for s in &learned {
+            push(&mut v, Cand::plain(s.clone()).used(n));
+        }
+        // 3字までの短い読みは隣のキーの打ち直しが別の普通の語になりやすく (ふね→増え・かっこ→過去)、
+        // 的外れな直しばかりになったので出さない。出すのも2個まで
+        let fixes: Vec<String> = if cfg.typo && cfg.typo_fix >= 1 && n > 3 && n <= 24 {
+            e.set_typo(true, 0.0);
+            prime(e, cfg, svc.table, svc.typed.as_ref(), reading, true);
+            if !right.is_empty() {
+                e.set_right_ctx(right);
+            }
+            let with = e.convert(left, reading, 12);
+            let spans = e.typo_spans();
+            e.set_typo(false, 0.0);
+            if typo_spans_are_words(data, svc.user, e, reading, &spans) {
+                Vec::new()
+            } else {
+                with.into_iter().filter(|s| !res.contains(s)).take(2).collect()
+            }
+        } else {
+            Vec::new()
+        };
+        let top_fixed = sugg.iter().any(|(k, _)| *k == Suggest::TypoTop);
+        // 1語なら同音語を全部、文なら上位だけ (その後ろに、先頭の一部の語が並ぶ)
+        let max = match (whole, clauses.len()) {
+            (true, 1) => 40,
+            (true, _) => 14,
+            _ => 8,
+        };
+        for (i, s) in res.into_iter().take(max).enumerate() {
+            // 1位にした打ち間違いの直しには印を付ける (打ったままの形は2位に残る)
+            let c = if i == 0 && top_fixed { Cand::with(s, "もしかして") } else { Cand::plain(s) };
+            push(&mut v, c.used(n));
+        }
+        drop_mixed_junk(&mut v);
+        // 提案の口に出たものを候補に戻す (日付・住所は自前で出すので入れない)
+        for (k, s) in sugg {
+            match k {
+                Suggest::Typo => {
+                    let at = v.len().min(2);
+                    if !v.iter().any(|c| c.text == s) {
+                        v.insert(at, Cand::with(s, "もしかして").used(n));
+                    }
+                }
+                Suggest::English => push(&mut v, Cand::with(s, "英語").used(n)),
+                Suggest::Symbol if cfg.show_emoji || cfg.show_kaomoji => push(&mut v, Cand::plain(s).used(n)),
+                _ => {}
+            }
+        }
+        // 英字の打ち分け: 打ったキーが辞書の英字の語に当たる時は2番目に (shunti IMEと同じ)
+        if let Some(h) = latin {
+            // 下の方にあっても引き上げる (OpenAI がエンジンの英字の候補として5番目に出ていた)
+            let at = if latin_exact(svc.typed.as_ref(), &h) { 0 } else { 1 };
+            v.retain(|c| c.text != h);
+            v.insert(v.len().min(at), Cand::plain(h).used(n));
+        }
+        // 直した語は3番目あたりに入れる (先頭は打ったままの形のまま)
+        let mut at = v.len().min(3);
+        for s in fixes {
+            if !v.iter().any(|c| c.text == s) {
+                v.insert(at, Cand::with(s, "もしかして").used(n));
+                at += 1;
+            }
+        }
+        // 読みの先頭の一部の語 (長い順)。先頭の文節の長さは、語をつないだ形も出す
+        let chars: Vec<char> = reading.chars().collect();
+        for m in (1..n.min(PREFIX_LEN + 1)).rev() {
+            let r: String = chars[..m].iter().collect();
+            let want = if m <= 3 { 24 } else { 12 };
+            let all = e.convert(left, &r, want);
+            if m == first.1 {
+                for s in all.iter().take(8) {
+                    push(&mut words, Cand::plain(s.clone()).used(m));
+                }
+            }
+            for p in e.last_paths(want) {
+                if let [(_, w)] = p.words.as_slice() {
+                    push(&mut words, Cand::plain(String::from_utf16_lossy(w)).used(m));
+                }
+            }
+        }
+    } else {
+        push(&mut v, Cand::plain(top.clone()).used(n));
+    }
+    // 先頭の候補が絵文字なら、最初の文字の候補の後ろへ下げる
+    if cfg.demote_emoji && v.len() > 1 && symbolic(&v[0].text) && !symbolic(reading) && !learned.contains(&v[0].text) {
+        if let Some(i) = v.iter().position(|c| !symbolic(&c.text)) {
+            let c = v.remove(i);
+            v.insert(0, c);
+        }
+    }
+    // 1番目の候補のすぐ後ろ: 計算の答え・住所・単位・絵文字
+    let mut near: Vec<Cand> = Vec::new();
+    if cfg.show_calc {
+        if let Some(r) = calc::evaluate(reading) {
+            near.push(Cand::with(r.clone(), "計算"));
+            near.push(Cand::with(format!("{}={}", text::half_width(reading).trim_end_matches('='), r), "式と答え"));
+        }
+    }
+    if cfg.show_postal && is_postal_reading(reading) {
+        let digits: String = text::half_width(reading).chars().filter(|c| *c != '-').collect();
+        near.extend(data.postal(&digits).into_iter().map(|a| Cand::with(a, "郵便番号")));
+    }
+    if cfg.show_numbers {
+        near.extend(crate::extras::unit_candidates(reading).into_iter().map(|s| Cand::with(s, "単位")));
+    }
+    if cfg.show_emoji {
+        if let Some(es) = data.emoji.get(reading) {
+            near.extend(es.iter().map(|s| Cand::with(s.clone(), "絵文字")));
+        }
+    }
+    let mut at = 1;
+    for c in near {
+        if raise(&mut v, at, c.used(n)) {
+            at += 1;
+        }
+    }
+    if cfg.show_genre {
+        if let Some(ws) = data.genre.get(reading) {
+            // 本家2.797と同じく、読み全体がジャンル辞書の語と一致したら、その語を注釈つきで1番目から並べる
+            // (ほうそうし→方相氏、あみ→Amy。普通の変換で1番目に出た語でも注釈を付けて上に置く)。ライブ変換には混ぜない
+            let mut words: Vec<Cand> = Vec::new();
+            for w in ws {
+                let note = if w.hint.is_empty() { w.genre.to_string() } else { format!("{}・{}", w.genre, w.hint) };
+                push(&mut words, Cand::with(w.surface.clone(), note).used(n));
+            }
+            v.retain(|c| !words.iter().any(|w| c.text == w.text && c.used == n));
+            words.append(&mut v);
+            v = words;
+        }
+    }
+    // 先頭の文節の候補は、いま見えている物を1番目に、ほかは長い順
+    if !whole {
+        firsts.sort_by_key(|c| std::cmp::Reverse(c.used));
+        raise(&mut firsts, 0, Cand::plain(first.0.clone()).used(first.1));
+        firsts.append(&mut v);
+        v = firsts;
+    }
+    if cfg.show_variants {
+        // Mac版と同じく、元の候補のすぐ後ろに入れる (上から9個の候補について)
+        let mut i = 0;
+        let mut seen = 0;
+        while i < v.len() && seen < 9 {
+            seen += 1;
+            let used = v[i].used;
+            let forms: Vec<String> = data
+                .variant_forms(&v[i].text)
+                .into_iter()
+                .filter(|s| !v.iter().any(|c| &c.text == s && c.used == used))
+                .collect();
+            for s in forms {
+                i += 1;
+                v.insert(i, Cand::with(s, VARIANT_NOTE).used(used));
+            }
+            i += 1;
+        }
+    }
+    if cfg.show_dates {
+        // 時刻は5番目に1つ。ほかの書き方は変換の後ろに置く
+        let mut times = crate::extras::time_candidates(reading).into_iter().map(|s| Cand::with(s, "時刻").used(n));
+        if let Some(c) = times.next() {
+            raise(&mut v, 4, c);
+        }
+        for c in times {
+            push(&mut v, c);
+        }
+        for s in crate::extras::era_first_year(reading).into_iter().chain(crate::extras::era_year(reading)) {
+            push(&mut v, Cand::with(s, "日付").used(n));
+        }
+    }
+    if cfg.show_numbers {
+        let (front, rest) = calc::number_forms_split(reading);
+        // 打ったままの数字の前に、漢数字・大字などが並ぶ (本家と同じ)
+        for (i, s) in front.into_iter().enumerate() {
+            raise(&mut v, i, Cand::with(s, "数字表記").used(n));
+        }
+        for s in rest {
+            push(&mut v, Cand::with(s, "数字表記").used(n));
+        }
+    }
+    // 日付・英字・顔文字は一覧の前に出し、その後ろに文字種の形が続く
+    let mut front: Vec<Cand> = Vec::new();
+    if cfg.show_dates {
+        for s in crate::dates::relative_candidates(reading) {
+            push(&mut front, Cand::with(s, "日付").used(n));
+        }
+    }
+    if cfg.show_letters {
+        if let Some(ls) = data.letters.get(reading) {
+            // 本家はギリシャ文字だけが前に出る。英字は1番目の候補の後ろに置く
+            let (greek, latin): (Vec<_>, Vec<_>) = ls.iter().partition(|s| s.chars().all(|c| ('Α'..='ω').contains(&c)));
+            for s in greek {
+                push(&mut front, Cand::with(s.clone(), letter_note(s)).used(n));
+            }
+            for (i, s) in latin.into_iter().enumerate() {
+                raise(&mut v, 1 + i, Cand::with(s.clone(), letter_note(s)).used(n));
+            }
+        }
+    }
+    if cfg.show_kaomoji {
+        if let Some(ks) = data.kaomoji.get(reading) {
+            for s in ks {
+                push(&mut front, Cand::with(s.clone(), "顔文字").used(n));
+            }
+        }
+    }
+    if !front.is_empty() {
+        for c in select::forms(units) {
+            push(&mut front, c);
+        }
+        // 前に出た形は、後ろの一覧からは外さない (本家と同じく、普通の変換は形の後ろにそのまま並ぶ)
+        front.append(&mut v);
+        v = front;
+    }
+    // 打ち間違いの直し (Mac版の「もしかして」): ユーザ辞書と学習した語から、読みが1字違いの物
+    if cfg.typo {
+        let mut targets = vec![(reading.to_string(), n)];
+        if !whole {
+            targets.push((clauses[0].reading.clone(), first.1));
+        }
+        for (rd, used) in targets {
+            let mut typo: Vec<String> = Vec::new();
+            for w in svc.user {
+                if w.reading != rd && !w.reading.starts_with(rd.as_str()) && crate::extras::within_one(&w.reading, &rd) && !typo.contains(&w.surface) {
+                    typo.push(w.surface.clone());
+                }
+            }
+            for s in svc.hist.near(&rd) {
+                if !typo.contains(&s) {
+                    typo.push(s);
+                }
+            }
+            for s in typo {
+                if !v.iter().any(|c| c.text == s) {
+                    v.push(Cand::with(s, "もしかして").used(used));
+                }
+            }
+        }
+    }
+    for (s, note) in [(text::to_katakana(reading), "カタカナ"), (text::to_hiragana(reading), "ひらがな")] {
+        push(&mut v, Cand::with(s, note).used(n));
+    }
+    // 英語・シソーラスの候補 (設定でオンの時)
+    if cfg.show_english {
+        for w in data.english(&top).into_iter().chain(data.english(reading)).take(4) {
+            push(&mut v, Cand::with(w, ENGLISH_NOTE).used(n));
+        }
+    }
+    if cfg.show_synonyms {
+        for w in data.synonyms(&top).into_iter().take(6) {
+            push(&mut v, Cand::with(w, THESAURUS_NOTE).used(n));
+        }
+    }
+    // 変体仮名と、長い読みをそのままカタカナにしただけの物は除く
+    words.retain(|c| {
+        !c.text.chars().any(|c| ('\u{1b000}'..='\u{1b16f}').contains(&c))
+            && (c.used < 4 || c.text != text::to_katakana(&reading.chars().take(c.used).collect::<String>()))
+    });
+    for c in words {
+        push(&mut v, c);
+    }
+    v
+}

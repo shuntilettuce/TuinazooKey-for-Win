@@ -244,10 +244,12 @@ pub fn zenz_path() -> PathBuf {
     bundle_dir("assets").join("zenz").join("ggml-model-Q5_K_M.gguf")
 }
 
+/// zenz のスレッド数。計算の節目ごとに全部のスレッドがそろうのを待つので、ほかのアプリとコアを
+/// 取り合うと急に遅くなる。論理コアの半分までにする
 fn zenz_threads() -> i32 {
     std::thread::available_parallelism()
-        .map(|n| n.get())
-        .unwrap_or(4)
+        .map(|n| n.get() / 2)
+        .unwrap_or(2)
         .clamp(1, 8) as i32
 }
 
@@ -286,6 +288,20 @@ pub fn with_zenz<R>(enabled: bool, f: impl FnOnce(Option<&mut Zenz>) -> R) -> R 
             }
         }
     }
+}
+
+/// キーの返事の中で zenz を使う。ほかの仕事が使っていて空かない時は、待ち続けずに None を渡す。
+pub fn with_zenz_soon<R>(enabled: bool, f: impl FnOnce(Option<&mut Zenz>) -> R) -> R {
+    const WAIT_MS: u128 = 300;
+    let t = std::time::Instant::now();
+    while enabled && matches!(ZENZ.try_lock(), Err(std::sync::TryLockError::WouldBlock)) {
+        if t.elapsed().as_millis() > WAIT_MS {
+            log("zenz: busy, engine only");
+            return f(None);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    with_zenz(enabled, f)
 }
 
 pub fn unload_zenz() {
@@ -359,12 +375,19 @@ pub fn save_user_words(words: &[UserWord]) {
     reload_words();
 }
 
+/// 履歴学習の設定 (学習する・停止・無視)。
+fn learning() -> tzk_core::preset::Learn {
+    tzk_core::preset::Learn::from_value(crate::settings::get("learning").as_deref())
+}
+
 pub fn config() -> Config {
     use crate::settings::{bool_of, int_of};
     let mut c = Config::default();
     c.live = bool_of("live", true);
     c.live_stable = bool_of("live_stable", true);
-    c.learn = bool_of("learning", true);
+    let learn = learning();
+    c.learn = learn == tzk_core::preset::Learn::On;
+    c.hide_learned = learn == tzk_core::preset::Learn::Ignore;
     c.predict = bool_of("prediction", true);
     c.punct = int_of("punct", if bool_of("punct_comma", false) { 1 } else { 0 }) as u8;
     c.atok_keys = bool_of("atok_keys", false);
@@ -522,16 +545,14 @@ pub fn apply_preset(p: &tzk_core::preset::Preset) {
         set("kana_input", "");
     }
     set("live", b(p.live));
-    set("learning", b(p.learn));
+    set("live_stable", b(p.stable));
+    set("learning", p.learn.value());
     set("typo", b(p.typo));
     set("show_emoji", b(p.emoji));
     set("show_kaomoji", b(p.emoji));
-    set("prediction", b(p.predict));
     set("atok_keys", b(p.atok_keys));
     set("dvorak", b(p.dvorak));
-    if let Some(pc) = p.punct_commit {
-        set("punct_commit", b(pc));
-    }
+    set("punct_commit", b(p.punct_commit));
     set("preset", p.id);
 }
 
@@ -542,10 +563,11 @@ pub fn current_preset() -> Option<&'static tzk_core::preset::Preset> {
     let cur = tzk_core::preset::Current {
         table: &table,
         live: bool_of("live", true),
-        learn: bool_of("learning", true),
+        stable: bool_of("live_stable", true),
+        learn: learning(),
+        punct_commit: bool_of("punct_commit", false),
         typo: bool_of("typo", true),
         emoji: bool_of("show_emoji", true),
-        predict: bool_of("prediction", true),
         atok_keys: bool_of("atok_keys", false),
         dvorak: bool_of("dvorak", false),
     };

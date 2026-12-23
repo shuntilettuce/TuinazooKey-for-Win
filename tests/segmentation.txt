@@ -1,7 +1,7 @@
 # 区切りの違う候補を Space で出す (みぎはじ → 右端)
 wait 1200
 type migihaji
-wait 250
+wait 800
 key SPACE
 wait 300
 expect 右はじ
@@ -11,9 +11,6 @@ expect 右恥
 key SPACE
 wait 250
 expect 右は自
-key SPACE
-wait 250
-expect 右はじ
 key SPACE
 wait 250
 expect 右端

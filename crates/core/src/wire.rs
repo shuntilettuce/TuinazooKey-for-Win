@@ -6,7 +6,7 @@
 use crate::compose::{Cand, CandKind, CandView, Key, Mods, Span, SpanKind, View};
 
 /// やりとりの版。DLLと本体で違えば、DLLは自分の中で変換する (古い本体が残っていても壊れない)。
-pub const PROTO: u32 = 4;
+pub const PROTO: u32 = 5;
 
 #[derive(Default)]
 pub struct Writer(pub Vec<u8>);
@@ -198,7 +198,7 @@ impl<'a> Reader<'a> {
         for _ in 0..n {
             children.push(self.cand()?);
         }
-        Some(Cand { text, note, learned, rank, kind, children })
+        Some(Cand { text, note, learned, rank, kind, children, used: 0 })
     }
     pub fn view(&mut self) -> Option<View> {
         let text = self.str()?;
@@ -263,6 +263,7 @@ pub mod req {
     pub const RECONVERT: u8 = 4;
     pub const RESET: u8 = 5;
     pub const INSERT_TEXT: u8 = 6;
+    pub const REFINE: u8 = 7;
 }
 
 /// 本体の返事: 操作の後のComposerの様子。
@@ -274,15 +275,17 @@ pub struct State {
     pub last_reading: String,
     pub empty: bool,
     pub converting: bool,
+    /// zenz の選び直し: 0 = 無し、1 = 頼みたい/待ち、2 = 終わった
+    pub refine: u8,
     pub view: View,
 }
 
 impl State {
     pub fn write(&self, w: &mut Writer) {
-        w.bool(self.ret).opt_str(self.commit.as_deref()).str(&self.last_reading).bool(self.empty).bool(self.converting).view(&self.view);
+        w.bool(self.ret).opt_str(self.commit.as_deref()).str(&self.last_reading).bool(self.empty).bool(self.converting).u8(self.refine).view(&self.view);
     }
     pub fn read(r: &mut Reader) -> Option<State> {
-        Some(State { ret: r.bool()?, commit: r.opt_str()?, last_reading: r.str()?, empty: r.bool()?, converting: r.bool()?, view: r.view()? })
+        Some(State { ret: r.bool()?, commit: r.opt_str()?, last_reading: r.str()?, empty: r.bool()?, converting: r.bool()?, refine: r.u8()?, view: r.view()? })
     }
 }
 
@@ -296,14 +299,14 @@ mod tests {
             text: "今日は".into(),
             spans: vec![Span { start: 0, len: 2, kind: SpanKind::Focus }],
             caret: 3,
-            cands: Some(CandView { items: vec![Cand { text: "今日".into(), note: "学習".into(), learned: true, rank: -1, kind: CandKind::Normal, children: Vec::new() }], sel: 0, top: 0, page_size: 9, title: "t".into(), foot: "f".into(), grouped: false }),
+            cands: Some(CandView { items: vec![Cand { text: "今日".into(), note: "学習".into(), learned: true, rank: -1, kind: CandKind::Normal, children: Vec::new(), used: 0 }], sel: 0, top: 0, page_size: 9, title: "t".into(), foot: "f".into(), grouped: false }),
             anchor: 1,
             reading: "きょうは".into(),
             romaji: "kyouha".into(),
             strokes: 6,
             fix: Some(crate::compose::Fix { typed: "きょうわ".into(), marks: vec![(3, 4)], was: "今日わ".into(), now: "今日は".into(), keys: "kyouwa".into(), key_marks: vec![(4, 5)], fixed_keys: "kyouha".into(), fixed_key_marks: vec![(4, 5)] }),
         };
-        let s = State { ret: true, commit: Some("確定".into()), last_reading: "かくてい".into(), empty: false, converting: true, view: v };
+        let s = State { ret: true, commit: Some("確定".into()), last_reading: "かくてい".into(), empty: false, converting: true, refine: 2, view: v };
         let mut w = Writer::default();
         s.write(&mut w);
         w.key(Key::F(7)).key(Key::Char('あ')).mods(Mods { shift: true, ctrl: false });

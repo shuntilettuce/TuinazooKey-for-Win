@@ -150,7 +150,7 @@ impl Session {
         let user = shared::user_words_cached();
         shared::with_engine(|engine| {
             shared::with_zenz(cfg.zenz && engine.is_some(), |zenz| {
-                let mut svc = Services { engine, data, hist: &mut hist, table: &table, cfg: &cfg, user: &user, left, right, typed: None, zenz };
+                let mut svc = Services { engine, data, hist: &mut hist, table: &table, cfg: &cfg, user: &user, left, right, typed: None, zenz, zenz_defer: false };
                 f(local, &mut svc)
             })
         })
@@ -162,6 +162,16 @@ impl Session {
         if self.remote_on() {
             let mut w = Writer::default();
             w.u8(req::KEY).key(key).mods(m).str(left).str(right);
+            // 字のほかのキー (スペース・矢印など) は、打っていた文への操作。本体を失って文を確定した後の
+            // 新しい入力には渡さない (確定した文の後ろに空白が入るため)
+            let acts = !matches!(key, Key::Char(_)) && !self.is_empty();
+            if acts {
+                if let Some(r) = self.ask(w) {
+                    return r;
+                }
+                self.connect();
+                return true;
+            }
             if let Some(r) = self.ask_retry(w) {
                 return r;
             }
@@ -202,6 +212,47 @@ impl Session {
             w.u8(req::RESET);
             let _ = self.ask(w);
             self.cache.commit = None;
+        }
+    }
+
+    /// 直前の本体の返事が、止まったら zenz に選び直させる物か (取り出して消す)。
+    pub fn take_refine_wanted(&mut self) -> bool {
+        if self.remote_on() && self.cache.refine == 1 {
+            self.cache.refine = 0;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// 本体に zenz の選び直しを頼む。待てなくてもこのプロセスでは変換し直さない。
+    pub fn refine(&mut self, left: &str, right: &str) -> Option<u8> {
+        let left = &shared::with_profile(left);
+        let c = self.remote.as_ref()?;
+        let mut w = Writer::default();
+        w.u8(req::REFINE).str(left).str(right);
+        let got = c.call(&w.0, CALL_MS).and_then(|b| State::read(&mut Reader::new(&b)));
+        match got {
+            Some(s) => {
+                let refine = s.refine;
+                let prev = self.cache.commit.take();
+                self.cache = s;
+                if let Some(p) = prev {
+                    self.cache.commit = Some(p + self.cache.commit.as_deref().unwrap_or(""));
+                }
+                Some(refine)
+            }
+            None => {
+                shared::log("session: refine lost host");
+                let text = self.cache.view.text.clone();
+                if !text.is_empty() {
+                    self.frozen = Some(text);
+                }
+                self.remote = None;
+                self.cache = State::default();
+                self.last_try = None;
+                None
+            }
         }
     }
 

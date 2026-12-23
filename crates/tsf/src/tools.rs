@@ -74,7 +74,7 @@ impl ToolList {
         let mut v: Vec<Cand> = Vec::new();
         let mut add = |t: String, note: &str| {
             if !t.is_empty() && t != text && !v.iter().any(|c| c.text == t) {
-                v.push(Cand { text: t, note: note.into(), learned: false, rank: 0, kind: CandKind::Normal, children: Vec::new() });
+                v.push(Cand { text: t, note: note.into(), learned: false, rank: 0, kind: CandKind::Normal, children: Vec::new(), used: 0 });
             }
         };
         let trimmed = text.trim();
@@ -129,7 +129,7 @@ impl ToolList {
 
     /// 文を選んでいない時: 道具のウィンドウの一覧。
     pub fn launcher() -> ToolList {
-        let items = LAUNCH.iter().map(|(name, note)| Cand { text: name.to_string(), note: note.to_string(), learned: false, rank: 0, kind: CandKind::Normal, children: Vec::new() }).collect();
+        let items = LAUNCH.iter().map(|(name, note)| Cand { text: name.to_string(), note: note.to_string(), learned: false, rank: 0, kind: CandKind::Normal, children: Vec::new(), used: 0 }).collect();
         ToolList { items, sel: 0, title: "道具（文を選ぶと加工の一覧）".into(), launcher: true }
     }
 
@@ -137,7 +137,7 @@ impl ToolList {
         let items = self
             .items
             .iter()
-            .map(|c| Cand { text: c.text.replace('\n', " ⏎ ").chars().take(40).collect(), note: c.note.clone(), learned: false, rank: 0, kind: CandKind::Normal, children: Vec::new() })
+            .map(|c| Cand { text: c.text.replace('\n', " ⏎ ").chars().take(40).collect(), note: c.note.clone(), learned: false, rank: 0, kind: CandKind::Normal, children: Vec::new(), used: 0 })
             .collect();
         CandView { items, sel: self.sel, top: self.sel / 9 * 9, page_size: 9, title: self.title.clone(), foot: String::new(), grouped: false }
     }

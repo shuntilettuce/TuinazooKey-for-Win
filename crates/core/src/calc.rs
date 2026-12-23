@@ -216,31 +216,65 @@ fn roman(n: u64) -> Option<String> {
     Some(s)
 }
 
-/// 数字だけの読み (`12345`) の書き方の候補。
-pub fn number_forms(reading: &str) -> Vec<String> {
-    let half = crate::text::half_width(reading);
-    if half.is_empty() || half.len() > 16 || !half.chars().all(|c| c.is_ascii_digit()) {
-        return Vec::new();
+/// 英字で書いたローマ数字 (X・XII)。
+fn roman_letters(mut n: u64) -> Option<String> {
+    if n == 0 || n >= 4000 {
+        return None;
     }
-    let Ok(n) = half.parse::<u64>() else { return Vec::new() };
-    let mut out = vec![half.clone(), crate::text::full_width(&half)];
-    if n >= 1000 {
-        out.push(group3(n));
-    }
-    out.push(half.chars().map(|c| KANJI_DIGITS[c as usize - '0' as usize]).collect());
-    out.push(kanji_number(n, &KANJI_DIGITS, ['十', '百', '千'], ["万", "億", "兆", "京"]));
-    out.push(kanji_number(n, &DAIJI, ['拾', '百', '阡'], ["萬", "億", "兆", "京"]));
-    if let Some(r) = roman(n) {
-        out.push(r);
-    }
-    if (1..=20).contains(&n) {
-        if let Some(c) = char::from_u32(0x2460 + n as u32 - 1) {
-            out.push(c.to_string());
+    let mut s = String::new();
+    for (v, r) in [
+        (1000, "M"), (900, "CM"), (500, "D"), (400, "CD"), (100, "C"), (90, "XC"), (50, "L"), (40, "XL"), (10, "X"), (9, "IX"), (5, "V"),
+        (4, "IV"), (1, "I"),
+    ] {
+        while n >= v {
+            s.push_str(r);
+            n -= v;
         }
     }
+    Some(s)
+}
+
+/// 数字だけの読み (`12345`) の書き方。打ったままの数字の前に並べる物 (本家2.797と同じ並び) と、後ろに足す物。
+pub fn number_forms_split(reading: &str) -> (Vec<String>, Vec<String>) {
+    let half = crate::text::half_width(reading);
+    if half.is_empty() || half.len() > 16 || !half.chars().all(|c| c.is_ascii_digit()) {
+        return Default::default();
+    }
+    let Ok(n) = half.parse::<u64>() else { return Default::default() };
+    let each = |d: &[char; 10], zero: char| -> String {
+        half.chars().map(|c| if c == '0' { zero } else { d[c as usize - '0' as usize] }).collect()
+    };
+    let mut front = Vec::new();
+    // 0で始まる数 (007・番号) は量ではないので、1字ずつの形だけ
+    if !half.starts_with('0') {
+        front.push(kanji_number(n, &KANJI_DIGITS, ['十', '百', '千'], ["万", "億", "兆", "京"]));
+        front.push(kanji_number(n, &DAIJI, ['拾', '佰', '仟'], ["萬", "億", "兆", "京"]));
+    }
+    front.push(each(&KANJI_DIGITS, '零'));
+    front.push(each(&DAIJI, '零'));
+    if (1..=20).contains(&n) && !half.starts_with('0') {
+        front.extend(char::from_u32(0x2460 + n as u32 - 1).map(|c| c.to_string()));
+    }
+    if !half.starts_with('0') {
+        front.extend(roman_letters(n));
+    }
+    let mut rest = vec![half.clone(), crate::text::full_width(&half)];
+    if n >= 1000 && !half.starts_with('0') {
+        rest.push(group3(n));
+    }
+    rest.push(each(&KANJI_DIGITS, '〇'));
+    rest.extend(roman(n));
     let mut seen = std::collections::HashSet::new();
-    out.retain(|s| seen.insert(s.clone()));
-    out
+    front.retain(|s| seen.insert(s.clone()));
+    rest.retain(|s| seen.insert(s.clone()));
+    (front, rest)
+}
+
+/// 数字だけの読みの書き方の全部。
+pub fn number_forms(reading: &str) -> Vec<String> {
+    let (mut v, rest) = number_forms_split(reading);
+    v.extend(rest);
+    v
 }
 
 #[cfg(test)]
@@ -272,5 +306,11 @@ mod tests {
         assert!(f.contains(&"Ⅳ".to_string()));
         assert!(f.contains(&"④".to_string()));
         assert!(number_forms("12a").is_empty());
+        // 本家2.797の並び
+        let head = |s: &str| number_forms_split(s).0.join(" ");
+        assert_eq!(head("10"), "十 壱拾 一零 壱零 ⑩ X");
+        assert_eq!(head("100"), "百 壱佰 一零零 壱零零 C");
+        assert_eq!(head("1000"), "千 壱仟 一零零零 壱零零零 M");
+        assert_eq!(head("1000001"), "百万一 壱佰萬壱 一零零零零零一 壱零零零零零壱");
     }
 }

@@ -403,6 +403,12 @@ impl Table {
         !self.windows
     }
 
+    /// 試験用: 初期設定の表を、本家の記録とそのまま比べられる形で返す。
+    #[cfg(test)]
+    pub fn mac_default_exact() -> Table {
+        Table { windows: false, ..Table::mac_default() }
+    }
+
     /// もとの表に同じ綴りがあるか (入門パックを重ねる時だけ見る)。
     pub fn has_base_key(&self, key: &str) -> bool {
         self.base_keys.contains(key)
@@ -688,20 +694,20 @@ impl Romaji {
     pub fn push_styled(&mut self, t: &Table, c: char, punct: u8) {
         self.win = t.windows;
         self.keys.push(c);
-        if !t.windows {
-            if self.latin && c.is_ascii_lowercase() {
-                self.flush_pending_to_units();
-                let keys = self.keys.chars().count();
-                self.units.push(Unit { ch: c, keys_end: keys, frozen: true, seg: NO_SEG, raw: true });
-                return;
-            }
-            self.latin = c.is_ascii_uppercase();
+        // Shift+英字の後の小文字は、英字のまま入れる (iPhone)
+        if self.latin && c.is_ascii_lowercase() {
+            self.flush_pending_to_units();
+            let keys = self.keys.chars().count();
+            self.units.push(Unit { ch: c, keys_end: keys, frozen: true, seg: NO_SEG, raw: true });
+            return;
         }
+        self.latin = c.is_ascii_uppercase();
         self.feed(t, intended(c, punct));
     }
 
     /// 表を使わず、その字をそのまま読みに置く (Shift+英字の大文字など)。
     pub fn push_literal(&mut self, c: char) {
+        self.latin = c.is_ascii_uppercase();
         if self.ghost {
             self.ghost = false;
             self.pending.pop();
@@ -754,11 +760,32 @@ impl Romaji {
         self.flush_pending_to_units();
     }
 
+    /// 打ちかけのキーを読みに入れる。カーソルを動かす時・ひらがなやカタカナの形にする時。
+    /// 本家と同じ動きの表では、`n` も「ん」にせず英字のまま入れる。
+    pub fn freeze_pending(&mut self, t: &Table) {
+        if t.windows {
+            self.flush(t);
+            return;
+        }
+        if self.ghost {
+            self.ghost = false;
+            self.pending.pop();
+            self.pending_segs.pop();
+            self.pending_ends.pop();
+        }
+        self.flush_pending_to_units();
+    }
+
     /// 末尾を1つ消す。打ちかけのキーがあればそれを、無ければ読みの最後の字を。
     pub fn backspace(&mut self) {
         let last = self.pending.chars().last().map(|c| (c, false)).or_else(|| self.units.last().map(|u| (u.ch, u.raw)));
         if let Some((c, raw)) = last {
             self.latin = self.latin && (raw || c.is_ascii_uppercase());
+            // Windows向けの表では、英字を全部消したらローマ字に戻す (Shiftの押し間違いを消した後に英字のままにならない)
+            if self.win && c.is_ascii_uppercase() {
+                let n = self.units.len();
+                self.latin = self.latin && n >= 2 && self.units[n - 2].ch.is_ascii_alphabetic() && self.units[n - 2].frozen;
+            }
         }
         if self.ghost {
             self.ghost = false;

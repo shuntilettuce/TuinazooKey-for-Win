@@ -100,6 +100,7 @@ extern "C" {
         text: *mut u16,
         tcap: c_int,
     ) -> c_int;
+    fn kkc_last_paths_pos(e: *mut kkc_engine, pmax: c_int, lids: *mut i32, rids: *mut i32, wcap: c_int) -> c_int;
     fn kkc_last_segment_pos(e: *mut kkc_engine, lids: *mut i32, rids: *mut i32, cap: c_int) -> c_int;
     fn kkc_user_clear(e: *mut kkc_engine);
     fn kkc_user_add_like2(
@@ -198,11 +199,12 @@ pub struct Segment {
     pub surface_len: usize,
 }
 
-/// 上位の経路の1本 (語ごとの読みの終わりと表記)。
+/// 上位の経路の1本 (語ごとの読みの終わりと表記、品詞の左右ID)。
 #[derive(Debug, Clone)]
 pub struct Path16 {
     pub cost: f64,
     pub words: Vec<(usize, Vec<u16>)>,
+    pub pos: Vec<(i32, i32)>,
 }
 
 pub struct Engine {
@@ -459,18 +461,23 @@ impl Engine {
                 tcap as c_int,
             )
         };
+        let mut lids = vec![0i32; wcap];
+        let mut rids = vec![0i32; wcap];
+        unsafe { kkc_last_paths_pos(self.e, pmax as c_int, lids.as_mut_ptr(), rids.as_mut_ptr(), wcap as c_int) };
         let mut out = Vec::new();
         let mut wi = 0usize;
         let mut ti = 0usize;
         for p in 0..n.max(0) as usize {
             let mut words = Vec::new();
+            let from = wi;
             for _ in 0..counts[p] as usize {
                 let l = lens[wi] as usize;
                 words.push((ends[wi] as usize, text[ti..ti + l].to_vec()));
                 ti += l;
                 wi += 1;
             }
-            out.push(Path16 { cost: costs[p], words });
+            let pos = (from..wi).map(|k| (lids[k], rids[k])).collect();
+            out.push(Path16 { cost: costs[p], words, pos });
         }
         out
     }

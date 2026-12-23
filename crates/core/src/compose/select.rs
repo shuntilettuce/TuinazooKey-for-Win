@@ -1,0 +1,1237 @@
+//! 変換中の候補の選び方 (本家2.797と同じ動き)。
+//!
+//! 候補は文節ごとではなく1つの一覧に並べる。どの候補も「読みの先頭から何字ぶんか」(`Cand::used`) を持ち、
+//! 選んだ候補の後ろは変換した形で見せる。→や数字キーで選ぶとその分を決め、残りの読みの一覧へ進む。
+//! ←で決めた分に戻る。最後まで決めると打ちかけに戻る (文字は変わらない)。
+//!
+//! 1番目の候補で↑を押すと、一覧の上に文字種の形が1つずつ出る (ひらがな・カタカナ・半角カタカナ・全角英数・半角英数)。
+//! F6〜F10とCtrl+J・K・L・; も、この行を選ぶ動きになる。
+
+use super::*;
+
+/// 一覧の上に出てくる文字種の形の数。
+const FORMS: usize = 9;
+/// 上に出る順の番号 (下から数える)。
+const FORM_HIRA: usize = 1;
+const FORM_KATA: usize = 2;
+const FORM_HALF_KATA: usize = 3;
+/// 全角英数の 先頭だけ大文字・大文字・小文字
+const FORM_FULL_CAP: usize = 4;
+const FORM_FULL_UPPER: usize = 5;
+const FORM_FULL_LOWER: usize = 6;
+/// 半角英数の 先頭だけ大文字・大文字・小文字
+const FORM_HALF_CAP: usize = 7;
+const FORM_HALF_UPPER: usize = 8;
+const FORM_HALF_LOWER: usize = 9;
+
+/// 文字種のキー。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Form {
+    /// F6、Ctrl+J
+    Hira,
+    /// F7
+    Kata,
+    /// Ctrl+K (カタカナと半角カタカナを行き来する)
+    KataTurn,
+    /// F8
+    HalfKata,
+    /// Ctrl+L (小文字 → 大文字 → 先頭だけ大文字)
+    Full,
+    /// F9 (全角英数で確定する)
+    FullCommit,
+    /// F10、Ctrl+;、Ctrl+' (小文字 → 大文字 → 先頭だけ大文字)
+    Half,
+}
+
+/// キーの意味。Ctrl+字とATOK式の読み替えを済ませた形。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Op {
+    Char(char, bool),
+    Space(bool),
+    Enter,
+    Escape,
+    Backspace,
+    Delete,
+    Next,
+    Prev,
+    PageDown,
+    PageUp,
+    Left,
+    Right,
+    Shrink,
+    Extend,
+    /// Ctrl+A・Ctrl+E・Ctrl+B・Ctrl+F
+    Head,
+    Tail,
+    Back,
+    Forward,
+    Form(Form),
+    Forget,
+    Rank(i32),
+    Tab(bool),
+    Home,
+    End,
+    Other,
+}
+
+pub(super) fn op(key: Key, m: Mods, cfg: &Config) -> Op {
+    if m.ctrl {
+        return match key {
+            Key::Up if m.shift => Op::Rank(1),
+            Key::Down if m.shift => Op::Rank(-1),
+            Key::Backspace | Key::Delete => Op::Forget,
+            Key::Char(c) if !m.shift || !c.is_ascii_alphabetic() => match c.to_ascii_lowercase() {
+                'h' => Op::Backspace,
+                'd' => Op::Delete,
+                'm' => Op::Enter,
+                'n' => Op::Next,
+                'p' => Op::Prev,
+                'a' => Op::Head,
+                'e' => Op::Tail,
+                'b' => Op::Back,
+                'f' => Op::Forward,
+                'i' => Op::Shrink,
+                'o' => Op::Extend,
+                'j' => Op::Form(Form::Hira),
+                'k' => Op::Form(Form::KataTurn),
+                'l' => Op::Form(Form::Full),
+                ';' | ':' | '\'' => Op::Form(Form::Half),
+                _ => Op::Other,
+            },
+            _ => Op::Other,
+        };
+    }
+    match key {
+        Key::Char(c) => Op::Char(c, m.shift),
+        Key::Space => Op::Space(m.shift),
+        Key::Enter => Op::Enter,
+        Key::Escape => Op::Escape,
+        Key::Backspace => Op::Backspace,
+        Key::Delete => Op::Delete,
+        Key::Down => Op::Next,
+        Key::Up => Op::Prev,
+        Key::PageDown => Op::PageDown,
+        Key::PageUp => Op::PageUp,
+        Key::Left if m.shift != cfg.atok_keys => Op::Shrink,
+        Key::Right if m.shift != cfg.atok_keys => Op::Extend,
+        Key::Left => Op::Left,
+        Key::Right => Op::Right,
+        Key::Home => Op::Home,
+        Key::End => Op::End,
+        Key::Tab => Op::Tab(m.shift),
+        Key::F(6) => Op::Form(Form::Hira),
+        Key::F(7) => Op::Form(Form::Kata),
+        Key::F(8) => Op::Form(Form::HalfKata),
+        Key::F(9) => Op::Form(Form::FullCommit),
+        Key::F(10) => Op::Form(Form::Half),
+        Key::F(_) => Op::Other,
+    }
+}
+
+/// 候補の一覧と、選んでいる行。
+#[derive(Clone, Debug, Default)]
+pub(super) struct List {
+    pub items: Vec<Cand>,
+    pub sel: usize,
+    /// 候補ウィンドウに見えている先頭
+    pub top: usize,
+}
+
+/// 選び終えた文節。←で戻れるように、選んだ時の一覧ごと持つ。
+#[derive(Clone, Debug)]
+pub(super) struct Fixed {
+    pub text: String,
+    units: Vec<Uc>,
+    conv: Box<Conv>,
+    learn: Option<(String, String)>,
+}
+
+impl Fixed {
+    pub fn reading(&self) -> String {
+        self.units.iter().map(|u| u.ch).collect()
+    }
+}
+
+/// 候補を選んでいる間の状態。
+#[derive(Clone, Debug)]
+pub(super) struct Conv {
+    /// 読み (選び終えた文節の後ろ) の変換
+    clauses: Vec<Clause>,
+    /// clauses の切れ目を、選んだ候補の後ろを出すのに使えるか (区切りを動かした時は使えない)
+    aligned: bool,
+    /// 読みの字数
+    n: usize,
+    /// 区切りの位置 (動かした時・←で戻った時・打っている途中のカーソル)。無ければ読みの終わり
+    cursor: Option<usize>,
+    pub list: List,
+    /// 一覧の上に出した文字種の形の数
+    raised: usize,
+    /// 選んでいる候補の表記・読みの字数・注釈 (見出しやフォルダの行に乗った時は前のまま)
+    pub text: String,
+    pub used: usize,
+    note: String,
+    /// 選んだ候補の後ろの読みの変換 (候補の字数ごと)
+    rests: Vec<(usize, Vec<Clause>)>,
+    /// フォルダを開いている時の、閉じる前の一覧
+    folder: Option<List>,
+    /// シソーラスで潜る前の一覧。Escで1段ずつ戻る
+    dive: Vec<List>,
+    /// 予測の一覧 (Tab)
+    pub predict: bool,
+}
+
+impl Conv {
+    pub fn rest_text(&self) -> String {
+        self.rest().map(|r| surfaces(r)).unwrap_or_default()
+    }
+
+    fn rest(&self) -> Option<&Vec<Clause>> {
+        self.rests.iter().find(|(u, _)| *u == self.used).map(|(_, r)| r)
+    }
+
+    fn selected(&self) -> Option<&Cand> {
+        self.list.items.get(self.list.sel)
+    }
+
+    fn selected_kind(&self) -> CandKind {
+        self.selected().map(|c| c.kind).unwrap_or_default()
+    }
+
+    /// 選んでいる文字種の形の番号 (下から数える)。形の行でなければ0
+    fn form(&self) -> usize {
+        self.raised.saturating_sub(self.list.sel)
+    }
+
+    /// clauses の切れ目が used に合えば、その後ろの文節の番号。
+    fn clause_at(&self, used: usize) -> Option<usize> {
+        if !self.aligned {
+            return None;
+        }
+        let mut at = 0;
+        for (i, c) in self.clauses.iter().enumerate() {
+            if at == used {
+                return Some(i);
+            }
+            at += c.reading.chars().count();
+        }
+        None
+    }
+
+    /// 一覧の先頭の側に、文字種の形を k 番目 (下から数える) まで出して選ぶ。
+    fn raise_to(&mut self, k: usize, units: &[Uc]) {
+        let k = k.clamp(1, FORMS);
+        let kana = self.used.min(units.len());
+        let roman = self.cursor.unwrap_or(self.n).min(units.len());
+        while self.raised < k {
+            self.raised += 1;
+            let c = form_cand(self.raised, &units[..kana], &units[..roman]);
+            self.list.items.insert(0, c);
+        }
+        self.list.sel = self.raised - k;
+    }
+}
+
+/// 読みの字ごとに打ったキー (無ければ読みを半角にした形) をつないだ英字。
+pub(super) fn roman_of(units: &[Uc]) -> String {
+    let keys: String = units.iter().map(|u| u.keys.as_str()).collect();
+    if keys.is_empty() || !keys.is_ascii() {
+        let r: String = units.iter().map(|u| u.ch).collect();
+        return text::half_width(&r);
+    }
+    keys
+}
+
+/// 語の頭だけを大文字にする (be-ta → Be-Ta)。
+fn capitalize(s: &str) -> String {
+    let mut out = String::new();
+    let mut head = true;
+    for c in s.chars() {
+        if c.is_alphabetic() {
+            if head {
+                out.extend(c.to_uppercase());
+            } else {
+                out.extend(c.to_lowercase());
+            }
+            head = false;
+        } else {
+            out.push(c);
+            head = true;
+        }
+    }
+    out
+}
+
+/// 文字種の形の候補。k は下から数えた番号、kana・roman はかなの形・英数の形にする読み。
+fn form_cand(k: usize, kana: &[Uc], roman: &[Uc]) -> Cand {
+    let r: String = kana.iter().map(|u| u.ch).collect();
+    let l = roman_of(roman);
+    let (t, note, used) = match k {
+        FORM_HIRA => (text::to_hiragana(&r), "ひらがな", kana.len()),
+        FORM_KATA => (text::to_katakana(&r), "カタカナ", kana.len()),
+        FORM_HALF_KATA => (text::to_half_katakana(&r), "半角カタカナ", kana.len()),
+        FORM_FULL_CAP => (text::full_width(&capitalize(&l)), "全角英数", roman.len()),
+        FORM_FULL_UPPER => (text::full_width(&l.to_uppercase()), "全角英数", roman.len()),
+        FORM_FULL_LOWER => (text::full_width(&l.to_lowercase()), "全角英数", roman.len()),
+        FORM_HALF_CAP => (capitalize(&l), "半角英数", roman.len()),
+        FORM_HALF_UPPER => (l.to_uppercase(), "半角英数", roman.len()),
+        _ => (l.to_lowercase(), "半角英数", roman.len()),
+    };
+    Cand::with(t, note).used(used)
+}
+
+/// 日付・顔文字などの後ろに並べる、文字種の形の全部。
+pub(super) fn forms(units: &[Uc]) -> Vec<Cand> {
+    (1..=FORMS).rev().map(|k| form_cand(k, units, units)).collect()
+}
+
+/// 計算・住所・日付・数字の形・打ち間違いの直しは、その時かぎりのものなので学習しない
+const ONCE: [&str; 7] = ["計算", "式と答え", "郵便番号", "日付", "時刻", "数字表記", "もしかして"];
+
+impl Composer {
+    /// 変換の左の文脈 (確定済みの文と、選び終えた文節)。
+    pub(super) fn ctx_left(&self, left: &str) -> String {
+        let mut s = left.to_string();
+        s.push_str(&self.fixed_text());
+        s
+    }
+
+    pub(super) fn fixed_text(&self) -> String {
+        self.fixed.iter().map(|f| f.text.as_str()).collect()
+    }
+
+    pub(super) fn fixed_reading(&self) -> String {
+        self.fixed.iter().map(|f| f.reading()).collect()
+    }
+
+    /// 選び終えた文節の後ろの読み (打ったキーつき)。
+    fn units(&self) -> Vec<Uc> {
+        let ks: Vec<char> = self.head.keys.chars().collect();
+        let mut at = 0;
+        let mut out = Vec::with_capacity(self.head.units.len() + self.tail.len());
+        for u in &self.head.units {
+            let end = u.keys_end.clamp(at, ks.len().max(at)).min(ks.len());
+            let end = end.max(at.min(ks.len()));
+            out.push(Uc { ch: u.ch, keys: ks[at.min(ks.len())..end].iter().collect() });
+            at = end;
+        }
+        out.extend(self.tail.iter().cloned());
+        out
+    }
+
+    /// 読みを入れ直す。cursor より後ろはカーソルの後ろに置く。
+    pub(super) fn put_units(&mut self, v: Vec<Uc>, cursor: Option<usize>) {
+        let at = cursor.unwrap_or(v.len()).min(v.len());
+        self.head.clear();
+        let mut n = 0;
+        for u in &v[..at] {
+            self.head.keys.push_str(&u.keys);
+            n += u.keys.chars().count();
+            self.head.units.push(Unit::new(u.ch, n));
+        }
+        self.tail = v[at..].to_vec();
+        self.clear_live();
+    }
+
+    /// カーソルを読みの i 字目へ動かす (打ちかけの字はそのまま読みに入れる)。
+    pub(super) fn move_cursor(&mut self, i: usize, svc: &mut Services) {
+        self.head.freeze_pending(svc.table);
+        self.preview = None;
+        let u = self.units();
+        self.put_units(u, Some(i));
+        self.update_live(svc);
+    }
+
+    /// 最後に選んだ文節を、選ぶ前の読みに戻す (Backspace)。
+    pub(super) fn unfix_last(&mut self) -> bool {
+        let Some(f) = self.fixed.pop() else { return false };
+        let at = f.units.len();
+        let mut u = f.units;
+        let head = self.head.units.len();
+        u.extend(self.units());
+        self.put_units(u, Some(at + head));
+        true
+    }
+
+    /// 選び終えた文節を全部、読みに戻す。
+    fn unfix_all(&mut self) {
+        let mut u: Vec<Uc> = std::mem::take(&mut self.fixed).into_iter().flat_map(|f| f.units).collect();
+        u.extend(self.units());
+        self.put_units(u, None);
+    }
+
+    /// 選び終えた文節の選び方を学習する (確定の時)。
+    pub(super) fn learn_fixed(&self, svc: &mut Services) {
+        if !svc.cfg.learn {
+            return;
+        }
+        for (r, s) in self.fixed.iter().filter_map(|f| f.learn.as_ref()) {
+            svc.hist.record(r, s);
+        }
+    }
+
+    // ---------------------------------------------------------------- 一覧を開く
+
+    /// 打っている途中から、候補を選ぶ状態に入る。edit は区切りを動かす向き (Shift+←→)。
+    pub(super) fn open_select(&mut self, edit: i32, svc: &mut Services) {
+        let keys_whole = self.keys();
+        let live = self.shown_live();
+        self.head.flush(svc.table);
+        let units = self.units();
+        let n = units.len();
+        if n == 0 {
+            // 最後まで選び終えた所: 最後の文節を選び直す
+            if self.pop_fixed() {
+                if edit != 0 {
+                    self.edit_segment(edit, svc);
+                }
+                self.settle(svc);
+            }
+            return;
+        }
+        let inside = !self.tail.is_empty() && !self.head.units.is_empty();
+        let at = self.head.units.len();
+        let cursor = match edit {
+            0 => inside.then_some(at),
+            e if e < 0 => Some(if self.tail.is_empty() { n } else { at }.saturating_sub(1).max(1)),
+            // 打ち終わりの所から伸ばすと、1字から始まる
+            _ => Some(if self.tail.is_empty() { 1 } else { (at + 1).min(n) }),
+        };
+        let clauses = match (self.preview.take(), cursor) {
+            (Some(p), None) => p,
+            _ => {
+                let t = cursor.unwrap_or(n);
+                let keys = if t == n { keys_whole.or_else(|| self.keys()) } else { None };
+                let live = live.filter(|_| cursor.is_none());
+                self.convert_units(&units, t, keys, live, svc)
+            }
+        };
+        self.open(clauses, cursor, cursor.is_none(), edit != 0, svc);
+    }
+
+    /// いま見えているライブ変換 (表記と語の区切り)。zenzがまだ選び直していない時・打ちかけの字がある時はNone
+    fn shown_live(&self) -> Option<(String, Vec<(String, String)>)> {
+        if self.live_whole || self.zenz_due || !self.tail.is_empty() || !self.head.shown_pending().is_empty() {
+            return None;
+        }
+        self.live.clone().map(|l| (l, self.live_segs.clone()))
+    }
+
+    /// ライブ変換がオフの時の1回目のスペース: 変換した形だけを見せる。
+    pub(super) fn start_preview(&mut self, svc: &mut Services) {
+        let keys = self.keys();
+        self.head.flush(svc.table);
+        let keys = keys.or_else(|| self.keys());
+        let units = self.units();
+        if units.is_empty() {
+            return;
+        }
+        self.preview = Some(self.convert_units(&units, units.len(), keys, None, svc));
+    }
+
+    /// 読みの先頭から t 字を変換して文節に分ける。
+    fn convert_units(
+        &self,
+        units: &[Uc],
+        t: usize,
+        keys: Option<(String, Vec<i32>)>,
+        live: Option<(String, Vec<(String, String)>)>,
+        svc: &mut Services,
+    ) -> Vec<Clause> {
+        let r: String = units[..t].iter().map(|u| u.ch).collect();
+        let after: String = units[t..].iter().map(|u| u.ch).collect::<String>() + svc.right;
+        svc.typed = None;
+        // 式・郵便番号は読み全体を1つの文節にする (候補に答え・住所が出る)
+        if (svc.cfg.show_calc && calc::evaluate(&r).is_some()) || (svc.cfg.show_postal && is_postal_reading(&r)) {
+            return vec![Clause { surface: live.map(|l| l.0).unwrap_or_else(|| r.clone()), reading: r }];
+        }
+        let left = self.ctx_left(svc.left);
+        with_ctx(svc, &left, &after, |s| split_clauses(s, s.left.to_string(), &r, keys, live, true))
+    }
+
+    /// clauses を読み (cursor まで) の変換として、一覧を作って開く。edited は区切りを自分で動かした時
+    /// (その長さの候補だけにする)。
+    fn open(&mut self, clauses: Vec<Clause>, cursor: Option<usize>, aligned: bool, edited: bool, svc: &mut Services) {
+        let units = self.units();
+        let n = units.len();
+        let t = cursor.unwrap_or(n).min(n);
+        let left = self.ctx_left(svc.left);
+        let after: String = units[t..].iter().map(|u| u.ch).collect::<String>() + svc.right;
+        let typed = typed_of(&units[..t]);
+        let items = with_ctx(svc, &left, &after, |s| {
+            s.typed = typed;
+            list::build(s, &units[..t], &clauses, edited)
+        });
+        // カーソルが途中にある時は、選んでいる間はカーソルを終わりに置いて考える
+        if !self.tail.is_empty() {
+            self.put_units(units, None);
+        }
+        self.clear_live();
+        self.preview = None;
+        // 見出しとフォルダは飛ばして、普通の候補から始める
+        let sel = items.iter().position(|c| c.kind == CandKind::Normal).unwrap_or_else(|| snap_sel(&items, 0));
+        let first = items.iter().find(|c| c.kind == CandKind::Normal).cloned().unwrap_or_else(|| Cand::plain("").used(t));
+        self.conv = Some(Conv {
+            clauses,
+            aligned,
+            n,
+            cursor,
+            list: List { items, sel, top: 0 },
+            raised: 0,
+            text: first.text,
+            used: first.used,
+            note: first.note,
+            rests: Vec::new(),
+            folder: None,
+            dive: Vec::new(),
+            predict: false,
+        });
+        self.settle(svc);
+    }
+
+    /// 選んでいる行に合わせて、表記と、その後ろの変換をそろえる。
+    pub(super) fn settle(&mut self, svc: &mut Services) {
+        let left = self.ctx_left(svc.left);
+        let units = self.units();
+        let page = svc.cfg.page_size.max(1);
+        let Some(conv) = self.conv.as_mut() else { return };
+        // 選んだ行が見えるように、見えている先頭を1行ずつずらす
+        let l = &mut conv.list;
+        if l.sel < l.top {
+            l.top = l.sel;
+        } else if l.sel >= l.top + page {
+            l.top = l.sel + 1 - page;
+        }
+        l.top = l.top.min(l.items.len().saturating_sub(page));
+        if let Some(c) = conv.list.items.get(conv.list.sel).filter(|c| c.kind == CandKind::Normal) {
+            conv.text = c.text.clone();
+            conv.used = c.used.clamp(1, conv.n.max(1));
+            conv.note = c.note.clone();
+        }
+        let used = conv.used;
+        if used >= conv.n || conv.rest().is_some() {
+            return;
+        }
+        let rest = match conv.clause_at(used) {
+            Some(i) => conv.clauses[i..].to_vec(),
+            None => {
+                let r: String = units[used..].iter().map(|u| u.ch).collect();
+                let l = format!("{left}{}", conv.text);
+                let right = svc.right;
+                // 後ろの変換は、選ぶたびに待たせないようにエンジンだけでする
+                let z = svc.zenz.take();
+                let v = with_ctx(svc, &l, right, |s| split_clauses(s, s.left.to_string(), &r, None, None, true));
+                svc.zenz = z;
+                v
+            }
+        };
+        self.conv.as_mut().unwrap().rests.push((used, rest));
+    }
+
+    // ---------------------------------------------------------------- 選ぶ・戻る
+
+    /// 選んでいる候補に決めて、残りの読みの一覧へ進む。残りが無ければ打ちかけに戻る。
+    fn pick(&mut self, svc: &mut Services) {
+        let Some(conv) = self.conv.take() else { return };
+        let mut units = self.units();
+        let back = units.split_off(conv.used.min(units.len()));
+        let rest = conv.rest().cloned();
+        let learn = learnable(&conv, &units, svc);
+        self.fixed.push(Fixed { text: conv.text.clone(), units, conv: Box::new(conv), learn });
+        let done = back.is_empty();
+        self.put_units(back, None);
+        if !done {
+            let rest = rest.unwrap_or_else(|| {
+                let u = self.units();
+                self.convert_units(&u, u.len(), None, None, svc)
+            });
+            self.open(rest, None, true, false, svc);
+        }
+    }
+
+    /// 最後に選んだ文節に戻る (←)。
+    pub(super) fn pop_fixed(&mut self) -> bool {
+        // 後ろの読みの、いま見えている形
+        self.fixed.last().is_some() && {
+            let shown = match &self.conv {
+                Some(_) => None,
+                None => Some(self.body_text()),
+            };
+            let f = self.fixed.pop().unwrap();
+            let more = self.units();
+            let mut conv = *f.conv;
+            let own = f.units.len();
+            let mut units = f.units;
+            let old = conv.n - own.min(conv.n);
+            if more.len() != old || (old > 0 && shown.is_some()) {
+                // 選んだ後に打ち足した: 後ろは、いま見えている形のまま
+                let reading: String = more.iter().map(|u| u.ch).collect();
+                conv.rests.clear();
+                if !more.is_empty() {
+                    conv.rests.push((own, vec![Clause { surface: shown.unwrap_or_else(|| reading.clone()), reading }]));
+                }
+                conv.aligned = false;
+                conv.n = own + more.len();
+            }
+            units.extend(more);
+            conv.cursor = Some(conv.used);
+            self.put_units(units, None);
+            self.conv = Some(conv);
+            true
+        }
+    }
+
+    /// 区切りを1字動かす (Shift+←→)。選んでいる候補の長さから動かす。
+    fn edit_segment(&mut self, d: i32, svc: &mut Services) {
+        let units = self.units();
+        let n = units.len();
+        let Some(conv) = self.conv.as_ref() else { return };
+        if conv.predict || n == 0 {
+            return;
+        }
+        let to = if d > 0 && conv.cursor.is_none() && conv.used >= n {
+            // 打ち終わりの所から伸ばすと、1字から始まる
+            1
+        } else {
+            (conv.used as i32 + d).clamp(1, n as i32) as usize
+        };
+        if conv.cursor == Some(to) && conv.used == to {
+            return;
+        }
+        self.conv = None;
+        let clauses = self.convert_units(&units, to, None, None, svc);
+        self.open(clauses, Some(to), false, true, svc);
+    }
+
+    /// 選ぶのをやめて、打ちかけに戻る。区切りを動かしていれば、カーソルはそこに残る。
+    fn leave(&mut self) -> Option<Conv> {
+        let conv = self.conv.take()?;
+        let cursor = conv.cursor.filter(|c| *c < conv.n);
+        // 読みを入れ直すと打ちかけの状態 (大文字の後の英字) が消えるので、カーソルが動いた時だけ
+        if cursor.is_some() {
+            let u = self.units();
+            self.put_units(u, cursor);
+        }
+        Some(conv)
+    }
+
+    /// 選んだ形で全部を確定する。
+    pub(super) fn finish(&mut self, svc: &mut Services) {
+        let Some(conv) = self.conv.take() else { return };
+        self.learn_fixed(svc);
+        let units = self.units();
+        if svc.cfg.learn {
+            if let Some((r, s)) = learnable(&conv, &units[..conv.used.min(units.len())], svc) {
+                svc.hist.record(&r, &s);
+            }
+        }
+        let out = format!("{}{}{}", self.fixed_text(), conv.text, conv.rest_text());
+        let reading = self.fixed_reading() + &units.iter().map(|u| u.ch).collect::<String>();
+        self.reset();
+        self.commit = Some(out);
+        self.commit_reading = reading;
+    }
+
+    /// いまの文を確定してから、打った字で新しい入力を始める。
+    pub(super) fn commit_then_type(&mut self, c: char, shift: bool, svc: &mut Services) {
+        if self.conv.is_some() {
+            self.finish(svc);
+        } else {
+            self.finish_input(svc);
+        }
+        let done = self.commit.take();
+        if c.is_ascii_graphic() {
+            self.typed.push(c);
+        }
+        self.strokes = 1;
+        self.type_char(c, shift, svc);
+        self.commit = done;
+    }
+
+    // ---------------------------------------------------------------- 文字種の形
+
+    /// 打っている途中の文字種のキー。
+    pub(super) fn input_form(&mut self, f: Form, svc: &mut Services) {
+        if f == Form::FullCommit {
+            self.commit_full_roman(svc);
+            return;
+        }
+        let none_left = self.head.is_empty() && self.tail.is_empty();
+        let all_kata = none_left && self.fixed.iter().all(|x| x.conv.form() == FORM_KATA);
+        let inside = !self.tail.is_empty() && !self.head.is_empty();
+        // かなの形は、全体をその形に決める (続けて打てる。Backspaceで後ろから変換に戻る)
+        let kana = match f {
+            Form::Hira => Some(FORM_HIRA),
+            Form::Kata => Some(FORM_KATA),
+            Form::HalfKata => Some(FORM_HALF_KATA),
+            Form::KataTurn => Some(if all_kata { FORM_HALF_KATA } else { FORM_KATA }),
+            _ => None,
+        };
+        if let Some(k) = kana {
+            let live = if self.fixed.is_empty() { self.shown_live() } else { None };
+            // 打ちかけのnは「ん」にしない (本家と同じ)
+            self.head.freeze_pending(svc.table);
+            self.unfix_all();
+            let units = self.units();
+            if units.is_empty() {
+                return;
+            }
+            let z = svc.zenz.take();
+            let clauses = match self.preview.take() {
+                Some(p) => p,
+                None => self.convert_units(&units, units.len(), None, live, svc),
+            };
+            // 文節ごとに決めて、←で後ろの文節から選び直せるようにする。長い文は全体で1つ
+            self.fix_form(k, clauses, svc);
+            svc.zenz = z;
+            // カーソルが途中にあった時は、次の字で確定する (本家と同じ)
+            self.after_esc = inside;
+            return;
+        }
+        let k = if f == Form::Full { FORM_FULL_LOWER } else { FORM_HALF_LOWER };
+        let live = if none_left { None } else { self.shown_live() };
+        self.head.flush(svc.table);
+        if none_left {
+            self.unfix_all();
+        }
+        let units = self.units();
+        if units.is_empty() {
+            return;
+        }
+        let cursor = inside.then_some(self.head.units.len());
+        let clauses = match self.preview.take().filter(|_| cursor.is_none()) {
+            Some(p) => p,
+            None => self.convert_units(&units, cursor.unwrap_or(units.len()), None, live, svc),
+        };
+        self.open(clauses, cursor, cursor.is_none(), false, svc);
+        let units = self.units();
+        if let Some(conv) = self.conv.as_mut() {
+            conv.raise_to(k, &units);
+        }
+        self.settle(svc);
+    }
+
+    /// 読みの全部を、文字種の形 k に決める。
+    fn fix_form(&mut self, k: usize, clauses: Vec<Clause>, svc: &mut Services) {
+        const MAX: usize = 4;
+        let units = self.units();
+        let clauses = if clauses.len() > MAX {
+            vec![Clause { reading: units.iter().map(|u| u.ch).collect(), surface: surfaces(&clauses) }]
+        } else {
+            clauses
+        };
+        let one = clauses.len() == 1;
+        self.open(clauses, None, true, false, svc);
+        while self.conv.is_some() {
+            let units = self.units();
+            let conv = self.conv.as_mut().unwrap();
+            conv.raise_to(k, &units);
+            self.settle(svc);
+            self.pick(svc);
+            if !one {
+                // 文を丸ごとカタカナにした時は、文節の形を学習しない
+                if let Some(f) = self.fixed.last_mut() {
+                    f.learn = None;
+                }
+            }
+        }
+    }
+
+    /// 選んでいる途中の文字種のキー: 一覧の上に隠れている形の行を選ぶ。
+    fn select_form(&mut self, f: Form, svc: &mut Services) {
+        if f == Form::FullCommit {
+            self.commit_full_roman(svc);
+            return;
+        }
+        let units = self.units();
+        let Some(conv) = self.conv.as_mut() else { return };
+        if conv.predict {
+            return;
+        }
+        let now = conv.form();
+        let k = match f {
+            Form::Hira => FORM_HIRA,
+            Form::Kata => FORM_KATA,
+            Form::HalfKata => FORM_HALF_KATA,
+            Form::KataTurn => match now {
+                FORM_KATA => FORM_HALF_KATA,
+                _ => FORM_KATA,
+            },
+            Form::Full => match now {
+                FORM_FULL_LOWER => FORM_FULL_UPPER,
+                FORM_FULL_UPPER => FORM_FULL_CAP,
+                _ => FORM_FULL_LOWER,
+            },
+            _ => match now {
+                FORM_HALF_LOWER => FORM_HALF_UPPER,
+                FORM_HALF_UPPER => FORM_HALF_CAP,
+                // 本家は、1番目の候補からは大文字、2番目からは先頭だけ大文字で始まる
+                0 if conv.raised == 0 && conv.list.sel == 0 => FORM_HALF_UPPER,
+                0 if conv.raised == 0 && conv.list.sel == 1 => FORM_HALF_CAP,
+                _ => FORM_HALF_LOWER,
+            },
+        };
+        conv.folder = None;
+        // いま選んでいる長さで作り直す (全角英数で全体を選んだ後のひらがなは、全体のひらがな)
+        let raised = conv.raised.max(k);
+        conv.list.items.drain(..conv.raised);
+        conv.raised = 0;
+        conv.raise_to(raised, &units);
+        conv.raise_to(k, &units);
+    }
+
+    /// F9: 選び終えた文節の後ろを全角英数にして確定する。
+    fn commit_full_roman(&mut self, svc: &mut Services) {
+        self.conv = None;
+        self.head.freeze_pending(svc.table);
+        let units = self.units();
+        self.learn_fixed(svc);
+        let out = self.fixed_text() + &text::full_width(&roman_of(&units).to_lowercase());
+        let reading = self.fixed_reading() + &units.iter().map(|u| u.ch).collect::<String>();
+        self.reset();
+        self.commit = Some(out);
+        self.commit_reading = reading;
+    }
+
+    // ---------------------------------------------------------------- 予測・英語・類語
+
+    pub(super) fn start_predict(&mut self, svc: &mut Services) {
+        let left = self.ctx_left(svc.left);
+        let live = self.live.clone().filter(|_| self.tail.is_empty() && self.head.shown_pending().is_empty());
+        self.head.flush(svc.table);
+        let units = self.units();
+        let reading: String = units.iter().map(|u| u.ch).collect();
+        if reading.is_empty() {
+            return;
+        }
+        let mut items: Vec<Cand> = Vec::new();
+        let learned = if svc.cfg.hide_learned { Vec::new() } else { svc.hist.starting_with(&reading, 4) };
+        for s in learned {
+            push_unique(&mut items, Cand::with(s, "学習"));
+        }
+        if let Some(e) = svc.engine.as_deref_mut() {
+            for s in e.complete(&reading, 8, 12) {
+                push_unique(&mut items, Cand::plain(s));
+            }
+            if items.is_empty() {
+                for s in e.convert(&left, &reading, 5) {
+                    push_unique(&mut items, Cand::plain(s));
+                }
+            }
+        }
+        if svc.cfg.show_genre {
+            for (r, ws) in svc.data.genre.iter() {
+                if r.starts_with(&reading) && r.chars().count() <= reading.chars().count() + 6 {
+                    for w in ws {
+                        push_unique(&mut items, Cand::with(w.surface.clone(), format!("{}・{}", w.genre, w.hint)));
+                    }
+                }
+                if items.len() > 30 {
+                    break;
+                }
+            }
+        }
+        // 打ったところまでの変換は続きの語の後に置く
+        if let Some(l) = live {
+            push_unique(&mut items, Cand::plain(l));
+        }
+        push_unique(&mut items, Cand::plain(reading.clone()));
+        let n = units.len();
+        for c in items.iter_mut() {
+            c.used = n;
+        }
+        self.put_units(units, None);
+        self.preview = None;
+        self.conv = Some(Conv {
+            clauses: vec![Clause { surface: reading.clone(), reading }],
+            aligned: true,
+            n,
+            cursor: None,
+            text: items[0].text.clone(),
+            used: n,
+            note: String::new(),
+            list: List { items, sel: 0, top: 0 },
+            raised: 0,
+            rests: Vec::new(),
+            folder: None,
+            dive: Vec::new(),
+            predict: true,
+        });
+    }
+
+    /// シソーラスで潜る (Mac版と同じく、シソーラスの候補を選んでいる時にもう一度Ctrl+Shift+A)。
+    /// 選んでいる語の類語に候補を入れ替える。類語が無ければ足元に知らせる。Escで戻る。
+    fn dive_synonym(&mut self, svc: &mut Services) -> bool {
+        let Some(conv) = self.conv.as_mut() else { return false };
+        let (word, used) = (conv.text.clone(), conv.used);
+        let mut next: Vec<Cand> = vec![Cand::with(word.clone(), THESAURUS_NOTE).used(used)];
+        for w in svc.data.synonyms(&word).into_iter().take(10) {
+            if !next.iter().any(|c| c.text == w) {
+                next.push(Cand::with(w, THESAURUS_NOTE).used(used));
+            }
+        }
+        if next.len() < 2 {
+            self.foot = "潜れる語がありません".into();
+            return true;
+        }
+        let old = std::mem::replace(&mut conv.list, List { items: next, sel: 1, top: 0 });
+        conv.dive.push(old);
+        self.settle(svc);
+        true
+    }
+
+    /// Mac版のCtrl+Shift+E (英語) とCtrl+Shift+A (シソーラス): 選んでいる候補の英語・類語を一覧の末尾に足して、その先頭を選ぶ。
+    /// 打っている途中なら、まず一覧を開く。足せる物が無ければfalse。
+    pub fn extra(&mut self, english: bool, svc: &mut Services) -> bool {
+        if self.is_empty() {
+            return false;
+        }
+        if self.conv.is_none() {
+            self.open_select(0, svc);
+        }
+        let Some(conv) = self.conv.as_ref() else { return false };
+        if !english && conv.selected().map(|c| c.note == THESAURUS_NOTE).unwrap_or(false) {
+            return self.dive_synonym(svc);
+        }
+        let reading = self.selected_reading();
+        let conv = self.conv.as_mut().unwrap();
+        let used = conv.used;
+        let mut keys: Vec<String> = vec![conv.text.clone(), reading];
+        // 一覧の先頭の側が日付などの時は、いま見えていた表記でも引く
+        if let Some(i) = conv.clause_at(used).or((used >= conv.n && conv.aligned).then_some(conv.clauses.len())) {
+            keys.insert(1, surfaces(&conv.clauses[..i]));
+        }
+        keys.dedup();
+        let mut add: Vec<Cand> = Vec::new();
+        for k in &keys {
+            let words = if english { svc.data.english(k) } else { svc.data.synonyms(k) };
+            for w in words.into_iter().take(if english { 6 } else { 10 }) {
+                if !add.iter().any(|c| c.text == w) {
+                    add.push(Cand::with(w, if english { ENGLISH_NOTE } else { THESAURUS_NOTE }).used(used));
+                }
+            }
+        }
+        let mut any = None;
+        for c in add {
+            if let Some(i) = conv.list.items.iter().position(|x| x.text == c.text && x.used == c.used) {
+                any.get_or_insert(i);
+                continue;
+            }
+            any.get_or_insert(conv.list.items.len());
+            conv.list.items.push(c);
+        }
+        let Some(at) = any else { return false };
+        conv.list.sel = at;
+        self.settle(svc);
+        true
+    }
+
+    /// 選んでいる候補の読み。
+    pub(super) fn selected_reading(&self) -> String {
+        let used = self.conv.as_ref().map(|c| c.used).unwrap_or(0);
+        self.units().iter().take(used).map(|u| u.ch).collect()
+    }
+
+    // ---------------------------------------------------------------- フォルダ
+
+    /// 選んでいるフォルダ項目を開いて、中身の一覧にする。
+    fn open_folder(&mut self) -> bool {
+        let Some(conv) = self.conv.as_mut() else { return false };
+        if conv.folder.is_some() {
+            return false;
+        }
+        let Some(cand) = conv.selected().filter(|c| c.kind == CandKind::Folder && !c.children.is_empty()) else { return false };
+        let mut contents = cand.children.clone();
+        contents.push(Cand::special(CLOSE_FOLDER, CandKind::CloseFolder));
+        let parent = std::mem::replace(&mut conv.list, List { items: contents, sel: 0, top: 0 });
+        conv.folder = Some(parent);
+        true
+    }
+
+    /// 開いているフォルダを閉じて、元の候補と選択位置に戻す。
+    fn close_folder(&mut self) -> bool {
+        let Some(conv) = self.conv.as_mut() else { return false };
+        let Some(saved) = conv.folder.take() else { return false };
+        conv.list = saved;
+        true
+    }
+
+    // ---------------------------------------------------------------- キー
+
+    /// 候補を選んでいる間のキー。
+    pub(super) fn key_conv(&mut self, o: Op, down_key: bool, svc: &mut Services) -> bool {
+        self.select_op(o, down_key, svc);
+        self.settle(svc);
+        true
+    }
+
+    fn select_op(&mut self, o: Op, down_key: bool, svc: &mut Services) {
+        let page = svc.cfg.page_size.max(1);
+        let units = self.units();
+        let conv = self.conv.as_mut().unwrap();
+        let kind = conv.selected_kind();
+        let last = conv.list.items.len().saturating_sub(1);
+        match o {
+            Op::Char(c @ '1'..='9', _) => {
+                let k = c as usize - '1' as usize;
+                let Some(at) = digit_item(&conv.list.items, conv.list.top, page, k) else { return };
+                conv.list.sel = at;
+                self.settle(svc);
+                self.accept(svc);
+            }
+            // 区切りを動かした後・←で戻った後は、区切りの所に打ち足す (本家と同じ)
+            Op::Char(c, shift) if self.fixed.is_empty() && !conv.predict && conv.cursor.is_some_and(|c| c < conv.n) => {
+                self.leave();
+                self.type_char(c, shift, svc);
+            }
+            Op::Char(c, shift) => self.commit_then_type(c, shift, svc),
+            Op::Rank(d) => self.rank(d, svc),
+            // 「！」「？」の後のスペース2回目: 確定して全角スペース (Mac版の設定)
+            Op::Space(false)
+                if svc.cfg.space2
+                    && !conv.predict
+                    && conv.cursor.is_none()
+                    && conv.list.sel == conv.raised
+                    && (conv.text.clone() + &conv.rest_text()).ends_with(['！', '？', '!', '?']) =>
+            {
+                self.finish(svc);
+                if let Some(c) = self.commit.as_mut() {
+                    c.push('\u{3000}');
+                }
+            }
+            // フォルダ項目を選んで下キーなら中を見る (Spaceの候補送りでは開かない)
+            Op::Next if down_key && kind == CandKind::Folder => {
+                self.open_folder();
+            }
+            Op::Space(false) | Op::Next | Op::Tab(false) | Op::Space(true) | Op::Prev | Op::Tab(true) => {
+                if matches!(o, Op::Tab(_)) && !conv.predict {
+                    return;
+                }
+                let back = matches!(o, Op::Space(true) | Op::Prev | Op::Tab(true));
+                let turns = conv.predict || conv.folder.is_some();
+                if back {
+                    // 1番目より上は、文字種の形を1つずつ出す
+                    let above = conv.list.items[..conv.list.sel.min(last + 1)].iter().any(selectable);
+                    if above || turns {
+                        conv.list.sel = move_sel(&conv.list.items, conv.list.sel, -1);
+                    } else if conv.raised < FORMS && conv.dive.is_empty() {
+                        let k = conv.raised + 1;
+                        conv.raise_to(k, &units);
+                    }
+                } else {
+                    let next = move_sel(&conv.list.items, conv.list.sel, 1);
+                    // 最後の次は1番目の候補に戻る (上に出した形には回らない)
+                    conv.list.sel = if next <= conv.list.sel && !turns { snap_sel(&conv.list.items, conv.raised) } else { next };
+                }
+            }
+            Op::PageDown => {
+                let l = &mut conv.list;
+                l.top = (l.top + page).min((last + 1).saturating_sub(page));
+                l.sel = snap_sel(&l.items, (l.sel + page).min(last));
+            }
+            Op::PageUp => {
+                if conv.list.sel >= page {
+                    conv.list.sel -= page;
+                    conv.list.top = conv.list.top.saturating_sub(page).min(conv.list.sel);
+                    conv.list.sel = snap_sel(&conv.list.items, conv.list.sel);
+                } else if !conv.predict && conv.folder.is_none() && conv.dive.is_empty() {
+                    conv.raise_to(FORMS, &units);
+                } else {
+                    conv.list.sel = snap_sel(&conv.list.items, 0);
+                }
+            }
+            Op::Head => {
+                if conv.predict {
+                    return;
+                }
+                // 最初の文節の1番目の候補へ
+                if let Some(first) = self.fixed.first() {
+                    let mut c = *first.conv.clone();
+                    self.unfix_all();
+                    let units = self.units();
+                    if c.n != units.len() {
+                        // 選んだ後に打ち足していた: 変換し直す
+                        let clauses = self.convert_units(&units, units.len(), None, None, svc);
+                        self.open(clauses, None, true, false, svc);
+                        return;
+                    }
+                    c.cursor = None;
+                    self.conv = Some(c);
+                }
+                self.close_folder();
+                let conv = self.conv.as_mut().unwrap();
+                conv.dive.truncate(1);
+                if let Some(l) = conv.dive.pop() {
+                    conv.list = l;
+                }
+                conv.list.items.drain(..conv.raised.min(conv.list.items.len()));
+                conv.raised = 0;
+                conv.cursor = None;
+                conv.list.top = 0;
+                conv.list.sel = snap_sel(&conv.list.items, 0);
+            }
+            Op::Tail => conv.list.sel = if selectable(&conv.list.items[last]) { last } else { conv.list.sel },
+            Op::Right | Op::Forward => match kind {
+                CandKind::Folder => {
+                    self.open_folder();
+                }
+                _ if conv.folder.is_some() || conv.predict => {}
+                _ => self.pick(svc),
+            },
+            Op::Left | Op::Back => {
+                if self.close_folder() || self.conv.as_ref().map(|c| c.predict).unwrap_or(true) {
+                    return;
+                }
+                if !self.fixed.is_empty() {
+                    self.pop_fixed();
+                }
+            }
+            Op::Shrink => self.edit_segment(-1, svc),
+            Op::Extend => self.edit_segment(1, svc),
+            Op::Form(f) => self.select_form(f, svc),
+            Op::Enter => match kind {
+                CandKind::Folder => {
+                    self.open_folder();
+                }
+                CandKind::CloseFolder => {
+                    self.close_folder();
+                }
+                _ => self.finish(svc),
+            },
+            Op::Escape => {
+                if let Some(l) = conv.dive.pop() {
+                    conv.list = l;
+                    return;
+                }
+                if self.close_folder() {
+                    return;
+                }
+                let conv = self.leave().unwrap();
+                self.after_esc = !conv.predict;
+                if !svc.cfg.live && !conv.predict && conv.aligned && self.tail.is_empty() {
+                    // ライブ変換がオフの時は、変換した形だけを見せる段に戻る
+                    self.preview = Some(conv.clauses);
+                    return;
+                }
+                self.update_live(svc);
+            }
+            Op::Backspace => {
+                self.leave();
+                self.erase_back(svc);
+            }
+            Op::Delete => {
+                if conv.predict {
+                    return;
+                }
+                // 選んでいる候補の後ろの1字を消す
+                let used = conv.used;
+                self.conv = None;
+                let mut u = units;
+                if used < u.len() {
+                    u.remove(used);
+                }
+                self.put_units(u, Some(used));
+                self.update_live(svc);
+            }
+            Op::Forget => {
+                // 学習した語を忘れる
+                let reading = self.selected_reading();
+                let conv = self.conv.as_mut().unwrap();
+                let cur = conv.text.clone();
+                if svc.hist.forget(&reading, &cur) {
+                    let i = conv.list.sel;
+                    if let Some(x) = conv.list.items.get_mut(i) {
+                        x.learned = false;
+                    }
+                    self.foot = format!("『{cur}』の学習を削除しました");
+                } else {
+                    self.foot = "学習語ではありません".into();
+                }
+            }
+            Op::Home | Op::End | Op::Other => {}
+        }
+    }
+
+    /// 数字キーで選んだ行に決める。
+    fn accept(&mut self, svc: &mut Services) {
+        let Some(conv) = self.conv.as_ref() else { return };
+        match conv.selected_kind() {
+            CandKind::Folder => {
+                self.open_folder();
+            }
+            CandKind::CloseFolder => {
+                self.close_folder();
+            }
+            CandKind::Header => {}
+            CandKind::Normal if conv.predict => self.finish(svc),
+            CandKind::Normal => self.pick(svc),
+        }
+    }
+
+    /// この候補の順位を上げ下げして覚える (次に変換した時から効く)。
+    fn rank(&mut self, d: i32, svc: &mut Services) {
+        let units = self.units();
+        let reading = self.selected_reading();
+        let conv = self.conv.as_mut().unwrap();
+        if conv.predict || conv.folder.is_some() || !conv.dive.is_empty() || conv.selected_kind() != CandKind::Normal {
+            return;
+        }
+        let (cur, used) = (conv.text.clone(), conv.used);
+        let word = if d > 0 { "上げ" } else { "下げ" };
+        let want = svc.hist.rank(&reading, &cur) + d;
+        if want.abs() > crate::store::RANK_MAX {
+            self.foot = format!("『{cur}』の順位はこれ以上{word}られません");
+            return;
+        }
+        let level = svc.hist.set_rank(&reading, &cur, want);
+        self.foot = if level == 0 {
+            format!("『{cur}』の順位を標準に戻しました")
+        } else {
+            format!("『{cur}』の順位を{word}ました（{}）", rank_mark(level))
+        };
+        // 並べ直して、選んでいる語に付いていく (Mac版と同じくすぐ動かす)。上に出した文字種の形はそのまま上に置く
+        let raised = conv.raised;
+        let own = conv.list.items.split_off(raised.min(conv.list.items.len()));
+        let own = list::apply_ranks(svc.hist, &units, own);
+        conv.list.items.extend(own);
+        let at = conv.list.items.iter().skip(raised).position(|c| selectable(c) && c.text == cur && c.used == used);
+        conv.list.sel = snap_sel(&conv.list.items, at.map(|i| i + raised).unwrap_or(conv.list.sel));
+        let page = svc.cfg.page_size.max(1);
+        conv.list.top = conv.list.sel / page * page;
+    }
+}
+
+/// 学習する組 (読み, 表記)。はじめから見えていた形のまま決めた時は、前に学習した語だけを覚え直す。
+fn learnable(conv: &Conv, units: &[Uc], svc: &mut Services) -> Option<(String, String)> {
+    if conv.predict || ONCE.contains(&conv.note.as_str()) || conv.text.is_empty() {
+        return None;
+    }
+    // 一覧の上に出した形で学習するのは、語を丸ごとカタカナにした時だけ
+    if conv.form() > 0 && (conv.form() != FORM_KATA || conv.clauses.len() > 1) {
+        return None;
+    }
+    let reading: String = units.iter().take(conv.used).map(|u| u.ch).collect();
+    if reading.is_empty() || reading == conv.text {
+        return None;
+    }
+    let shown = conv.clause_at(conv.used).or((conv.aligned && conv.used >= conv.n).then_some(conv.clauses.len()));
+    let same = shown.map(|i| surfaces(&conv.clauses[..i]) == conv.text).unwrap_or(false);
+    if same && !svc.hist.get(&reading).iter().any(|s| *s == conv.text) {
+        return None;
+    }
+    Some((reading, conv.text.clone()))
+}
+
+/// 打ったキーと読み (英字の打ち分け・打ち間違いの直し用)。
+fn typed_of(units: &[Uc]) -> Option<Typed> {
+    let mut keys = String::new();
+    let mut ends = Vec::with_capacity(units.len());
+    for u in units {
+        keys.push_str(&u.keys);
+        ends.push(keys.chars().count() as i32);
+    }
+    // かな入力ではキーが仮名なので渡さない
+    if keys.is_empty() || !keys.is_ascii() {
+        return None;
+    }
+    Some(Typed { keys, ends, all: units.iter().map(|u| u.ch).collect() })
+}

@@ -98,3 +98,38 @@ fn timing_30_char_reading() {
         last.text
     );
 }
+
+// スレッド数ごとの速さ。`cargo test --release -p tzk-zenz threads_bench -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn threads_bench() {
+    let texts = [("きょうはあめです", ["今日は雨です", "きょうは雨です"]), ("わたしはきょうはいしゃにいきます", ["私は今日歯医者に行きます", "私は今日は医者に行きます"])];
+    for n in [1, 2, 3, 4, 6, 8] {
+        let mut z = Zenz::open(&model_path(), n).unwrap();
+        let mut v = Vec::new();
+        for i in 0..24 {
+            let (r, c) = &texts[i % 2];
+            let nbest: Vec<String> = c.iter().map(|s| s.to_string()).collect();
+            let t = Instant::now();
+            // 左の文を毎回変えて、前の計算を使い回させない
+            z.select(&format!("{i}番目の文。"), "", r, &nbest, 5);
+            v.push(t.elapsed().as_secs_f64() * 1000.0);
+        }
+        v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        println!("{n}スレッド: 中央 {:.1}ms 最大 {:.1}ms", v[v.len() / 2], v[v.len() - 1]);
+    }
+}
+
+// 時間の上限を過ぎたら、計算の途中でもすぐにやめて None を返す。その後も普通に使える。
+#[test]
+fn select_stops_in_time() {
+    let Some(mut zenz) = open_or_skip() else {
+        return;
+    };
+    let nbest = vec!["今日歯いい天気です".to_string(), "今日はいい天気です".to_string()];
+    let r = zenz.select_within("", "", "きょうはいいてんきです", &nbest, 5, Some(std::time::Duration::from_micros(300)), None);
+    assert_eq!(r, None);
+    let cancel = std::sync::atomic::AtomicBool::new(true);
+    assert_eq!(zenz.select_within("", "", "きょうはいいてんきです", &nbest, 5, None, Some(&cancel)), None);
+    assert_eq!(zenz.select("", "", "きょうはいいてんきです", &nbest, 5).text, "今日はいい天気です");
+}

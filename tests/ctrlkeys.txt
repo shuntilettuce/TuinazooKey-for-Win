@@ -9,10 +9,12 @@ expect きょう
 key ctrl+M
 expect きょう
 clear
-# Ctrl+L でF9 (全角英数)
+# Ctrl+L で全角英字 (押すたびに 小文字・大文字・先頭だけ大文字)
 type abc
 key ctrl+L
 expect ａｂｃ
+key ctrl+L
+expect ＡＢＣ
 key ctrl+M
 clear
 # Ctrl+J でF6 (ひらがな)
@@ -23,12 +25,30 @@ expect かな
 key ctrl+M
 clear
 # 変換してCtrl+N で次の候補へ、Ctrl+P で戻る
-type kyou
+type kanji
 key SPACE
 key ctrl+N
+key ctrl+N
+expect 漢字
 key ctrl+P
 key ctrl+M
-expect 今日
+expect 感じ
+clear
+# Ctrl+B・F・A・E・D でカーソルと1字削除、Ctrl+O・I で区切り
+type akasa
+key ctrl+B
+key ctrl+B
+type i
+expect あいかさ
+key ctrl+D
+expect あいさ
+key ctrl+A
+key ctrl+D
+expect いさ
+key ctrl+E
+type u
+expect いさう
+key ctrl+M
 clear
 # MS-IMEの割り当て: Ctrl+P で全角英数、Ctrl+U でひらがな
 set ctrl_msime 1

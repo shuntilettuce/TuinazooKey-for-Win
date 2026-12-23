@@ -479,9 +479,9 @@ fn redraw() {
         // 学習した語を選んでいる時は、消し方の案内 (Mac版と同じ)
         let foot = match v.items.get(v.sel) {
             _ if !v.foot.is_empty() => v.foot.clone(),
-            Some(c) if c.kind == CandKind::Folder => "Enter・→・↓：中を見る".into(),
-            Some(c) if c.kind == CandKind::CloseFolder => "Enter：フォルダを閉じる".into(),
-            Some(c) if c.rank != 0 => format!("Ctrl+Shift+↑↓：順位を調整（現在{}）", tzk_core::compose::rank_mark(c.rank)),
+            Some(c) if c.kind == CandKind::Folder => "Enter／→／↓：フォルダを開く".into(),
+            Some(c) if c.kind == CandKind::CloseFolder => "Enter／Esc／←：フォルダを閉じる".into(),
+            Some(c) if c.rank != 0 => format!("Ctrl+Shift+↑↓：順位を調整（現在 {}）", tzk_core::compose::rank_mark(c.rank)),
             Some(c) if c.learned => FOOT_LEARNED.into(),
             _ => FOOT_HINT.into(),
         };
@@ -511,7 +511,7 @@ fn redraw() {
         if VERTICAL.with(|c| c.get()) {
             // 縦書き: 列の左 (次の行の側) に、文字の上端にそろえて出す。設定で右にも
             let gap = (4.0 * dpi) as i32;
-            let right = crate::settings::bool_of("vertical_cands_right", false);
+            let right = crate::settings::bool_of("vertical_cands_right", true);
             x = if right { a.right + gap - sh } else { a.left - gap - pw + sh };
             if !right && x + sh < wa.left {
                 x = a.right + gap - sh;

@@ -1,10 +1,10 @@
 # 学習した語に「学習」の札 (Mac 版の形)。Ctrl+Delete で忘れる
-type neko
+type kanji
 key SPACE
 key SPACE
 key ENTER
 clear
-type neko
+type kanji
 key SPACE
 key SPACE
 key UP
@@ -14,7 +14,7 @@ key ESC
 key ESC
 key ESC
 clear
-type neko
+type kanji
 key SPACE
 key ENTER
-expect 猫
+expect 感じ

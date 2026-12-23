@@ -192,7 +192,7 @@ dependencies = [
 
 [[package]]
 name = "tuinazookey-setup"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "tzk-install",
  "windows",
@@ -206,7 +206,7 @@ checksum = "86a801b3cea342a06d468c8710662aa29e5e05e4f5c0d62f00bbb7f2ad7941c2"
 
 [[package]]
 name = "tzk-core"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "tzk-kkc",
  "tzk-zenz",
@@ -214,14 +214,14 @@ dependencies = [
 
 [[package]]
 name = "tzk-install"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "windows",
 ]
 
 [[package]]
 name = "tzk-kkc"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "cc",
  "windows",
@@ -229,7 +229,7 @@ dependencies = [
 
 [[package]]
 name = "tzk-tsf"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "tzk-core",
  "tzk-install",
@@ -239,7 +239,7 @@ dependencies = [
 
 [[package]]
 name = "tzk-zenz"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "cmake",
 ]
@@ -380,7 +380,7 @@ checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
 
 [[package]]
 name = "xtask"
-version = "0.2.4"
+version = "0.2.5"
 dependencies = [
  "flate2",
  "lzfse_rust",

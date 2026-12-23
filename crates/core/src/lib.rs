@@ -20,7 +20,7 @@ pub mod typo_alts;
 
 pub use compose::{clause_bounds, Cand, CandKind, CandView, Composer, Config, Key, Mods, Services, Span, SpanKind, View};
 pub use tzk_kkc::Engine;
-pub use tzk_zenz::Zenz;
+pub use tzk_zenz::{Selected, Zenz};
 
 #[cfg(test)]
 mod tests;

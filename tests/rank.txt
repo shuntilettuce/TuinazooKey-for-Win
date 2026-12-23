@@ -1,6 +1,5 @@
 # 候補の順位 (Mac 版と同じ): Ctrl+Shift+↑ で先頭へ、札と下の帯の知らせ
-type hashi
-key SPACE
+type kanji
 key SPACE
 key DOWN
 key DOWN
@@ -13,4 +12,4 @@ wait 300
 key ctrl+shift+DOWN
 key ctrl+shift+DOWN
 key ENTER
-expect 端
+expect 幹事

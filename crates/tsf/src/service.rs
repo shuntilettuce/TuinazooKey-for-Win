@@ -101,6 +101,14 @@ fn edit(ctx: &ITfContext, tid: u32, write: bool, f: impl FnOnce(u32) -> Result<(
     hr.ok()
 }
 
+/// キーの処理の外から、非同期の編集セッションだけを頼む。
+fn edit_async(ctx: &ITfContext, tid: u32, write: bool, f: impl FnOnce(u32) -> Result<()> + 'static) -> Result<()> {
+    let s: ITfEditSession = Edit { f: RefCell::new(Some(Box::new(f))) }.into();
+    let rw = if write { TF_ES_READWRITE } else { TF_ES_READ };
+    let hr = unsafe { ctx.RequestEditSession(tid, &s, TF_ES_ASYNCDONTCARE | rw)? };
+    hr.ok()
+}
+
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().collect()
 }
@@ -256,10 +264,10 @@ fn char_of(vk: u32, lp: LPARAM) -> Option<char> {
     }
 }
 
-/// 打っている間のCtrl+字を、打鍵の操作に読み替える (azooKey-DesktopのUserAction.swiftと同じ)。
+/// 打っている間のCtrl+字。操作への読み替えは入力の芯 (tzk-core) がするので、ここでは字を渡すだけ。
 /// ; と : はキー配列で位置が違うので、Ctrlを外した字で見る。
-fn ctrl_letter_key(vk: u32, lp: LPARAM) -> Option<Key> {
-    // 設定「Ctrl+U・I・O・P・TをMS-IMEの割り当てにする」: F6〜F10 (Pは候補の上より先)
+fn ctrl_letter_key(vk: u32, lp: LPARAM) -> Option<(Key, Mods)> {
+    // 設定「Ctrl+U・I・O・P・TをMS-IMEの割り当てにする」: F6〜F10
     if crate::settings::bool_of("ctrl_msime", false) {
         let f = match vk {
             0x55 => Some(6),  // U
@@ -270,23 +278,14 @@ fn ctrl_letter_key(vk: u32, lp: LPARAM) -> Option<Key> {
             _ => None,
         };
         if let Some(n) = f {
-            return Some(Key::F(n));
+            return Some((Key::F(n), Mods::default()));
         }
     }
-    Some(match vk {
-        0x48 => Key::Backspace, // H
-        0x4D => Key::Enter,     // M
-        0x50 => Key::Up,        // P
-        0x4E => Key::Down,      // N
-        0x46 => Key::Right,     // F
-        0x4A => Key::F(6),      // J
-        0x4C => Key::F(9),      // L
-        _ => match char_of(vk, lp)? {
-            ';' => Key::F(8),
-            ':' | '\'' => Key::F(10),
-            _ => return None,
-        },
-    })
+    let c = match vk {
+        0x41..=0x5A => (vk as u8 as char).to_ascii_lowercase(),
+        _ => char_of(vk, lp).filter(|c| !c.is_control())?,
+    };
+    Some((Key::Char(c), Mods { shift: false, ctrl: true }))
 }
 
 /// 入力に使う字: かな入力ならキーの位置の仮名、Dvorakの読み替えがオンならDvorakの字、それ以外はいまのキー配列の字。
@@ -370,9 +369,9 @@ impl TextService {
             }
         }
         let open = self.is_open();
-        let (empty, converting, tools) = {
+        let (empty, tools) = {
             let st = self.st.borrow();
-            (st.composer.is_empty(), st.composer.is_converting(), st.tools.is_some())
+            (st.composer.is_empty(), st.tools.is_some())
         };
         if empty && !ctrl && !shift && crate::aipanel::wants(vk) {
             return Action::Panel(vk);
@@ -411,15 +410,10 @@ impl TextService {
         if !open {
             return Action::Pass;
         }
-        // 文字種の変換: カタカナはCtrl+K (Mac版) とCtrl+I (WindowsのIME)。
-        if ctrl && !shift && !empty && matches!(vk, 0x4B | 0x49) {
-            return Action::Compose(Key::F(7), Mods { shift: false, ctrl: false });
-        }
-        // 打っている間のCtrl+字 (azooKey-Desktopと同じ割り当て): H 後退、M 確定、P・N 候補の上下、F 右、
-        // J・;・L・: (と ') でF6・F8・F9・F10。Ctrl+Iはカタカナ (WindowsのIME) のままにする
+        // 打っている間のCtrl+字は本家と同じ割り当て。割り当ての無い字も、アプリには渡さない
         if ctrl && !shift && !alt && !empty {
-            if let Some(k) = ctrl_letter_key(vk, lp) {
-                return Action::Compose(k, Mods { shift: false, ctrl: false });
+            if let Some((k, m)) = ctrl_letter_key(vk, lp) {
+                return Action::Compose(k, m);
             }
         }
         if tools {
@@ -487,14 +481,9 @@ impl TextService {
             };
         }
         if let Some(k) = key {
-            // 入力中のTab・上下は、変換していなければ予測に使う
-            if matches!(k, Key::Up) && !converting {
-                return Action::Pass;
-            }
             return Action::Compose(k, m);
         }
-        // ここから先は文字の入力。Ctrl付きはアプリのショートカット (Ctrl+C/V/X/Z/Aなど) に渡す。
-        // Ctrl+K/I (カタカナ) と Ctrl+S (AI) は上で処理済み。
+        // ここから先は文字の入力。Ctrl+字は上で処理済み
         if ctrl {
             return Action::Pass;
         }
@@ -523,6 +512,7 @@ impl TextService {
 
     /// キーを処理して、結果を文書に出す。
     fn compose(this: &ComObject<TextService>, ctx: &ITfContext, key: Key, m: Mods) -> Result<()> {
+        refine::cancel();
         let tid = this.st.borrow().tid;
         // 打ち始めに文脈を読む
         if this.st.borrow().composer.is_empty() {
@@ -541,12 +531,28 @@ impl TextService {
         if key == Key::Char('\0') {
             return Ok(());
         }
-        this.services_run(|c, l, r| c.key(key, m, l, r));
-        Self::flush(this, ctx)
+        let (_, want_refine) = this.services_run(|c, l, r| {
+            let ret = c.key(key, m, l, r);
+            (ret, c.take_refine_wanted())
+        });
+        Self::flush(this, ctx)?;
+        if want_refine {
+            refine::schedule();
+        }
+        Ok(())
     }
 
     /// Composerの状態 (確定した文と未確定文字列) を文書に書く。
     fn flush(this: &ComObject<TextService>, ctx: &ITfContext) -> Result<()> {
+        Self::flush_mode(this, ctx, None, false)
+    }
+
+    fn flush_mode(this: &ComObject<TextService>, ctx: &ITfContext, gate: Option<u64>, async_only: bool) -> Result<()> {
+        if let Some(g) = gate {
+            if refine::current_gen() != g {
+                return Ok(());
+            }
+        }
         let tid = this.st.borrow().tid;
         let cfg = shared::config();
         let (commit, view, frozen) = {
@@ -555,6 +561,9 @@ impl TextService {
             let fz = st.composer.was_frozen();
             (c, st.composer.view(&cfg), fz)
         };
+        if commit.is_some() && gate.is_none() {
+            refine::cancel();
+        }
         let before = this.st.borrow().left.clone();
         if let Some(t) = &commit {
             let mut st = this.st.borrow_mut();
@@ -576,35 +585,64 @@ impl TextService {
         let view2 = view.clone();
         let commit_text = commit.clone();
         let sink: ITfCompositionSink = this.to_interface();
-        edit(ctx, tid, true, move |ec| unsafe {
-            let r = me.write(ec, &c2, &sink, commit.as_deref(), &view2)?;
+        let write = move |ec: u32| -> Result<()> {
+            if let Some(g) = gate {
+                if refine::current_gen() != g {
+                    return Ok(());
+                }
+            }
+            let r = unsafe { me.write(ec, &c2, &sink, commit.as_deref(), &view2)? };
             a2.set(r);
+            if gate.is_some() {
+                crate::maki::monitor(&view2);
+            }
             Ok(())
-        })?;
+        };
+        if async_only {
+            edit_async(ctx, tid, true, write)?;
+        } else {
+            edit(ctx, tid, true, write)?;
+        }
         if let Some(r) = anchor.get() {
             this.st.borrow_mut().last_anchor = Some(r);
         }
-        crate::maki::monitor(&view);
-        crate::emojipick::query(&view.reading);
-        if let Some(t) = &commit_text {
-            if !frozen {
-                Self::proofread(this, t, &before);
+        if gate.is_none() {
+            crate::maki::monitor(&view);
+            crate::emojipick::query(&view.reading);
+            if let Some(t) = &commit_text {
+                if !frozen {
+                    Self::proofread(this, t, &before);
+                }
             }
-        }
-        match &view.cands {
-            Some(cv) => {
-                let me = this.clone();
-                let c3 = ctx.clone();
-                candwin::show(cv, anchor.get().unwrap_or_else(|| crate::caretpos::fallback(Default::default()).unwrap_or_default()), Box::new(move |i| Self::pick(&me, &c3, i)));
-                let me = this.clone();
-                let c4 = ctx.clone();
-                candwin::set_on_page(Box::new(move |down| {
-                    let _ = Self::compose(&me, &c4, if down { Key::PageDown } else { Key::PageUp }, Mods::default());
-                }));
+            match &view.cands {
+                Some(cv) => {
+                    let me = this.clone();
+                    let c3 = ctx.clone();
+                    candwin::show(cv, anchor.get().unwrap_or_else(|| crate::caretpos::fallback(Default::default()).unwrap_or_default()), Box::new(move |i| Self::pick(&me, &c3, i)));
+                    let me = this.clone();
+                    let c4 = ctx.clone();
+                    candwin::set_on_page(Box::new(move |down| {
+                        let _ = Self::compose(&me, &c4, if down { Key::PageDown } else { Key::PageUp }, Mods::default());
+                    }));
+                }
+                None => candwin::hide(),
             }
-            None => candwin::hide(),
         }
         Ok(())
+    }
+
+    fn refine_apply(this: &ComObject<TextService>, gen: u64) {
+        if refine::current_gen() != gen {
+            return;
+        }
+        let ctx = this.st.borrow().ctx.clone();
+        let Some(ctx) = ctx else { return };
+        if this.st.borrow().composition.is_none() {
+            return;
+        }
+        if let Err(e) = Self::flush_mode(this, &ctx, Some(gen), true) {
+            log(&format!("refine apply error {e:?}"));
+        }
     }
 
     /// 候補ウィンドウの行をクリックした。
@@ -614,7 +652,7 @@ impl TextService {
         if !bool_of("proofread", true) {
             return;
         }
-        let notes = tzk_core::proofread::check(shared::data(), committed, before, bool_of("proofread_style", true), bool_of("proofread_repeat", false));
+        let notes = tzk_core::proofread::check(shared::data(), committed, before, bool_of("proofread_style", true), bool_of("proofread_repeat", true));
         if notes.is_empty() {
             return;
         }
@@ -736,6 +774,7 @@ impl TextService {
     }
 
     fn end_composition(this: &ComObject<TextService>, commit: bool) {
+        refine::cancel();
         let ctx = this.st.borrow().ctx.clone();
         let has = this.st.borrow().composition.is_some();
         if commit && has {
@@ -844,6 +883,112 @@ mod pos_retry {
     }
 }
 
+/// 打鍵が止まったら本体に zenz の選び直しを頼み、結果を非同期の編集で文書に当てる。
+mod refine {
+    use super::*;
+    use std::cell::Cell;
+    use std::time::{Duration, Instant};
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
+
+    const POLL_MS: u32 = 30;
+    const MAX_WAIT_MS: u64 = 2000;
+
+    thread_local! {
+        static TIMER: Cell<usize> = const { Cell::new(0) };
+        static GEN: Cell<u64> = const { Cell::new(1) };
+        static PENDING: Cell<u64> = const { Cell::new(0) };
+        static DEADLINE: Cell<Option<Instant>> = const { Cell::new(None) };
+    }
+
+    pub fn current_gen() -> u64 {
+        GEN.get()
+    }
+
+    fn stop_timer() {
+        let t = TIMER.replace(0);
+        if t != 0 {
+            unsafe {
+                let _ = KillTimer(None, t);
+            }
+        }
+    }
+
+    /// タイマーを止めて、予約済みの更新を古くする (キー・フォーカス移動・確定・無効化)。
+    pub fn cancel() {
+        GEN.set(GEN.get().wrapping_add(1).max(1));
+        PENDING.set(0);
+        DEADLINE.set(None);
+        stop_timer();
+    }
+
+    /// 打鍵の返事が選び直しを求めたら、止まるまで待つタイマーを (再) 始める。
+    pub fn schedule() {
+        stop_timer();
+        let g = GEN.get();
+        PENDING.set(g);
+        DEADLINE.set(None);
+        start_timer(tzk_core::compose::ZENZ_DEFER_MS);
+    }
+
+    fn start_timer(ms: u32) {
+        let id = unsafe { SetTimer(None, 0, ms, Some(tick)) };
+        TIMER.set(id);
+    }
+
+    unsafe extern "system" fn tick(_: HWND, _: u32, _: usize, _: u32) {
+        let g = GEN.get();
+        stop_timer();
+        if PENDING.get() != g {
+            return;
+        }
+        let Some(me) = CURRENT.with(|c| c.borrow().clone()) else {
+            PENDING.set(0);
+            DEADLINE.set(None);
+            return;
+        };
+        let (left, right) = {
+            let st = me.st.borrow();
+            (tail(&st.left, LEFT_MAX), st.right.clone())
+        };
+        let ans = {
+            let mut st = me.st.borrow_mut();
+            st.composer.refine(&left, &right)
+        };
+        if PENDING.get() != g || GEN.get() != g {
+            return;
+        }
+        match ans {
+            Some(1) => {
+                let now = Instant::now();
+                let deadline = match DEADLINE.get() {
+                    Some(d) => d,
+                    None => {
+                        let d = now + Duration::from_millis(MAX_WAIT_MS);
+                        DEADLINE.set(Some(d));
+                        d
+                    }
+                };
+                if now >= deadline {
+                    PENDING.set(0);
+                    DEADLINE.set(None);
+                    return;
+                }
+                start_timer(POLL_MS);
+            }
+            Some(2) => {
+                PENDING.set(0);
+                DEADLINE.set(None);
+                TextService::refine_apply(&me, g);
+            }
+            _ => {
+                PENDING.set(0);
+                DEADLINE.set(None);
+            }
+        }
+    }
+}
+
 unsafe fn sub_range(ec: u32, r: &ITfRange, start: usize, len: usize) -> Option<ITfRange> {
     let s = r.Clone().ok()?;
     s.Collapse(ec, TF_ANCHOR_START).ok()?;
@@ -887,6 +1032,7 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
 
     fn Deactivate(&self) -> Result<()> {
         log("deactivate start");
+        refine::cancel();
         crate::voice::shutdown();
         crate::maki::monitor(&View::default());
         let me = self.to_object();
@@ -1043,15 +1189,18 @@ impl ITfThreadMgrEventSink_Impl for TextService_Impl {
     }
     fn OnSetFocus(&self, _focus: Option<&ITfDocumentMgr>, _prev: Option<&ITfDocumentMgr>) -> Result<()> {
         // フォーカスが移ったら、打ちかけの文は確定する
+        refine::cancel();
         let me = self.to_object();
         TextService::end_composition(&me, true);
         me.st.borrow_mut().history.clear();
         Ok(())
     }
     fn OnPushContext(&self, _p: Option<&ITfContext>) -> Result<()> {
+        refine::cancel();
         Ok(())
     }
     fn OnPopContext(&self, _p: Option<&ITfContext>) -> Result<()> {
+        refine::cancel();
         Ok(())
     }
 }
@@ -1059,6 +1208,7 @@ impl ITfThreadMgrEventSink_Impl for TextService_Impl {
 impl ITfCompositionSink_Impl for TextService_Impl {
     fn OnCompositionTerminated(&self, _ec: u32, _c: Option<&ITfComposition>) -> Result<()> {
         // アプリが未確定文字列を確定させた (クリックなど)
+        refine::cancel();
         let mut st = self.st.borrow_mut();
         st.composer.reset();
         st.composition = None;
@@ -1104,6 +1254,7 @@ impl ITfCompartmentEventSink_Impl for TextService_Impl {
 
 impl ITfKeyEventSink_Impl for TextService_Impl {
     fn OnSetFocus(&self, _f: BOOL) -> Result<()> {
+        refine::cancel();
         Ok(())
     }
 
@@ -1128,6 +1279,10 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             Some((k, a)) if k == vk => a,
             _ => self.decide(vk, lparam),
         };
+        // Shiftを押しただけのような、使わないキーでは選び直しを止めない
+        if act != Action::Pass {
+            refine::cancel();
+        }
         // 再変換の取り消しは Esc の時だけ。ほかのキーを打ったら、戻す用の控えは捨てる
         if vk != 0x1B {
             self.st.borrow_mut().reconvert_backup = None;
@@ -1262,6 +1417,7 @@ impl TextService {
 
     /// 選んでいる文 (無ければ直前に確定した文) を変換し直す。
     fn reconvert(this: &ComObject<TextService>, ctx: &ITfContext) {
+        refine::cancel();
         let tid = this.st.borrow().tid;
         // 選んでいなければ、直前に確定した語を対象にする (かなキー2回の再変換)
         let last_word = this.st.borrow().recent.last().map(|(s, _)| s.clone()).filter(|s| !s.is_empty());
@@ -1540,6 +1696,7 @@ pub fn test_key_down_only(vk: u32, lparam: isize) -> i32 {
 /// 道具のウィンドウ (絵文字ピッカー・手書き) から、いまフォーカスのある文書のカーソルの所に字を入れる。
 /// キー入力を送らずにTSFの編集で入れるので、このIMEが字を入力として拾い直すことがない。入れられなければfalse。
 pub fn insert_at_selection(text: &str) -> bool {
+    refine::cancel();
     let Some(me) = CURRENT.with(|c| c.borrow().clone()) else { return false };
     let (tm, tid) = {
         let st = me.st.borrow();
@@ -1566,6 +1723,7 @@ pub fn insert_at_selection(text: &str) -> bool {
 
 /// 絵文字のウィンドウから: 打ちかけがあれば、それを捨てて字を確定する (読みで探した絵文字に置き換える)。打ちかけが無ければinsert_at_selectionと同じ。
 pub fn commit_replacing(text: &str) -> bool {
+    refine::cancel();
     let Some(me) = CURRENT.with(|c| c.borrow().clone()) else { return false };
     if me.st.borrow().composer.is_empty() {
         return insert_at_selection(text);
