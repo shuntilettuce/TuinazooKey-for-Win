@@ -1,8 +1,9 @@
-﻿# 前の版 (0.2.4) を入れたPCを、前の版の更新プログラムで今の版にして確かめる。
-# 更新では前の版の更新プログラムが動くので、今の版のコードの単体試験では分からない。GitHubの試験機で流す。
-#   update.ps1 -Old <前の版の一式> -Package <今の版の一式> -Xtask <xtask.exe> -Out <結果のフォルダ>
+﻿# 前の版 (0.2.4) を入れたPCを今の版に更新して確かめる。GitHubの試験機で流す。
+#   update.ps1 -By <更新の道> -Old <前の版の一式> -Package <今の版の一式> -Xtask <xtask.exe> -Out <結果のフォルダ>
+#   setup    設定の「更新を確認」と同じ道。前の版がzipを展開し、今の版のインストーラーを動かす
+#   updater  前の版の tuinazookey-update.exe。前の版のコードで登録を切り替えるので、今の版の単体試験では分からない
 # アプリを開いたまま更新した時の形にするため、前の版のDLLで打つアプリを、更新の前から後まで開いておく。
-param([Parameter(Mandatory)][string]$Old, [Parameter(Mandatory)][string]$Package, [Parameter(Mandatory)][string]$Xtask, [Parameter(Mandatory)][string]$Out)
+param([Parameter(Mandatory)][ValidateSet('setup', 'updater')][string]$By, [Parameter(Mandatory)][string]$Old, [Parameter(Mandatory)][string]$Package, [Parameter(Mandatory)][string]$Xtask, [Parameter(Mandatory)][string]$Out)
 $ErrorActionPreference = 'Stop'
 if (-not $env:GITHUB_ACTIONS) { throw '普段使いのPCの版を入れ替えてしまうので、試験機でだけ動かす' }
 $repo = Split-Path $PSScriptRoot
@@ -33,9 +34,9 @@ $from = Split-Path (Split-Path (Reg 'HKCU' '')) -Leaf
 Say "  前の版: $from"
 New-Item -ItemType Directory -Force $user | Out-Null
 Add-Content "$user\settings.tsv" "maki_sound`t0" -Encoding ascii
-$kept = Get-Content "$user\settings.tsv" -Raw
+[IO.File]::AppendAllText("$user\user_dict.tsv", "てすとご`t試験語`t名詞`n")
 
-# ---- 更新の表。中身は公開する物と同じ作り方で、置き場所だけを手元のフォルダにする
+# ---- 配布のzipと更新の表。中身は公開する物と同じ作り方で、置き場所だけを手元のフォルダにする
 New-Item -ItemType Directory -Force "$repo\dist" | Out-Null
 Copy-Item $Package "$repo\dist\package" -Recurse
 $to = (Get-Item "$Package\tuinazookey.dll").VersionInfo.FileVersion -replace '^(\d+\.\d+\.\d+).*', '$1'
@@ -43,27 +44,44 @@ $zip = "$repo\dist\tuinazookey-v$to-win64.zip"
 Push-Location "$repo\dist\package"
 & "$env:SystemRoot\System32\tar.exe" -a -c -f $zip *
 Pop-Location
-$env:TZK_REPO = $repo
-& $Xtask manifest "$repo\release-notes\$to-loop.txt" $zip | ForEach-Object { Say "  $_" }
-$table = "$tmp\latest.tsv"
-$body = [IO.File]::ReadAllText("$repo\dist\upload\latest.tsv") -replace '(?m)^base\t.*$', "base`t$repo\dist"
-[IO.File]::WriteAllText($table, $body, (New-Object Text.UTF8Encoding $false))
+if ($By -eq 'updater') {
+    $env:TZK_REPO = $repo
+    & $Xtask manifest "$repo\release-notes\$to-loop.txt" $zip | ForEach-Object { Say "  $_" }
+    $table = "$tmp\latest.tsv"
+    $body = [IO.File]::ReadAllText("$repo\dist\upload\latest.tsv") -replace '(?m)^base\t.*$', "base`t$repo\dist"
+    [IO.File]::WriteAllText($table, $body, (New-Object Text.UTF8Encoding $false))
+}
 
-# ---- 前の版のDLLで打つアプリ。更新と後片付けが済むまで開いておく
-Set-Content "$repo\tests\ci-open.txt" @('wait 3000', 'type kyouhaiitenkidesu', 'expect 今日はいい天気です', 'key ENTER', 'clear', 'wait 40000', 'type kyouhaiitenkidesu', 'expect 今日はいい天気です', 'key ENTER', 'clear', 'wait 40000', 'type kyouhaiitenkidesu', 'expect 今日はいい天気です', 'key ENTER') -Encoding utf8
-$env:TZK_DLL = "$app\$from\tuinazookey.dll"
-$env:TZK_TEST_USER = "$tmp\tzk-test-open"
-# 試験機では、見えないデスクトップで入力方式を選べない
-$env:TZK_DESKTOP = 'default'
-$open = Start-Process $Xtask -ArgumentList 'test-ui ci-open.txt' -PassThru -WindowStyle Hidden -RedirectStandardOutput "$Out\open.log" -RedirectStandardError "$Out\open.log.err"
+# ---- 前の版のDLLで打つアプリ。更新と後片付けが済むまで開いておく。設定も変換プロセスも、普段使いと同じ物を使わせる
+$vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+$fw = "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319"
+$refs = 'WPF\PresentationCore.dll', 'WPF\PresentationFramework.dll', 'WPF\WindowsBase.dll', 'System.Xaml.dll' | ForEach-Object { "-r:$fw\$_" }
+& "$vs\MSBuild\Current\Bin\Roslyn\csc.exe" -nologo -nowarn:8012 -platform:x64 -target:winexe "-out:$tmp\harness.exe" $refs "$repo\tests\harness.cs"
+if ($LASTEXITCODE) { throw 'harnessのビルドに失敗' }
+$type = 'type kyouhaiitenkidesu', 'expect 今日はいい天気です', 'key ENTER', 'clear'
+Set-Content "$tmp\open.txt" (@('wait 3000') + $type + @('wait 40000') + $type + @('wait 40000') + $type) -Encoding utf8
+$env:TZK_DEBUG = '1'
+$open = Start-Process "$tmp\harness.exe" -ArgumentList "`"$app\$from\tuinazookey.dll`" `"$tmp\open.txt`" `"$Out\open.log`"" -PassThru
 $null = $open.Handle
-$env:TZK_DLL = $env:TZK_TEST_USER = $null
 Start-Sleep 12
+function Hosts { @(Get-Process tuinazookey-host -ErrorAction SilentlyContinue | ForEach-Object { Split-Path (Split-Path $_.Path) -Leaf }) }
+Say "  更新の前の変換プロセス: $(Hosts)"
+Check '更新の前は前の版の変換プロセス' ("$(Hosts)" -eq $from)
 
-# ---- 前の版の更新プログラムを動かす。終わりの画面が出たら閉じる
-$env:TZK_UPDATE_URL = $table
+# ---- 更新する。終わりの画面が出たら閉じる
 $t = Get-Date
-$up = Start-Process "$app\$from\tuinazookey-update.exe" -ArgumentList '--yes' -PassThru
+if ($By -eq 'setup') {
+    # 前の版のrelease.rsと同じ置き場所と起動のしかた
+    $x = "$app\download\1-1\x"
+    New-Item -ItemType Directory -Force $x | Out-Null
+    & "$env:SystemRoot\System32\tar.exe" -xf $zip -C $x
+    $up = Start-Process "$x\tuinazookey-setup.exe" -WorkingDirectory $x -PassThru
+    $end = 'TuinazooKey'
+} else {
+    $env:TZK_UPDATE_URL = $table
+    $up = Start-Process "$app\$from\tuinazookey-update.exe" -ArgumentList '--yes' -PassThru
+    $end = 'インストール完了'
+}
 $null = $up.Handle
 $titles = New-Object System.Collections.Generic.List[string]
 $done = Until 180 {
@@ -71,13 +89,13 @@ $done = Until 180 {
     if ($up.HasExited) { return $true }
     $w = $up.MainWindowTitle
     if ($w -and -not $titles.Contains($w)) { $titles.Add($w) }
-    if ($w -match '完了|できません|お使い') { $null = $up.CloseMainWindow() }
+    if ($w -eq $end -or $w -match 'できません') { $null = $up.CloseMainWindow() }
     $false
 }
 if (-not $done) { $up.Kill() }
 $env:TZK_UPDATE_URL = $null
 Say "  更新: $([int]((Get-Date) - $t).TotalSeconds)秒 / 出た画面: $($titles -join ' → ')"
-Check '更新が終わる' ($done -and $titles.Contains('インストール完了'))
+Check '更新が終わる' ($done -and $up.ExitCode -eq 0 -and $titles.Contains($end))
 Check '開いたままのアプリがまだ動いている' (-not $open.HasExited)
 Check '64bitの登録が今の版' ((Reg 'HKCU' '') -eq "$app\$to\tuinazookey.dll")
 Check '32bitの登録が今の版' ((Reg 'HKCU' 'WOW6432Node\') -eq "$app\$to\x86\tuinazookey.dll")
@@ -85,19 +103,30 @@ Check 'アプリの一覧の版' ((Get-ItemProperty 'HKCU:\Software\Microsoft\Wi
 $diff = @(Get-ChildItem $Package -Recurse -File | Where-Object { -not (Same $_.FullName ("$app\$to" + $_.FullName.Substring($Package.Length))) })
 $diff | ForEach-Object { Say "  違う: $($_.Name)" }
 Check '一式が全部入っている' ($diff.Count -eq 0)
-Check '設定が残る' ((Get-Content "$user\settings.tsv" -Raw) -eq $kept)
+Check '設定と登録した単語が残る' ((Get-Content "$user\settings.tsv" -Raw) -match 'maki_sound\t0' -and (Get-Content "$user\user_dict.tsv" -Raw -Encoding utf8) -match '試験語')
 
-# ---- 更新の後に開いたアプリが起動する変換プロセスが、Windowsの登録が指す前の版のフォルダを直す
+# ---- Windowsの登録が指す、前の版のフォルダ
 Say "  Windowsの登録: $(Reg 'HKLM' '')"
-Check '直す前は前の版' (-not (Same "$app\$from\tuinazookey.dll" "$Package\tuinazookey.dll"))
-$h = Start-Process "$app\$to\tuinazookey-host.exe" -WorkingDirectory $app -PassThru
-Check 'Windowsの登録が指すDLLが今の版になる' (Until 60 { (Same "$app\$from\tuinazookey.dll" "$Package\tuinazookey.dll") -and (Same "$app\$from\x86\tuinazookey.dll" "$Package\x86\tuinazookey.dll") })
+function Fixed { (Same "$app\$from\tuinazookey.dll" "$Package\tuinazookey.dll") -and (Same "$app\$from\x86\tuinazookey.dll" "$Package\x86\tuinazookey.dll") }
+if ($By -eq 'setup') {
+    Check 'Windowsの登録が指すDLLが今の版になる' (Fixed)
+    Say "  更新の後の変換プロセス: $(Hosts)"
+    Check '変換プロセスは今の版の1つだけ' ("$(Hosts)" -eq $to)
+} else {
+    # 前の版の更新プログラムは直さない。更新の後に開いたアプリが起動する、今の版の変換プロセスが直す
+    Check '直す前は前の版' (-not (Fixed))
+    Start-Process "$app\$to\tuinazookey-host.exe" -WorkingDirectory $app
+    Check 'Windowsの登録が指すDLLが今の版になる' (Until 60 { Fixed })
+    Say "  更新の後の変換プロセス: $(Hosts)"
+}
 $names = [IO.Directory]::GetFiles('\\.\pipe\') | Where-Object { $_ -match 'tuinazookey-.*-(\d+\.\d+\.\d+)$' } | ForEach-Object { $Matches[1] } | Sort-Object -Unique
 Say "  答える版: $($names -join ' ')"
 Check '前の版のDLLにも答える' ($names -contains $from)
 
 # ---- 開いたままのアプリは、更新と後片付けの後も打てる
 Check '開いたままのアプリが終わりまで進む' (Until 150 { $open.HasExited })
+if ($By -eq 'setup') { Check '開いたままのアプリも、今の版の変換プロセスを使う' ("$(Hosts)" -eq $to) }
+Copy-Item "$tmp\tuinazookey.log" "$Out\tuinazookey.log" -ErrorAction SilentlyContinue
 Get-Content "$Out\open.log" -Encoding utf8 | Where-Object { $_ -match 'PASS|FAIL|RESULT|timeout' } | ForEach-Object { Say "  $_" }
 Check '開いたままのアプリで打てる' ($open.HasExited -and $open.ExitCode -eq 0)
 

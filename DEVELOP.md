@@ -52,7 +52,7 @@ ARM版のWindowsでは、ARM64のアプリとx64のアプリが同じ64bitの登
 
 - 本体・インストーラー・更新の道具はx64のものだけを配り、ARMではエミュレーションで動かします
 - llama.cppはMSVCでARM64向けにビルドできないので、`crates/zenz`はARM64では中身の無い`none.rs`になります
-- 開発のPCがx64の時は動かして試せません。`.github/workflows/package-test.yml`がGitHubのARMとx64の試験機で配布の一式を入れ、`tests/package.ps1`で登録・読み込み・入力・削除まで確かめます。前の版の更新プログラムでの更新は`tests/update.ps1`で確かめます
+- 開発のPCがx64の時は動かして試せません。`.github/workflows/package-test.yml`がGitHubのARMとx64の試験機で配布の一式を入れ、`tests/package.ps1`で登録・読み込み・入力・削除まで確かめます。前の版からの更新は`tests/update.ps1`で確かめます
 
 ## xtask
 

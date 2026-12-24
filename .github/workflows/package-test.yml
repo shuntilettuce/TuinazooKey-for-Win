@@ -67,10 +67,14 @@ jobs:
           path: rel/out
           retention-days: 7
 
-  # 前の版の更新プログラムで今の版にする。アプリを開いたまま更新した時の動きも見る
+  # 前の版から今の版に更新する。アプリを開いたまま更新した時の動きも見る
   update:
     name: 前の版から更新する
     needs: package
+    strategy:
+      fail-fast: false
+      matrix:
+        by: [setup, updater]
     runs-on: windows-2022
     timeout-minutes: 20
     steps:
@@ -84,11 +88,11 @@ jobs:
         run: |
           gh release download v0.2.4-win -R ${{ github.repository }} --pattern 'tuinazookey-v0.2.4-win64.zip' --dir rel
           Expand-Archive rel\tuinazookey-v0.2.4-win64.zip rel\old
-          .\tests\update.ps1 -Old "$pwd\rel\old" -Package "$pwd\rel\package" -Xtask "$pwd\rel\xtask\xtask.exe" -Out "$pwd\rel\out"
+          .\tests\update.ps1 -By ${{ matrix.by }} -Old "$pwd\rel\old" -Package "$pwd\rel\package" -Xtask "$pwd\rel\xtask\xtask.exe" -Out "$pwd\rel\out"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: result-update
+          name: result-update-${{ matrix.by }}
           path: rel/out
           retention-days: 7
 
