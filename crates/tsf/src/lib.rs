@@ -44,12 +44,11 @@ mod recognize;
 mod settings;
 mod tips;
 mod toranomaki;
+mod hearing;
 mod host;
 mod ipc;
+mod keyspec;
 mod session;
-// 音声入力は本家2.797の端末内の認識に合わせるまで入口を外している (0.2.2)
-#[allow(dead_code)]
-mod voice;
 mod update;
 
 /// 常駐の本体 (tuinazookey-host.exe) の入口。
@@ -332,6 +331,7 @@ pub unsafe extern "system" fn TzkTestSetting(key: *const u16, value: *const u16)
             "textproc" => textproc::test_press(num(0), num(1)),
             "tablesave" => tableui::test_add_save(rest.first().copied().unwrap_or("qq"), rest.get(1).copied().unwrap_or("く")),
             "aitest" => ai::test_connection(|r| crate::diag(&format!("AITEST {r:?}"))),
+            "voice" => crate::diag(&format!("VOICE {}", service::voice::test_state())),
             "killhost" => service::test_kill_host(),
             "localengine" => crate::diag(&format!("LOCALENGINE {}", service::test_local_engine())),
             "aipick" => {

@@ -210,6 +210,8 @@ fn refine_step<J, T: Clone>(run: &mut Option<RefineRun<J, T>>, generation: u64) 
 }
 
 struct Conn {
+    /// つなぎの番号 (音声入力を始めた物を見分ける)
+    id: u64,
     /// このつなぎで話す版 (HELLOで決める)
     proto: u32,
     comp: Composer,
@@ -218,7 +220,8 @@ struct Conn {
 
 impl Default for Conn {
     fn default() -> Conn {
-        Conn { proto: wire::PROTO, comp: Composer::default(), refine: None }
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        Conn { id: NEXT.fetch_add(1, Ordering::Relaxed), proto: wire::PROTO, comp: Composer::default(), refine: None }
     }
 }
 
@@ -232,6 +235,7 @@ impl Conn {
 
 impl Drop for Conn {
     fn drop(&mut self) {
+        crate::hearing::leave(self.id);
         self.cancel_refine();
     }
 }
@@ -265,7 +269,7 @@ fn handle(conn: &mut Conn, msg: &[u8]) -> Option<Vec<u8>> {
     let mut r = Reader::new(msg);
     let mut w = Writer::default();
     let kind = r.u8()?;
-    if kind != req::REFINE {
+    if kind != req::REFINE && kind != req::VOICE {
         conn.cancel_refine();
     }
     if kind == req::HELLO {
@@ -305,10 +309,14 @@ fn handle(conn: &mut Conn, msg: &[u8]) -> Option<Vec<u8>> {
             conn.comp.reset();
             true
         }
-        req::INSERT_TEXT => {
-            let (text, left, right) = (r.str()?, r.str()?, r.str()?);
-            let z = shared::config().zenz;
-            with_svc(&mut conn.comp, &left, &right, z, false, |c, svc| c.insert_text(&text, svc));
+        req::VOICE => {
+            let (what, left, right) = (r.u8()?, r.str()?, r.str()?);
+            let got = crate::hearing::ask(conn.id, what);
+            if let Some(words) = &got.put {
+                conn.cancel_refine();
+                with_svc(&mut conn.comp, &left, &right, false, false, |c, svc| c.hear(words, svc));
+            }
+            w.u8(got.phase).u8(got.note).str(&got.text);
             true
         }
         req::REFINE => {

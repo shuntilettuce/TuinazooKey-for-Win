@@ -104,6 +104,23 @@ foreach ($a in $archs) {
     }
 }
 
+# ---- 音声入力。試験機にマイクと日本語の声は無いので、ある声で作ったWAVを聞かせて、モデルを開いて最後まで動くかを見る
+Add-Type -AssemblyName System.Speech
+$voice = New-Object System.Speech.Synthesis.SpeechSynthesizer
+$voice.SetOutputToWaveFile("$tmp\voice.wav", (New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo 16000, 'Sixteen', 'Mono'))
+$voice.Speak('Konnichiwa')
+$voice.Dispose()
+foreach ($n in 1, 2) {
+    $t = Get-Date
+    $p = Launch "$App\tuinazookey-voice.exe" "--wav `"$App\assets`" `"$tmp\voice-cache`" `"$tmp\voice.wav`"" "$Out\voice-$n.log"
+    $null = $p.Handle
+    $done = $p.WaitForExit(120000)
+    if (-not $done) { $p.Kill() }
+    $line = Get-Content "$Out\voice-$n.log" -Encoding utf8 | Select-Object -First 1
+    Say "  音声入力 ${n}回目: $([int]((Get-Date) - $t).TotalSeconds)秒 / $line"
+    Check "音声入力のプログラムが動く (${n}回目)" ($done -and $p.ExitCode -eq 0 -and $line)
+}
+
 # ---- 画面の試験。1つ目の種類 (そのPCの普通のアプリ) では全部、ほかは代表だけ
 $some = 'basic.txt', 'select.txt', 'keys.txt', 'zenz-defer.txt', 'host-loss.txt', 'segmentation.txt'
 $all = if ($Scripts) { $Scripts } else { Get-ChildItem "$repo\tests\*.txt" | Where-Object { $_.Name -notlike 'out_*' -and $_.Name -notlike 'ci-*' } | ForEach-Object Name }

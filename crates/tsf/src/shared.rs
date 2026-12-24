@@ -51,7 +51,7 @@ pub fn user_dir() -> PathBuf {
     tzk_install::user_dir()
 }
 
-fn cache_dir() -> PathBuf {
+pub fn cache_dir() -> PathBuf {
     if std::env::var_os("TZK_USER_DIR").is_some() {
         // 試験はユーザーフォルダの中に置く (実物のキャッシュを汚さない)
         return PathBuf::from(std::env::var_os("TZK_USER_DIR").unwrap()).join("cache");

@@ -77,7 +77,7 @@ class Harness
     static readonly Dictionary<string, ushort> Names = new Dictionary<string, ushort> {
         {"SPACE",0x20},{"ENTER",0x0D},{"ESC",0x1B},{"BACK",0x08},{"TAB",0x09},{"LEFT",0x25},{"UP",0x26},{"RIGHT",0x27},{"DOWN",0x28},
         {"HOME",0x24},{"END",0x23},{"DELETE",0x2E},{"PGUP",0x21},{"PGDN",0x22},{"F6",0x75},{"F7",0x76},{"F8",0x77},{"F9",0x78},{"F10",0x79},
-        {"CONVERT",0x1C},{"NONCONVERT",0x1D},{"CTRL",0x11},
+        {"CONVERT",0x1C},{"NONCONVERT",0x1D},{"CTRL",0x11},{"CAPS",0x14},
         {"OEM_1",0xBA},{"OEM_PLUS",0xBB},{"OEM_COMMA",0xBC},{"OEM_MINUS",0xBD},{"OEM_PERIOD",0xBE},{"OEM_2",0xBF},
         {"OEM_3",0xC0},{"OEM_4",0xDB},{"OEM_5",0xDC},{"OEM_6",0xDD},{"OEM_7",0xDE},{"OEM_102",0xE2},
     };
@@ -200,6 +200,18 @@ class Harness
                             }
                             ushort vk = Vk(k);
                             Send(vk, shift, ctrl, cmd == "keyrepeat", alt);
+                        }
+                        break;
+                    // 押したままにする・離す (Ctrlの長押し)
+                    case "hold":
+                    case "release":
+                        {
+                            ushort vk = Vk(arg);
+                            var ks = new byte[256];
+                            GetKeyboardState(ks);
+                            ks[vk] = (byte)(cmd == "hold" ? 0x80 : 0);
+                            SetKeyboardState(ks);
+                            if (cmd == "hold") testKey(vk, new IntPtr((long)(1 | (MapVirtualKeyW(vk, 0) << 16))));
                         }
                         break;
                     case "expect":

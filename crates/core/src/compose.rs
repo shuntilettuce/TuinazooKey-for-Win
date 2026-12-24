@@ -404,6 +404,15 @@ pub struct Fix {
     pub fixed_key_marks: Vec<(usize, usize)>,
 }
 
+/// 聞き取った1語 (音声入力)。品詞の左右の番号は、文節に分けるのに使う。
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Heard {
+    pub text: String,
+    pub reading: String,
+    pub lid: i32,
+    pub rid: i32,
+}
+
 /// 変換した文節。
 #[derive(Clone, Debug)]
 struct Clause {
@@ -568,28 +577,44 @@ impl Composer {
         }
     }
 
-    /// 読み変換を通さず、そのままの表記を未確定の文として入れる (音声入力など)。
-    pub fn insert_text(&mut self, text: &str, svc: &mut Services) {
-        if text.is_empty() {
+    /// 音声入力で聞き取った文を、未確定の文にする。文節ごとに選び直せて、Enterでそのまま確定できる。
+    /// 打っている途中の文があれば、そのカーソルの所に入れる。
+    pub fn hear(&mut self, words: &[Heard], svc: &mut Services) {
+        if words.iter().all(|w| w.text.is_empty()) {
             return;
         }
         self.gen = self.gen.wrapping_add(1);
         self.zenz_pending = None;
         self.refine_wanted = false;
-        self.zenz_live = None;
-        self.zenz_refined = None;
-        if self.conv.is_some() || self.preview.is_some() || !self.fixed.is_empty() {
-            self.reset();
+        if self.is_empty() {
+            let mut reading = String::new();
+            let mut ends = Vec::with_capacity(words.len());
+            for w in words {
+                reading.push_str(if w.reading.is_empty() { &w.text } else { &w.reading });
+                ends.push((u16len(&reading), w.text.clone()));
+            }
+            let pos: Vec<(i32, i32)> = words.iter().map(|w| (w.lid, w.rid)).collect();
+            self.set_reading(&reading);
+            self.preview = Some(phrases(&reading, &ends, &pos));
+            self.reconv = Some(ReconvEdit::Fresh(Instant::now()));
+            return;
         }
-        self.head.flush(svc.table);
-        self.clear_live();
-        self.head.keys.clear();
-        for ch in text.chars() {
-            self.head.units.push(Unit::new(ch, 0));
+        if self.conv.is_none() && self.preview.is_none() && !self.head.shown_pending().is_empty() {
+            self.head.flush(svc.table);
+            self.update_live(svc);
         }
+        // 候補を選んでいなければ、カーソルより後ろの字の前に入れる
+        let back = if self.conv.is_none() { self.shown().1.chars().count() } else { 0 };
+        self.edit_shown(false);
+        let mut units = self.units();
+        let at = if back > 0 { units.len() - back } else { self.head.units.len() };
+        let new: Vec<Uc> = words.iter().flat_map(|w| w.text.chars()).map(|ch| Uc { ch, keys: String::new() }).collect();
+        let to = at + new.len();
+        units.splice(at..at, new);
+        self.put_units(units, Some(to));
         self.pred.clear();
         self.pred_of.clear();
-        self.typed.clear();
+        self.reconv = Some(ReconvEdit::Typing(Instant::now()));
     }
 
     pub fn reset(&mut self) {

@@ -26,7 +26,7 @@ pub const DEFAULT_SHORTCUT: &str = "Ctrl+S";
 
 /// いい感じ変換のショートカット (設定で変えられる)。
 pub fn shortcut() -> String {
-    crate::settings::get("ai_shortcut").filter(|s| crate::voice::parse_shortcut(s).is_some()).unwrap_or_else(|| DEFAULT_SHORTCUT.into())
+    crate::settings::get("ai_shortcut").filter(|s| crate::keyspec::parse_shortcut(s).is_some()).unwrap_or_else(|| DEFAULT_SHORTCUT.into())
 }
 
 /// OpenCode Go (定額の外部API)。OpenAI互換のchat/completions

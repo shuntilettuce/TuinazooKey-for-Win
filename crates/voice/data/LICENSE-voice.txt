@@ -1,0 +1,35 @@
+音声入力の聞き取りモデル (voice_e3.bin・voice_xs3l0.bin)
+
+MIT License (全文は下に)。Copyright (c) 2026 shuntilettuce
+shunti IME (https://github.com/shuntilettuce/Japanese-IME-for-HarmonyOS-next) の音声入力と同じモデルです。
+
+■ 学習に使ったもの
+どれも元のデータや重みは、この配布物に入っていません。
+
+・ReazonSpeech v2 (https://huggingface.co/datasets/reazon-research/reazonspeech): 日本の著作権法第30条の4に基づき学習に使いました
+・japanese-wav2vec2-large-hiragana-ctc (sakasegawa、Apache License 2.0) と japanese-wav2vec2-large (Reazon Human Interaction Lab、Apache License 2.0): 書き起こしの読みを決めるのに使いました
+・wav2vec2-xlsr-53-espeak-cv-ft (Facebook AI、Apache License 2.0): 発音の記号を付けるのに使いました
+・UniDic 現代書き言葉 2025.12 (国立国語研究所、修正BSDライセンスを選択)・SudachiDict (Works Applications、Apache License 2.0)・Open JTalkの辞書 (修正BSDライセンス): 読みとアクセントを付けるのに使いました
+
+────────────────────────
+MIT License
+
+Copyright (c) 2026 shuntilettuce
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

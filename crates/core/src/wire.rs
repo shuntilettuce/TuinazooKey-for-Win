@@ -305,8 +305,49 @@ pub mod req {
     pub const EXTRA: u8 = 3;
     pub const RECONVERT: u8 = 4;
     pub const RESET: u8 = 5;
-    pub const INSERT_TEXT: u8 = 6;
+    // 6は使っていない (0.2.5までの音声入力の試作)
+    /// 音声入力。返事は、段階 (voice::phase)・知らせ (voice::note)・聞き取っている文の後ろに、いつもの様子
+    pub const VOICE: u8 = 8;
     pub const REFINE: u8 = 7;
+}
+
+/// 音声入力のやりとりの値。
+pub mod voice {
+    /// 頼み
+    pub mod op {
+        /// 聞き取りを始める
+        pub const START: u8 = 1;
+        /// 様子を聞く。聞き取り終わっていれば、本体が文を未確定の文に入れる
+        pub const POLL: u8 = 2;
+        /// 録音を終えて、最後まで聞き取る
+        pub const STOP: u8 = 3;
+        /// 聞き取った文を捨てる
+        pub const CANCEL: u8 = 4;
+        /// 待たずに、ここまでに聞き取った文を未確定の文に入れる
+        pub const TAKE: u8 = 5;
+        /// 直前に聞き取った文を、もう一度未確定の文に入れる
+        pub const RECALL: u8 = 6;
+    }
+    /// 段階
+    pub mod phase {
+        pub const IDLE: u8 = 0;
+        pub const STARTING: u8 = 1;
+        pub const LISTENING: u8 = 2;
+        pub const FINISHING: u8 = 3;
+    }
+    /// 知らせ
+    pub mod note {
+        pub const NONE: u8 = 0;
+        /// 文を未確定の文に入れた
+        pub const PUT: u8 = 1;
+        /// 聞き取れた文が無かった
+        pub const NOTHING: u8 = 2;
+        /// 初めて使う時の用意をしている
+        pub const PREPARING: u8 = 3;
+        pub const NO_MIC: u8 = 4;
+        pub const DENIED: u8 = 5;
+        pub const NO_ENGINE: u8 = 6;
+    }
 }
 
 /// 本体の返事: 操作の後のComposerの様子。

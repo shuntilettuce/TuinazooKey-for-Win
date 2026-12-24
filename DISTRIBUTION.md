@@ -11,11 +11,12 @@ Tuinazookey for Windowsは、macOSの日本語入力azooKey-Desktopの非公式�
 - `tuinazookey_arm64.dll`: ARM版のアプリ用DLL
 - `tuinazookey_arm64x.dll`: ARM版のWindowsで登録するDLL。中身は無く、呼んだアプリの種類に合わせて上の2つのどちらかへつなぐ
 - `tuinazookey-host.exe`: 辞書・モデル・学習を持つ常駐の本体
+- `tuinazookey-voice.exe`: 音声入力の聞き取り。音声入力を使う時だけ動く
 - `tuinazookey-update.exe`: 0.1.0から移るための更新の道具
 - `assets`: 変換モデル、辞書、表記ゆれ、ライセンス
 - `data`と文書: 同梱データ、`MANUAL.md`、`NOTICE-KanjiVG.txt`、`NOTICE-dictionaries.txt`、`LICENSE-shuntelligence-engine.txt`、`LICENSE-llama.cpp.txt`
 
-`assets`には`shuntelligence-open-S9.bin`、`shuntelligence-open-XS6.bin`、`kkc_lex_clean.bin`、`kkc_variants_clean.tsv`、`LICENSE.txt`、`zenz\ggml-model-Q5_K_M.gguf`が入ります。
+`assets`には`shuntelligence-open-S9.bin`、`shuntelligence-open-XS6.bin`、`kkc_lex_clean.bin`、`kkc_variants_clean.tsv`、`LICENSE.txt`、`zenz\ggml-model-Q5_K_M.gguf`、音声入力の`voice\voice_e3.bin`・`voice\voice_xs3l0.bin`・`voice\LICENSE.txt`が入ります。
 
 ## インストール
 
@@ -61,6 +62,7 @@ Releaseの本文に`<!-- 更新の確認`から`-->`までの行を書くと、�
 
 - shuntelligence Open v2のエンジンとモデル: MIT
 - zenz-v3.2-small (`zenz\ggml-model-Q5_K_M.gguf`、Keita Miwa (Miwa-Keita) 作): CC BY-SA 4.0、改変せず同梱
+- 音声入力のエンジンとモデル: MIT (`voice\LICENSE.txt`)
 - llama.cpp (b4846): MIT (`LICENSE-llama.cpp.txt`)
 - KanjiVGの手書きの字形: CC BY-SA 3.0
 - JMdictの英語の意味: CC BY-SA 4.0。類語は日本語WordNetとPrinceton WordNet
@@ -71,7 +73,7 @@ Releaseの本文に`<!-- 更新の確認`から`-->`までの行を書くと、�
 
 ## 既知の制限
 
-- ARM版のWindowsでは、変換の本体 (`tuinazookey-host.exe`) はx64のものがエミュレーションで動きます。本体に頼めない時にDLLの中で行う変換では、zenzを使いません
+- ARM版のWindowsでは、変換の本体 (`tuinazookey-host.exe`) と音声入力 (`tuinazookey-voice.exe`) はx64のものがエミュレーションで動きます。本体に頼めない時にDLLの中で行う変換では、zenzを使いません
 - ARM版のWindows10には対応していません
 - 巻物とポモドーロの音は、Mac版の録音ではなくこのプログラムが作る音です
 - 郵便番号データは、同梱した時点のものか設定からダウンロードしたものです。自動では更新しません

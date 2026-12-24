@@ -800,6 +800,7 @@ fn deploy_dev() -> R {
     let dst = r.join("dist/tuinazookey.dll");
     put_dll(&r.join("target/release/tuinazookey.dll"), &dst)?;
     put_dll(&r.join("target/release/tuinazookey-host.exe"), &r.join("dist/tuinazookey-host.exe"))?;
+    put_dll(&r.join("target/release/tuinazookey-voice.exe"), &r.join("dist/tuinazookey-voice.exe"))?;
     let key = format!(r"Software\Classes\CLSID\{CLSID}\InprocServer32");
     reg_set(&key, None, &plain(&dst))?;
     reg_set(&key, Some("ThreadingModel"), "Apartment")?;
@@ -867,10 +868,11 @@ fn package() -> R {
     let out = r.join("dist/package");
     // 配る物にビルドしたPCのパス (ユーザー名) を残さない
     let home = std::env::var("USERPROFILE").map_err(e)?;
-    let remap = format!("--remap-path-prefix={}=src\u{1f}--remap-path-prefix={home}=home", plain(&r));
+    // Cのランタイムは中に入れる。Visual C++の再頒布パッケージが無いPCでは、外のDLL (msvcp140.dllなど) を探して起動できない
+    let remap = format!("--remap-path-prefix={}=src\u{1f}--remap-path-prefix={home}=home\u{1f}-Ctarget-feature=+crt-static", plain(&r));
     // 配る物は必ずここで作り直す (前は作り置きを写していたので、32bitのDLLだけ古いアイコンのまま配られた)
     for args in [
-        &["build", "--release", "-p", "tzk-tsf", "-p", "tuinazookey-setup"][..],
+        &["build", "--release", "-p", "tzk-tsf", "-p", "tzk-voice", "-p", "tuinazookey-setup"][..],
         &["build", "--release", "-p", "tzk-tsf", "--target", "i686-pc-windows-msvc"][..],
         // ARMのPCのアプリに読み込ませるDLL (rustup target add aarch64-pc-windows-msvc が要る)
         &["build", "--release", "-p", "tzk-tsf", "--lib", "--target", "aarch64-pc-windows-msvc"][..],
@@ -896,9 +898,11 @@ fn package() -> R {
     copy(&r.join("target/release/tuinazookey-setup.exe"), &out.join("tuinazookey-setup.exe"))?;
     copy(&r.join("target/release/tuinazookey-update.exe"), &out.join("tuinazookey-update.exe"))?;
     copy(&r.join("target/release/tuinazookey-host.exe"), &out.join("tuinazookey-host.exe"))?;
-    for f in ["kkc_lex_clean.bin", "kkc_variants_clean.tsv", "shuntelligence-open-S9.bin", "shuntelligence-open-XS6.bin", "LICENSE.txt"] {
+    copy(&r.join("target/release/tuinazookey-voice.exe"), &out.join("tuinazookey-voice.exe"))?;
+    for f in ["kkc_lex_clean.bin", "kkc_variants_clean.tsv", "shuntelligence-open-S9.bin", "shuntelligence-open-XS6.bin", "voice/voice_e3.bin", "voice/voice_xs3l0.bin", "LICENSE.txt"] {
         copy(&top.join("assets").join(f), &out.join("assets").join(f))?;
     }
+    copy(&r.join("crates/voice/data/LICENSE-voice.txt"), &out.join("assets/voice/LICENSE.txt"))?;
     copy(&top.join("assets/zenz/ggml-model-Q5_K_M.gguf"), &out.join("assets/zenz/ggml-model-Q5_K_M.gguf"))?;
     for ent in std::fs::read_dir(top.join("data")).map_err(e)?.flatten() {
         let name = ent.file_name().to_string_lossy().to_string();
@@ -931,6 +935,9 @@ fn package() -> R {
                     let wide: Vec<u8> = user.encode_utf16().flat_map(|c| c.to_le_bytes()).collect();
                     if !user.is_empty() && (b.windows(user.len()).any(|w| w == user.as_bytes()) || b.windows(wide.len()).any(|w| w == wide)) {
                         return Err(format!("{} にユーザー名が残っている", plain(&ent.path())));
+                    }
+                    if let Some(d) = [&b"msvcp140"[..], b"vcruntime140", b"api-ms-win-crt-"].iter().find(|d| b.windows(d.len()).any(|w| w == **d)) {
+                        return Err(format!("{} が {}*.dll を外に求めている", plain(&ent.path()), String::from_utf8_lossy(d)));
                     }
                 }
                 total += m.len();
@@ -1091,6 +1098,16 @@ fn stop_host() {
     std::thread::sleep(std::time::Duration::from_millis(300));
 }
 
+/// Windowsに入っている日本語の合成音声で、文をwav (16kHz・モノラル) にする。
+fn speak(text: &str, wav: &Path) -> bool {
+    const PS: &str = "Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; \
+        $v = $s.GetInstalledVoices() | Where-Object { $_.VoiceInfo.Culture.Name -eq 'ja-JP' } | Select-Object -First 1; if (-not $v) { exit 1 }; \
+        $s.SelectVoice($v.VoiceInfo.Name); $f = New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(16000, 'Sixteen', 'Mono'); \
+        $s.SetOutputToWaveFile($env:TZK_SAY_WAV, $f); $s.Speak($env:TZK_SAY_TEXT); $s.Dispose()";
+    let ran = std::process::Command::new("powershell").args(["-NoProfile", "-Command", PS]).env("TZK_SAY_WAV", wav).env("TZK_SAY_TEXT", text).status();
+    ran.is_ok_and(|s| s.success()) && wav.exists()
+}
+
 fn test_ui(args: &[String]) -> R {
     let script = args.first().ok_or("台本を指定する")?;
     let r = root();
@@ -1125,6 +1142,16 @@ fn test_ui(args: &[String]) -> R {
     std::fs::create_dir_all(&snap).map_err(e)?;
     let log = std::env::temp_dir().join("tuinazookey.log");
     let _ = std::fs::remove_file(&log);
+    // 「# 声: 文」のある台本は、マイクの代わりに合成した声を聞かせる
+    let body = std::fs::read_to_string(&script).map_err(e)?;
+    if let Some(text) = body.lines().find_map(|l| l.strip_prefix("# 声: ")) {
+        let wav = user.join("voice.wav");
+        if !speak(text, &wav) {
+            println!("日本語の合成音声がこのWindowsに無いので飛ばす");
+            return Ok(());
+        }
+        std::env::set_var("TZK_VOICE_WAV", &wav);
+    }
     std::env::set_var("TZK_USER_DIR", &user);
     std::env::set_var("TZK_SNAP_DIR", &snap);
     std::env::set_var("TZK_DEBUG", "1");
@@ -1636,7 +1663,7 @@ fn release_check(args: &[String]) -> R {
         last = n;
         std::thread::sleep(std::time::Duration::from_millis(1000));
     }
-    for need in ["tuinazookey-setup.exe", "tuinazookey.dll", "tuinazookey-host.exe", "x86/tuinazookey.dll", "tuinazookey_arm64.dll", tzk_install::DLL_ARM64X, "assets/kkc_lex_clean.bin", "assets/zenz/ggml-model-Q5_K_M.gguf", "data"] {
+    for need in ["tuinazookey-setup.exe", "tuinazookey.dll", "tuinazookey-host.exe", "tuinazookey-voice.exe", "x86/tuinazookey.dll", "tuinazookey_arm64.dll", tzk_install::DLL_ARM64X, "assets/kkc_lex_clean.bin", "assets/zenz/ggml-model-Q5_K_M.gguf", "assets/voice/voice_e3.bin", "data"] {
         if !out.join(need).exists() {
             return Err(format!("展開したフォルダに {need} がない"));
         }

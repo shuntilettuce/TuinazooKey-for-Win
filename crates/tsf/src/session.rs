@@ -91,28 +91,36 @@ impl Session {
         match got {
             Some(s) => {
                 let ret = s.ret;
-                // 前の確定がまだ取られていなければ、つなげる
-                let prev = self.cache.commit.take();
-                self.cache = s;
-                if let Some(p) = prev {
-                    self.cache.commit = Some(p + self.cache.commit.as_deref().unwrap_or(""));
-                }
+                self.keep(s);
                 Some(ret)
             }
             None => {
-                // 本体が落ちた・入れ替わった。いま出している未確定の文は捨てずに、
-                // 「確定した文」として文書に残す (次の flush で書き出す)。
-                shared::log("session: host lost, freeze composition");
-                let text = self.cache.view.text.clone();
-                if !text.is_empty() {
-                    self.frozen = Some(text);
-                }
-                self.remote = None;
-                self.cache = State::default();
-                self.last_try = None;
+                self.lost("key");
                 None
             }
         }
+    }
+
+    /// 本体から届いた様子を覚える。前の確定がまだ取られていなければ、つなげる。
+    fn keep(&mut self, s: State) {
+        let prev = self.cache.commit.take();
+        self.cache = s;
+        if let Some(p) = prev {
+            self.cache.commit = Some(p + self.cache.commit.as_deref().unwrap_or(""));
+        }
+    }
+
+    /// 本体が落ちた・入れ替わった。いま出している未確定の文は捨てずに、
+    /// 「確定した文」として文書に残す (次の flush で書き出す)。
+    fn lost(&mut self, at: &str) {
+        shared::log(&format!("session: host lost ({at}), freeze composition"));
+        let text = self.cache.view.text.clone();
+        if !text.is_empty() {
+            self.frozen = Some(text);
+        }
+        self.remote = None;
+        self.cache = State::default();
+        self.last_try = None;
     }
 
     /// 頼む。本体を失ったら、打っていた文は確定扱いにして (frozen)、本体を起こし直してから
@@ -225,38 +233,41 @@ impl Session {
         match got {
             Some(s) => {
                 let refine = s.refine;
-                let prev = self.cache.commit.take();
-                self.cache = s;
-                if let Some(p) = prev {
-                    self.cache.commit = Some(p + self.cache.commit.as_deref().unwrap_or(""));
-                }
+                self.keep(s);
                 Some(refine)
             }
             None => {
-                shared::log("session: refine lost host");
-                let text = self.cache.view.text.clone();
-                if !text.is_empty() {
-                    self.frozen = Some(text);
-                }
-                self.remote = None;
-                self.cache = State::default();
-                self.last_try = None;
+                self.lost("refine");
                 None
             }
         }
     }
 
-    pub fn insert_text(&mut self, text: &str, left: &str, right: &str) {
+    /// 音声入力を頼む (wire::voice::op)。返事は段階・知らせ・聞き取っている文。
+    /// 聞き取るのは本体だけがする。本体が無い時はNone。
+    pub fn voice(&mut self, what: u8, left: &str, right: &str) -> Option<(u8, u8, String)> {
+        if what == wire::voice::op::START {
+            self.connect();
+        }
         let left = &shared::with_profile(left);
-        self.connect();
-        if self.remote_on() {
-            let mut w = Writer::default();
-            w.u8(req::INSERT_TEXT).str(text).str(left).str(right);
-            if self.ask_retry(w).is_some() {
-                return;
+        let c = self.remote.as_ref()?;
+        let mut w = Writer::default();
+        w.u8(req::VOICE).u8(what).str(left).str(right);
+        let got = c.call(&w.0, CALL_MS).and_then(|b| {
+            let mut r = Reader::new(&b);
+            let head = (r.u8()?, r.u8()?, r.str()?);
+            Some((head, State::read(&mut r)?))
+        });
+        match got {
+            Some((head, s)) => {
+                self.keep(s);
+                Some(head)
+            }
+            None => {
+                self.lost("voice");
+                None
             }
         }
-        self.run_local(left, right, |c, svc| c.insert_text(text, svc))
     }
 
     pub fn is_empty(&self) -> bool {

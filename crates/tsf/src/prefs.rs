@@ -300,6 +300,9 @@ const TABS: &[Tab] = &[
                     t("巻物を画面の中央に表示する（カーソルの位置によらない）", "maki_center", false),
                     t("巻物モニター：巻物を消さない（自分で消すまで表示し続ける）", "maki_keep", false),
                     t("Ctrlキーの二度押しで巻物の表示を切り替える", "ctrl_double_maki", true),
+                    t("Ctrlキーを長押ししている間だけ音声入力する（離すと未確定文になります）", "voice_ptt", true),
+                    t("音声入力で「えーと」「あのー」等のフィラーを落とす", "voice_fillers", true),
+                    note("音声入力は、入力メニューとCtrl+Shift+8、Caps Lockキーの二度押しでも始められます。声はこのPCの中だけで聞き取り、外へは送りません。単語登録した語は、音声入力でも優先して認識します（新しい登録ほど優先。最大60語まで）。"),
                     t("巻物モニター：読みを表示する", "maki_reading", true),
                     t("巻物モニター：変換した漢字を表示する", "maki_kanji", true),
                     t("巻物モニター：開いた時にアルファベットを表示する", "maki_alpha", true),
@@ -1538,7 +1541,7 @@ fn capture_shortcut_key(vk: u32) -> bool {
         invalidate();
         return true;
     }
-    if crate::voice::is_modifier(vk) {
+    if crate::keyspec::is_modifier(vk) {
         return true;
     }
     let (ctrl, alt, shift) = unsafe {
@@ -1549,7 +1552,7 @@ fn capture_shortcut_key(vk: u32) -> bool {
         )
     };
     let vk = if ctrl { crate::shared::keyboard_layout().map_ctrl(vk) } else { vk };
-    match crate::voice::format_shortcut(vk, ctrl, alt, shift) {
+    match crate::keyspec::format_shortcut(vk, ctrl, alt, shift) {
         Some(s) => {
             crate::settings::set(key, &s);
             P.with(|p| {

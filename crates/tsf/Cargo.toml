@@ -20,8 +20,6 @@ features = [
     "Foundation",
     "Foundation_Collections",
     "Foundation_Numerics",
-    "Globalization",
-    "Media_SpeechRecognition",
     "Win32_Foundation",
     "Win32_Security",
     "Win32_System_Com",

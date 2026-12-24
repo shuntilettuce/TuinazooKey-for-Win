@@ -249,6 +249,10 @@ enum Action {
     Kill(bool),
     /// 何も打っていない時のCtrl+Y: 切り取った文の貼り付け
     Yank,
+    /// 聞き取っている間のEsc
+    VoiceEsc,
+    /// 聞き取った文を未確定の文にしてから、このキーを使う
+    VoiceTake,
     /// 押しっぱなしの繰り返し。何もせずに受け取る (ウィンドウの開け閉めが往復しないように)
     Eat,
 }
@@ -365,6 +369,9 @@ impl TextService {
         if vk == VK_PACKET.0 as u32 {
             return Action::Pass;
         }
+        if let Some(a) = voice::key(vk, ctrl, alt, shift) {
+            return a;
+        }
         let vkk = VIRTUAL_KEY(vk as u16);
         // US配列 (kbd101) のAlt+`は、Alt付きの漢字キーとして届く。PreserveKeyでは拾えないので、ここで入切する
         if vkk == VK_KANJI {
@@ -378,7 +385,7 @@ impl TextService {
         // Ctrlと一緒の英字は、設定の「キーボード配列」の字で見る
         let cvk = if ctrl { shared::keyboard_layout().map_ctrl(vk) } else { vk };
         // いい感じ変換 (打っている時)
-        if crate::ai::enabled() && !self.st.borrow().composer.is_empty() && crate::voice::shortcut_matches(&crate::ai::shortcut(), cvk, ctrl, alt, shift) {
+        if crate::ai::enabled() && !self.st.borrow().composer.is_empty() && crate::keyspec::shortcut_matches(&crate::ai::shortcut(), cvk, ctrl, alt, shift) {
             return if repeat { Action::Eat } else { Action::AiConvert };
         }
         if alt {
@@ -680,6 +687,8 @@ impl TextService {
             let fz = st.composer.was_frozen();
             (c, st.composer.view(&cfg), fz)
         };
+        let mut view = view;
+        voice::overlay(&mut view);
         if commit.is_some() && gate.is_none() {
             refine::cancel();
         }
@@ -935,6 +944,7 @@ impl TextService {
 
     fn end_composition(this: &ComObject<TextService>, commit: bool) {
         refine::cancel();
+        voice::settle();
         let ctx = this.st.borrow().ctx.clone();
         let has = this.st.borrow().composition.is_some();
         if commit && has {
@@ -977,6 +987,8 @@ unsafe fn anchor_rect(ctx: &ITfContext, ec: u32, r: &ITfRange, at: usize, retry:
     }
     (caretpos::fallback(hwnd).unwrap_or_default(), false)
 }
+
+pub mod voice;
 
 /// 位置をすぐ教えないアプリ (Discord phoenix・Firefox) で、少し待って取り直す。
 mod pos_retry {
@@ -1194,10 +1206,10 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
     fn Deactivate(&self) -> Result<()> {
         log("deactivate start");
         refine::cancel();
-        crate::voice::shutdown();
         crate::maki::monitor(&View::default());
         let me = self.to_object();
         TextService::end_composition(&me, true);
+        voice::stop_timer();
         let (tm, tid, tmc, oc, lb) = {
             let st = self.st.borrow();
             (st.tm.clone(), st.tid, st.tm_cookie, st.open_cookie, st.langbar.clone())
@@ -1369,9 +1381,13 @@ impl ITfThreadMgrEventSink_Impl for TextService_Impl {
 }
 
 impl ITfCompositionSink_Impl for TextService_Impl {
-    fn OnCompositionTerminated(&self, _ec: u32, _c: Option<&ITfComposition>) -> Result<()> {
+    fn OnCompositionTerminated(&self, ec: u32, c: Option<&ITfComposition>) -> Result<()> {
         // アプリが未確定文字列を確定させた (クリックなど)
         refine::cancel();
+        if let Some(c) = c {
+            voice::unmark(ec, c);
+        }
+        voice::settle();
         let mut st = self.st.borrow_mut();
         st.composer.reset();
         st.composition = None;
@@ -1429,7 +1445,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
         let act = self.decide(vk, lparam);
         let eat = act != Action::Pass;
         // 切り取りをつなぐのは、続けて押した時だけ
-        if !matches!(act, Action::Kill(_)) && !crate::voice::is_modifier(vk) {
+        if !matches!(act, Action::Kill(_)) && !crate::keyspec::is_modifier(vk) {
             KILL.with(|k| k.borrow_mut().chain = false);
         }
         // OnKeyDown でもう一度 decide すると、かなキー2回のような「1回だけ効く」判断が消える。
@@ -1443,10 +1459,14 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
         let repeat = (lparam.0 as u32) & (1 << 30) != 0;
         // アプリによっては OnTestKeyDown が来ず、OnKeyDown だけが来る (Ctrl など)。
         self.track_ctrl_once(vk, repeat);
-        let act = match PENDING_KEY.with(|p| p.borrow_mut().take()) {
+        let mut act = match PENDING_KEY.with(|p| p.borrow_mut().take()) {
             Some((k, a)) if k == vk => a,
             _ => self.decide(vk, lparam),
         };
+        if act == Action::VoiceTake {
+            voice::take();
+            act = self.decide(vk, lparam);
+        }
         // Shiftを押しただけのような、使わないキーでは選び直しを止めない
         if act != Action::Pass {
             refine::cancel();
@@ -1474,6 +1494,10 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 return Ok(TRUE);
             }
             Action::Eat => return Ok(TRUE),
+            Action::VoiceEsc => {
+                voice::escape();
+                return Ok(TRUE);
+            }
             Action::Meaning(k) => {
                 match k {
                     MeaningKey::Focus => crate::panel::focus_meaning(true),
@@ -1568,6 +1592,7 @@ impl TextService {
             !dup
         });
         if fresh {
+            voice::seen(self, vk, repeat);
             self.track_ctrl(vk, true, repeat);
         }
     }
@@ -2016,97 +2041,6 @@ pub fn commit_replacing(text: &str) -> bool {
     }
     .into();
     unsafe { ctx.RequestEditSession(tid, &s, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE).map(|hr| hr.is_ok()).unwrap_or(false) }
-}
-
-/// 音声入力を始める。
-pub fn voice_start() {
-    if crate::voice::is_active() {
-        return;
-    }
-    crate::voice::start();
-    if crate::voice::is_active() {
-        voice_show("聞き取り中");
-    }
-}
-
-/// 入力メニューの「音声入力」: 聞き取り中なら止め、そうでなければ始める。
-pub fn voice_toggle_now() {
-    if crate::voice::is_active() {
-        crate::voice::request_stop();
-    } else {
-        voice_start();
-    }
-}
-
-/// Escで音声入力を取り消す。聞き取った文は入れず、取り消したことを知らせる。
-pub fn voice_cancel() {
-    if !crate::voice::is_active() {
-        return;
-    }
-    crate::voice::request_cancel();
-    crate::maki::monitor(&View::default());
-    crate::maki::say("開始を取り消しました");
-}
-
-fn voice_show(text: &str) {
-    let mut v = View::default();
-    v.text = text.to_string();
-    let len = v.text.encode_utf16().count();
-    v.spans.push(tzk_core::Span { start: 0, len, kind: SpanKind::Input });
-    v.caret = len;
-    crate::maki::monitor(&v);
-}
-
-/// 音声入力のタイマーから呼ぶ (TSFのスレッド)。
-pub fn voice_tick() {
-    for a in crate::voice::poll() {
-        match a {
-            crate::voice::Ui::Update(t) => voice_show(&t),
-            crate::voice::Ui::Accept(t) => {
-                crate::maki::monitor(&View::default());
-                if !t.is_empty() {
-                    voice_insert(&t);
-                }
-            }
-            crate::voice::Ui::Cancel => {
-                crate::maki::monitor(&View::default());
-            }
-            crate::voice::Ui::Error(msg) => {
-                crate::maki::monitor(&View::default());
-                crate::maki::say(msg);
-            }
-        }
-    }
-}
-
-fn voice_insert(text: &str) {
-    let Some(me) = CURRENT.with(|c| c.borrow().clone()) else {
-        crate::maki::say("入力先の欄が見つかりません。文書の欄をクリックしてから押してください");
-        return;
-    };
-    let (tm, tid) = {
-        let st = me.st.borrow();
-        (st.tm.clone(), st.tid)
-    };
-    let Some(ctx) = tm.and_then(|tm| unsafe { tm.GetFocus().ok().and_then(|d| d.GetTop().ok()) }) else {
-        crate::maki::say("入力先の欄が見つかりません。文書の欄をクリックしてから押してください");
-        return;
-    };
-    if me.st.borrow().composer.is_empty() {
-        let me2 = me.clone();
-        let c2 = ctx.clone();
-        let _ = edit(&ctx, tid, false, move |ec| {
-            let (l, r, readable) = unsafe { around(&c2, ec) };
-            let mut st = me2.st.borrow_mut();
-            st.left = if !readable && l.is_empty() { st.history.clone() } else { l };
-            st.right = r;
-            Ok(())
-        });
-    }
-    me.services_run(|c, l, r| c.insert_text(text, l, r));
-    if let Err(e) = TextService::flush(&me, &ctx) {
-        log(&format!("voice insert error {e:?}"));
-    }
 }
 
 /// ショートカットや入力メニューから「道具の一覧」を開く。入力先が無ければ知らせる。

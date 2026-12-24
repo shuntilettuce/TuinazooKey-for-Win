@@ -29,6 +29,17 @@ jobs:
           gh release download v0.2.4-win -R ${{ github.repository }} --pattern 'tuinazookey-v0.2.4-win64.zip' --dir rel
           Expand-Archive rel\tuinazookey-v0.2.4-win64.zip rel\x
           Copy-Item rel\x\assets . -Recurse
+          # 音声入力のモデルが入った版を公開するまでは、同じモデルを使うshunti IMEの配布物から取る
+          if (-not (Test-Path assets\voice)) {
+            gh release download windows-v0.8.6 -R shuntilettuce/Japanese-IME-for-HarmonyOS-next --pattern 'shunti-IME-windows-0.8.6.zip' --dir rel
+            Expand-Archive rel\shunti-IME-windows-0.8.6.zip rel\s
+            New-Item -ItemType Directory assets\voice | Out-Null
+            foreach ($m in @('voice_e3.bin', 'bfa69b59465074187742ce16a51cb649'), @('voice_xs3l0.bin', 'b992e813bd9e03185cf3541272bcb3ef')) {
+              $f = Get-ChildItem rel\s -Recurse -Filter $m[0] | Select-Object -First 1
+              if (-not $f -or (Get-FileHash $f.FullName -Algorithm MD5).Hash -ne $m[1]) { throw "$($m[0]) が違う" }
+              Copy-Item $f.FullName assets\voice
+            }
+          }
       - run: rustup target add i686-pc-windows-msvc aarch64-pc-windows-msvc
       - run: cargo build --release -p xtask
       - run: .\target\release\xtask.exe package

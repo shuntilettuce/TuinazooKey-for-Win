@@ -1,5 +1,5 @@
 // zenz-v3.2-small の推論に使う llama.cpp (b4846) を cmake クレートで静的ビルドする。
-// CPU 専用。MSVC のランタイムは Rust の既定 (/MD) に合わせて MultiThreadedDLL にする。
+// CPU 専用。MSVC のランタイムは Rust の側 (既定は /MD、crt-static なら /MT) に合わせる。
 use std::path::{Path, PathBuf};
 
 fn find_lib_dir(root: &Path, names: &[&str]) -> Option<PathBuf> {
@@ -80,7 +80,8 @@ fn main() {
     }
 
     if msvc {
-        cfg.define("CMAKE_MSVC_RUNTIME_LIBRARY", "MultiThreadedDLL");
+        let inside = std::env::var("CARGO_CFG_TARGET_FEATURE").is_ok_and(|f| f.split(',').any(|f| f == "crt-static"));
+        cfg.static_crt(inside).define("CMAKE_MSVC_RUNTIME_LIBRARY", if inside { "MultiThreaded" } else { "MultiThreadedDLL" });
         // 既定の Release フラグが最適化なしになっていたので明示する。
         // __FILE__ にビルドしたPCのパス (ユーザー名) を残さない
         let trim = format!("/O2 /Ob2 /DNDEBUG \"/d1trimfile:{}\\\\\"", std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default());

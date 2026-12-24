@@ -20,7 +20,7 @@ pub mod text;
 pub mod typo_alts;
 pub mod voicing;
 
-pub use compose::{clause_bounds, Cand, CandKind, CandView, Composer, Config, Key, ListKind, Mods, Services, Span, SpanKind, View};
+pub use compose::{clause_bounds, Cand, CandKind, CandView, Composer, Config, Heard, Key, ListKind, Mods, Services, Span, SpanKind, View};
 pub use tzk_kkc::Engine;
 pub use tzk_zenz::{Selected, Zenz};
 

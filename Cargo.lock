@@ -238,6 +238,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "tzk-voice"
+version = "0.2.6"
+dependencies = [
+ "cc",
+ "windows",
+]
+
+[[package]]
 name = "tzk-zenz"
 version = "0.2.6"
 dependencies = [

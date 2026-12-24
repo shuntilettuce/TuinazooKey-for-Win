@@ -1,0 +1,82 @@
+# 声: 今日はいい天気です。
+# Ctrlの長押しで音声入力。初めは音の辞書を作るので長く待つ
+wait 1500
+# 0.35秒より短ければ始めない
+hold CTRL
+wait 250
+release CTRL
+wait 600
+set tool! voice
+expect 
+# 押している間だけ聞き取り、離すと未確定の文になる
+hold CTRL
+wait 16000
+set tool! voice
+show
+release CTRL
+wait 1500
+set tool! voice
+show
+key ENTER
+wait 300
+expect 今日はいい天気です
+clear
+# 何も聞き取っていない間のほかのキーは、いつもの通り
+hold CTRL
+wait 600
+set tool! voice
+key ctrl+C
+wait 300
+set tool! voice
+expect 
+release CTRL
+wait 300
+# 打っている途中でも、カーソルの所に入る
+type sorede
+hold CTRL
+wait 4500
+show
+release CTRL
+wait 1000
+show
+key ENTER
+wait 300
+expect それで今日はいい天気です
+clear
+# Ctrl+Shift+8で始め、キーを打つと、聞き取った文が未確定になってからそのキーが入る
+key ctrl+shift+8
+wait 4500
+show
+type ne
+wait 300
+show
+key ENTER
+wait 300
+expect 今日はいい天気ですね
+clear
+# 履歴
+set tool! cmd 音声入力の履歴
+wait 400
+show
+key ENTER
+wait 300
+expect 今日はいい天気です
+clear
+# Caps Lockの二度押しで始め、Escで終える
+key CAPS
+wait 150
+key CAPS
+wait 4500
+key ESC
+wait 400
+set tool! voice
+show
+key ENTER
+wait 300
+expect 今日はいい天気です
+# 文を選んでいれば始めない
+selectall
+key ctrl+shift+8
+wait 500
+set tool! voice
+expect 今日はいい天気です

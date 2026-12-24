@@ -338,7 +338,7 @@ impl Composer {
     }
 
     /// 選び終えた文節の後ろの読み (打ったキーつき)。
-    fn units(&self) -> Vec<Uc> {
+    pub(super) fn units(&self) -> Vec<Uc> {
         let ks: Vec<char> = self.head.keys.chars().collect();
         let mut at = 0;
         let mut out = Vec::with_capacity(self.head.units.len() + self.tail.len());

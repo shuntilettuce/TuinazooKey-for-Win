@@ -8,6 +8,7 @@ Tuinazookey for Windowsは、macOSの日本語入力TuinazooKey (azooKey-Desktop
 
 - `tuinazookey.dll`: 各アプリが読み込むDLL (ARM版のアプリには`tuinazookey_arm64.dll`)
 - `tuinazookey-host.exe`: 辞書・モデル・学習を持つ常駐の本体
+- `tuinazookey-voice.exe`: 音声入力の聞き取り。使う時だけ本体が起動する
 - DLLと本体は名前付きパイプで接続
 - 本体に頼めない時はDLLの中で変換
 - 設定と学習は`%LOCALAPPDATA%\TuinazooKey\user`に

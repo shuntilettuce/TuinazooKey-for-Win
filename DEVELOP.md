@@ -9,6 +9,7 @@ Rustのワークスペースです。道具も試験の手順もRustで書きま
 | `crates/tsf` | 入力方式の本体 (`tuinazookey.dll`)と常駐の本体`tuinazookey-host.exe` (`src/host.rs`、`src/bin/tuinazookey-host.rs`)。TSFのテキストサービス、言語バー、候補ウィンドウ、道具のウィンドウ |
 | `crates/core` | Windowsに依らない部分: 打鍵とかな、変換の状態、学習、候補の組み立て、計算・日付・校正・意味・プリセット。本体とDLLのやりとりの形は`wire.rs` |
 | `crates/kkc` | 変換エンジンshuntelligence Open v2 (C++)の組み込み。ENGINE.mdを見る |
+| `crates/voice` | 音声入力の聞き取り (`tuinazookey-voice.exe`)。shunti IMEの音声入力のエンジン (C++) の組み込み、マイクの録音、話し声の区切り |
 | `crates/setup` | インストールとアンインストールのプログラム (`tuinazookey-setup.exe`) |
 | `crates/xtask` | ビルドの後の作業と試験 |
 
@@ -20,6 +21,7 @@ Rustのワークスペースです。道具も試験の手順もRustで書きま
 - `ipc.rs`: 名前付きパイプ
 - `session.rs`: 変換を本体に頼む窓口。頼めない時はこのプロセスで変換
 - `host.rs`: 常駐の本体 (`tuinazookey-host.exe`)
+- `hearing.rs`: 本体の側の音声入力。`tuinazookey-voice.exe`を起動し、聞き取った語を受け取る。`service/voice.rs`: アプリの側の音声入力。キーの長押し、未確定の文への表示
 - `settings.rs`: 設定ファイルの読み書き。ほかのアプリで変えた設定も300msごとに見て読み直す
 - `candwin.rs`: 候補ウィンドウ (層のウィンドウにDirect2D)。`panel.rs`: 意味パネルと知らせ。`attrs.rs`: 未確定の文の下線
 - `ui.rs`: 道具のウィンドウが共通に使う描き方 (筆・字の形・普通のウィンドウ・浮きウィンドウ・当たり判定・試験の絵)
@@ -86,6 +88,9 @@ ARM版のWindowsでは、ARM64のアプリとx64のアプリが同じ64bitの登
 - 試験ごとに`TZK_USER_DIR`で設定と学習を別の場所にする
 - 試すDLLは`dist\tuinazookey.dll`。環境変数`TZK_DLL`で、登録してあるDLL (インストール後の`%LOCALAPPDATA%\TuinazooKey\app\<版>\tuinazookey.dll`など)を指せる。登録していないDLLを渡すと、TSFは登録先のDLLを使うので台本は空振りする
 
+- 台本の`# 声: 文`の行は、Windowsの日本語の読み上げで文をWAVにし、マイクの代わりに聞かせる (`TZK_VOICE_WAV`)。日本語の声が無いPCでは台本を飛ばす
+- 音声入力の精度は`tuinazookey-voice.exe --wav assets <キャッシュ> <wav>…`で確かめる。優先する語は環境変数`TZK_VOICE_WORDS`の表 (読み TAB 表記) で渡す
+
 記録は`%TEMP%\tuinazookey.log`です。panicも場所と中身をここに書きます。
 
 ## インストーラ
@@ -119,7 +124,7 @@ PC全体の登録(HKLM)は、最初に入れた版のフォルダを指したま
 
 手順 (版を x.y.z にする時):
 
-1. 7つの`Cargo.toml`と`crates/setup/setup.rc`・`crates/tsf/res/tuinazookey.rc`の版を上げる
+1. 8つの`Cargo.toml`と`crates/setup/setup.rc`・`crates/tsf/res/tuinazookey.rc`の版を上げる
 2. `cargo build --release` → `xtask package`
 3. `dist\package` に入って `C:\Windows\System32\tar.exe -a -c -f ..\tuinazookey-v<版>-win64.zip *`。`-C dist\package .` で作ると中の名前が `./` で始まり、エクスプローラーの展開が「無効です」と言って開けない (0.2.1で起きた)
    - Git Bashの`tar.exe`はGNU tarで、`-a`でもzipを作らずtarになる。必ずWindowsのtar.exeを使う

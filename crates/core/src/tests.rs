@@ -145,7 +145,7 @@ impl Rig {
     fn view(&self) -> View {
         self.c.view(&self.cfg)
     }
-    fn insert(&mut self, text: &str) {
+    fn hear(&mut self, words: &str) {
         let mut e = engine().lock().unwrap();
         let left = self.out.clone();
         let mut s = Services {
@@ -161,7 +161,7 @@ impl Rig {
             zenz: self.zenz.as_mut(),
             zenz_defer: false,
         };
-        self.c.insert_text(text, &mut s);
+        self.c.hear(&heard(words), &mut s);
     }
 }
 
@@ -676,17 +676,6 @@ fn space_when_empty() {
     assert!(!r.key_m(Key::Space, Mods { shift: true, ctrl: false }));
     r.cfg.half_space = true;
     assert!(!r.key(Key::Space));
-}
-
-#[test]
-fn inserted_text_is_unconfirmed_and_commits() {
-    let mut r = Rig::new();
-    r.insert("今日はいい天気");
-    assert_eq!(r.view().text, "今日はいい天気");
-    assert!(!r.c.is_empty());
-    r.key(Key::Enter);
-    assert_eq!(r.out, "今日はいい天気");
-    assert!(r.c.is_empty());
 }
 
 #[test]
@@ -2524,4 +2513,56 @@ fn zenz_keeps_voiced_kana() {
         r.key(Key::Space);
         assert!(r.view().text.starts_with(want), "{}", r.view().text);
     }
+}
+
+/// 「表記/読み/品詞|…」を聞き取った語にする。品詞は k = 助詞・助動詞、省けば名詞
+fn heard(s: &str) -> Vec<Heard> {
+    let id = |p: &str| (1..3000).find(|&i| (crate::pos::class(i) == b'1') == (p == "k") && crate::pos::class(i) != b'2' && crate::pos::class(i) != b'4').unwrap();
+    s.split('|')
+        .map(|w| {
+            let v: Vec<&str> = w.split('/').collect();
+            let p = id(v.get(2).copied().unwrap_or(""));
+            Heard { text: v[0].into(), reading: v.get(1).unwrap_or(&v[0]).to_string(), lid: p, rid: p }
+        })
+        .collect()
+}
+
+/// 聞き取った文は、聞き取った表記のまま未確定になる。文節ごとに選び直せて、Enterで確定する
+#[test]
+fn heard_text_is_editable() {
+    let mut r = Rig::new();
+    r.hear("明日/あした|は/は/k|雨/あめ|が/が/k|降り/ふり|ます/ます/k|。/。/k");
+    assert_eq!(r.view().text, "明日は雨が降ります。");
+    assert_eq!(r.view().reading, "あしたはあめがふります。");
+    // スペースで最初の文節の候補が開き、先頭は聞き取った表記
+    r.key(Key::Space);
+    let v = r.view();
+    assert_eq!(v.text, "明日は雨が降ります。");
+    assert!(v.cands.is_some());
+    r.key(Key::Enter);
+    r.key(Key::Enter);
+    assert_eq!(r.out, "明日は雨が降ります。");
+}
+
+/// 打っている途中の文があれば、カーソルの所に入る
+#[test]
+fn heard_text_goes_to_the_caret() {
+    let mut r = Rig::new();
+    r.typ("kyouha");
+    assert_eq!(r.view().text, "今日は");
+    r.hear("晴れ/はれ|です/です/k");
+    assert_eq!(r.view().text, "今日は晴れです");
+    r.key(Key::Enter);
+    assert_eq!(r.out, "今日は晴れです");
+
+    let mut r = Rig::new();
+    r.cfg.live = false;
+    r.typ("aiu");
+    r.key_m(Key::Char('b'), Mods { shift: false, ctrl: true });
+    r.hear("山/やま");
+    assert_eq!(r.view().text, "あい山う");
+    assert_eq!(r.view().caret, 3);
+    // 続けて打った字も、その後ろに入る
+    r.typ("ka");
+    assert_eq!(r.view().text, "あい山かう");
 }
