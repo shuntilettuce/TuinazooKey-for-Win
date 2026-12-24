@@ -3,7 +3,7 @@
 //! エンジンの直しはふつうのローマ字 (QWERTY) を前提に読みから作るので、AZIKやACT (Dvorak) では合わない。
 //! 打ったキーから作れば、どの表でも同じに効く。shunti IMEの typo_alts と同じ作り。
 
-use crate::keymap::dvorak;
+use crate::keymap::Layout;
 use crate::romaji::{Romaji, Table};
 use std::collections::HashSet;
 
@@ -40,18 +40,14 @@ fn neighbors(k: char) -> Vec<char> {
     out
 }
 
-/// Dvorakの字を打った物理キー (QWERTYの位置)。
-fn qwerty_of(c: char) -> char {
-    (' '..='~').find(|&q| dvorak(q) == c).unwrap_or(c)
+/// 選んだ配列の字を打った物理キー (QWERTYの位置)。
+fn qwerty_of(c: char, layout: Layout) -> char {
+    (' '..='~').find(|&q| layout.map(q) == c).unwrap_or(c)
 }
 
-/// 打った字の隣の字。Dvorakの時は物理キーの隣をDvorakで読み替える。
-fn neighbor_chars(c: char, dv: bool) -> Vec<char> {
-    if dv {
-        neighbors(qwerty_of(c)).into_iter().map(dvorak).collect()
-    } else {
-        neighbors(c)
-    }
+/// 打った字の隣の字。DvorakやColemakの時は、物理キーの隣を選んだ配列の字に読み替える。
+fn neighbor_chars(c: char, layout: Layout) -> Vec<char> {
+    neighbors(qwerty_of(c, layout)).into_iter().map(|q| layout.map(q)).collect()
 }
 
 fn plain_key(c: char) -> bool {
@@ -74,7 +70,7 @@ fn kana_only(s: &[char]) -> bool {
 
 /// 読みの打ち直し。keys = 打ったキー、all = 今の読み全体、off = 変換する所の始まり (allの字の位置)。
 /// 返すのは all[off..] の打ち直し。キーを表に通した読みが all と合わない時 (カーソルを動かした・大文字を混ぜた等) は None。
-pub fn alt_readings(t: &Table, keys: &str, dv: bool, all: &str, off: usize) -> Option<Vec<String>> {
+pub fn alt_readings(t: &Table, keys: &str, layout: Layout, all: &str, off: usize) -> Option<Vec<String>> {
     let keys: Vec<char> = keys.chars().collect();
     if keys.is_empty() || keys.len() > MAX_KEYS || !keys.iter().all(|&c| plain_key(c)) {
         return None;
@@ -97,7 +93,7 @@ pub fn alt_readings(t: &Table, keys: &str, dv: bool, all: &str, off: usize) -> O
             v.remove(i);
             vars.push(v);
         }
-        for nb in neighbor_chars(keys[i], dv) {
+        for nb in neighbor_chars(keys[i], layout) {
             if nb != keys[i] {
                 let mut v = keys.clone();
                 v[i] = nb;
@@ -162,7 +158,7 @@ pub struct KeyFix {
 }
 
 /// 読みの [a, b) (字の位置) の中だけを変える1か所の打ち直しを並べる (巻物で「どのキーをどう直したか」を見せる)。
-pub fn key_fixes(t: &Table, keys: &str, dv: bool, a: usize, b: usize) -> Vec<KeyFix> {
+pub fn key_fixes(t: &Table, keys: &str, layout: Layout, a: usize, b: usize) -> Vec<KeyFix> {
     let keys: Vec<char> = keys.chars().collect();
     if keys.is_empty() || keys.len() > MAX_KEYS || !keys.iter().all(|&c| plain_key(c)) {
         return Vec::new();
@@ -178,7 +174,7 @@ pub fn key_fixes(t: &Table, keys: &str, dv: bool, a: usize, b: usize) -> Vec<Key
             v.remove(i);
             vars.push((v, (i, i + 1), (0, 0)));
         }
-        for nb in neighbor_chars(keys[i], dv) {
+        for nb in neighbor_chars(keys[i], layout) {
             if nb != keys[i] {
                 let mut v = keys.clone();
                 v[i] = nb;
@@ -242,10 +238,10 @@ mod tests {
     fn qwerty_neighbor() {
         let t = Table::standard();
         // saukou の a は s の隣のキーではないが、sa→さ の a を入れ替え・余分な1打などで さいこう に届く
-        let alts = alt_readings(&t, "saikoi", false, "さいこい", 0).unwrap();
+        let alts = alt_readings(&t, "saikoi", Layout::Qwerty, "さいこい", 0).unwrap();
         assert!(alts.contains(&"さいこう".to_string()), "{alts:?}");
         // 読みが合わない (打ったキーと別の読み) 時は作らない
-        assert!(alt_readings(&t, "saikou", false, "さいこい", 0).is_none());
+        assert!(alt_readings(&t, "saikou", Layout::Qwerty, "さいこい", 0).is_none());
     }
 
     #[test]
@@ -253,7 +249,7 @@ mod tests {
         // AZIKの kz = かん。隣の kx は AZIK で別の字になるので、表を通して読みを作る
         let t = named("azik");
         let d: String = decode(&t, &"kzsz".chars().collect::<Vec<_>>()).into_iter().collect();
-        let alts = alt_readings(&t, "kzsz", false, &d, 0).unwrap();
+        let alts = alt_readings(&t, "kzsz", Layout::Qwerty, &d, 0).unwrap();
         assert!(!alts.is_empty());
         assert!(alts.iter().all(|a| a.chars().count() >= 1));
     }
@@ -261,14 +257,14 @@ mod tests {
     #[test]
     fn dvorak_neighbors_are_physical() {
         // Dvorakの o (QWERTYの s の位置) の隣は a (QWERTYの a)・e (QWERTYの d)
-        let nb = neighbor_chars('o', true);
+        let nb = neighbor_chars('o', Layout::Dvorak);
         assert!(nb.contains(&'a') && nb.contains(&'e'), "{nb:?}");
     }
 
     #[test]
     fn suffix_only() {
         let t = Table::standard();
-        let alts = alt_readings(&t, "kyouhasaikoi", false, "きょうはさいこい", 4).unwrap();
+        let alts = alt_readings(&t, "kyouhasaikoi", Layout::Qwerty, "きょうはさいこい", 4).unwrap();
         assert!(alts.contains(&"さいこう".to_string()), "{alts:?}");
         assert!(alts.iter().all(|a| a.chars().count() <= 5));
     }

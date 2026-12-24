@@ -68,10 +68,8 @@ enum Ctl {
     Info { id: u32 },
     /// ユーザ辞書: 語の数と「編集」
     Dict,
-    /// 右に灰色の箱でショートカットを出す
-    Shortcut { text: &'static str },
-    /// 押したキーをショートカットとして割り当てる
-    Hotkey { key: &'static str },
+    /// 押したキーをショートカットとして割り当てる。Deleteで初めの値に戻す
+    Hotkey { key: &'static str, def: &'static str },
     /// システムのユーザ辞書: 読み込んだファイルの名前と「読み込む」「リセット」
     SysDict,
     /// 住所データ: 「住所データをダウンロード／更新」と、いま使っているデータ
@@ -161,7 +159,8 @@ const TABS: &[Tab] = &[
                 name: "いい感じ変換",
                 rows: &[
                     r("いい感じ変換", Ctl::Popup { key: "ai_backend", def: "off", opts: &[("オフ", "off"), ("OpenAI API", "openai"), ("OpenCode Go", "opencode_go"), ("ローカルLLM", "local"), ("OpenAI互換 (その他)", "compatible")] }),
-                    r("ショートカット", Ctl::Shortcut { text: "Ctrl+S" }),
+                    r("ショートカット", Ctl::Hotkey { key: "ai_shortcut", def: crate::ai::DEFAULT_SHORTCUT }),
+                    note("ショートカットは、クリックして新しいキーを押すと変わります。DeleteでCtrl+Sに戻り、Escで取り消します。"),
                     api("APIキー", Ctl::Field { key: "ai_key", hint: "例:sk-xxxxxxxxxxx", def: "", secret: true }),
                     api("モデル名", Ctl::Field { key: "ai_model", hint: "例: gpt-4o-mini", def: "", secret: false }),
                     api("推論の強さ", Ctl::Popup { key: "ai_effort", def: "", opts: crate::ai::EFFORTS }),
@@ -332,7 +331,7 @@ const TABS: &[Tab] = &[
             Section {
                 icon: '\u{E92E}',
                 name: "キーボード配列",
-                rows: &[r("キーボード配列", Ctl::Popup { key: "dvorak", def: "0", opts: &[("QWERTY", "0"), ("Dvorak - QWERTY", "1")] })],
+                rows: &[r("キーボード配列", Ctl::Popup { key: "dvorak", def: "0", opts: &[("QWERTY", "0"), ("Australian", "2"), ("British", "3"), ("Colemak", "4"), ("Dvorak", "5"), ("Dvorak - QWERTY", "1")] }), note("Windowsの配列はQWERTYのまま、ここで選んだ配列の字で入力します。Dvorak - QWERTYは、Ctrlと一緒に押した時だけQWERTYの字になります。")],
             },
         ],
     },
@@ -361,7 +360,7 @@ const TABS: &[Tab] = &[
                 name: "開発者向け設定",
                 rows: &[
                     t("デバッグウィンドウを有効化", "debug_window", false),
-                    t("パーソナライズ", "learning", true),
+                    note("オンにすると、候補を選んでいる時にdを押すと、打ったキー・かかった時間・読みなどの直近の記録が候補ウィンドウに出ます。Shift+Dで候補に戻ります。"),
                     r("アプリデータ", Ctl::Button { label: "エクスプローラーで開く", id: A_OPEN_DIR }),
                 ],
             },
@@ -410,6 +409,8 @@ const TABS: &[Tab] = &[
                 rows: &[
                     t("打っている間のCtrl+U・I・O・P・TをMS-IMEの割り当てにする（ひらがな・カタカナ・半角カナ・全角英数・半角英数）", "ctrl_msime", false),
                     note("オフの時は本家と同じ割り当てです。Ctrl+Pは前の候補、Ctrl+IとCtrl+Oは文節の区切りを縮める・伸ばすキーで、Ctrl+UとCtrl+Tは何もしません。"),
+                    t("何も入力していない時のCtrl+KとCtrl+Yを、行末までの切り取りと貼り付けにする", "emacs_kill", false),
+                    note("本家にあるEmacs式のキーです。Ctrl+Shift+Kは行頭までの切り取りです。続けて押した分はまとめて貼り付けられます。切り取った文はTuinazooKeyの中に覚え、クリップボードは変わりません。オンの間は、アプリのCtrl+K（リンクの挿入など）は使えません。Ctrl+Y（やり直し）は、切り取った文がある間は使えません。"),
                 ],
             },
         ],
@@ -813,18 +814,12 @@ fn paint_with(st: &mut Prefs, f: &Fonts, pen: &Pen, vw: f32, vh: f32) {
                     let (cw, ch) = pen.measure(&c, &f.label, 300.0);
                     pen.text(&c, &f.label, b.left - 8.0 - cw, mid - ch / 2.0, 300.0, rgba(SUB, 1.0));
                 }
-                Ctl::Shortcut { text } => {
-                    pen.text(row.label, &f.label, tx, mid - 9.5, 300.0, ink);
-                    let b = rect(rx - 160.0, mid - 12.0, rx, mid + 12.0);
-                    pen.fill(b, 5.0, rgba(0xe1e1e1, 1.0));
-                    pen.text_center(text, &f.label, b, rgba(INK, 1.0));
-                }
-                Ctl::Hotkey { key } => {
+                Ctl::Hotkey { key, def } => {
                     pen.text(row.label, &f.label, tx, mid - 9.5, rx - tx - 190.0, ink);
                     let b = rect(rx - 180.0, mid - 12.0, rx, mid + 12.0);
                     pen.fill(b, 5.0, rgba(if st.capturing == Some(key) { 0xdcebff } else if hov(0) { 0xdedede } else { 0xe1e1e1 }, 1.0));
-                    let cur = crate::settings::get(key).unwrap_or_default();
-                    let text = if st.capturing == Some(key) { "キーを押してください…".to_string() } else if cur.is_empty() { "なし".to_string() } else { cur };
+                    let cur = crate::settings::get(key).filter(|v| !v.is_empty()).unwrap_or_else(|| def.to_string());
+                    let text = if st.capturing == Some(key) { "ショートカットを入力...".to_string() } else { cur };
                     pen.text_center(&text, &f.label, b, rgba(INK, 1.0));
                     st.hits.add(b, Hit::Ctl(gsi, ri, 0));
                 }
@@ -1059,8 +1054,7 @@ fn act(h: Hit, direct: Option<i32>) {
                 Ctl::Dict => crate::dictui::toggle(),
                 Ctl::SysDict => action(if k == 0 { A_SYSDICT_LOAD } else { A_SYSDICT_RESET }),
                 Ctl::Postal => action(A_POSTAL),
-                Ctl::Shortcut { .. } => {}
-                Ctl::Hotkey { key } => {
+                Ctl::Hotkey { key, .. } => {
                     P.with(|p| {
                         if let Some(st) = p.borrow_mut().as_mut() {
                             st.capturing = Some(key);
@@ -1107,6 +1101,24 @@ fn open_path(path: &std::path::Path) {
     }
 }
 
+/// TUINAZIK入門パックの変換リストを開く (設定のボタンと入力メニューから)。
+pub fn open_pack_list() -> Result<(), &'static str> {
+    let pairs = crate::shared::tuinazik_pack_pairs();
+    if pairs.is_empty() {
+        return Err("この打鍵方式では入門パックは効きません");
+    }
+    let mut body = format!("# TUINAZIK入門パック 変換リスト（{}件）\n# 綴り\t出力\n", pairs.len());
+    for (k, v) in &pairs {
+        body.push_str(&format!("{k}\t{v}\n"));
+    }
+    let dir = crate::shared::user_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let p = dir.join("tuinazik_pack_list.txt");
+    std::fs::write(&p, body).map_err(|_| "変換リストを書き出せませんでした")?;
+    open_path(&p);
+    Ok(())
+}
+
 fn action(id: u32) {
     match id {
         A_OPEN_DIR => {
@@ -1129,7 +1141,7 @@ fn action(id: u32) {
             crate::maki::reset_position();
             status("巻物モニターの位置をデフォルトに戻しました");
         }
-        A_TEXTDEF => crate::textproc::open_definitions(),
+        A_TEXTDEF => crate::textdef::toggle(),
         A_SYSDICT_LOAD => match pick_file() {
             Some(p) => match crate::shared::import_system_dict(&p) {
                 Some(n) => status(&format!("読み込みました（{n}件）")),
@@ -1155,21 +1167,8 @@ fn action(id: u32) {
             status("TUINAZIKに切り替えました");
         }
         A_PACK_LIST => {
-            let pairs = crate::shared::tuinazik_pack_pairs();
-            if pairs.is_empty() {
-                status("この打鍵方式では入門パックは効きません");
-            } else {
-                let mut body = format!("# TUINAZIK入門パック 変換リスト（{}件）\n# 綴り\t出力\n", pairs.len());
-                for (k, v) in &pairs {
-                    body.push_str(&format!("{k}\t{v}\n"));
-                }
-                let dir = crate::shared::user_dir();
-                let _ = std::fs::create_dir_all(&dir);
-                let p = dir.join("tuinazik_pack_list.txt");
-                match std::fs::write(&p, body) {
-                    Ok(_) => open_path(&p),
-                    Err(_) => status("変換リストを書き出せませんでした"),
-                }
+            if let Err(e) = open_pack_list() {
+                status(e);
             }
         }
         A_CLEAR_LEARN => {
@@ -1457,7 +1456,7 @@ fn capture_shortcut_key(vk: u32) -> bool {
                 st.capturing = None;
             }
         });
-        status("音声入力のショートカットを外しました");
+        status("ショートカットを初めの設定に戻しました");
         invalidate();
         return true;
     }
@@ -1471,6 +1470,7 @@ fn capture_shortcut_key(vk: u32) -> bool {
             GetKeyState(VK_SHIFT.0 as i32) < 0,
         )
     };
+    let vk = if ctrl { crate::shared::keyboard_layout().map_ctrl(vk) } else { vk };
     match crate::voice::format_shortcut(vk, ctrl, alt, shift) {
         Some(s) => {
             crate::settings::set(key, &s);
@@ -1479,7 +1479,7 @@ fn capture_shortcut_key(vk: u32) -> bool {
                     st.capturing = None;
                 }
             });
-            status(&format!("音声入力のショートカットを{s}にしました"));
+            status(&format!("ショートカットを{s}にしました"));
             invalidate();
         }
         None => {

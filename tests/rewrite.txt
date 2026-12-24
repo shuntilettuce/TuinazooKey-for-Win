@@ -1,0 +1,39 @@
+# 再変換した文の「書き換えする」: 元の文に戻して選び、言い換え案のパネルを開く
+wait 1500
+set ai_backend openai
+settext きょうはいいてんき
+selectall
+key CONVERT
+wait 700
+key ctrl+shift+5
+wait 400
+expect きょうはいいてんき
+set tool! vis aipanel
+# 案を選ぶと、元の文が置き換わる
+set tool! aipick 0
+wait 400
+expect 言い換えた文
+# 候補の最後の行を選んでEnterを押しても同じ
+settext あめがふる
+selectall
+key CONVERT
+wait 700
+key SPACE
+wait 300
+key ctrl+E
+wait 300
+key ENTER
+wait 400
+expect あめがふる
+set tool! aipick 1
+wait 400
+expect 別の文
+# 外部APIを使わない設定なら、行も出ず、キーも効かない
+set ai_backend off
+settext ねこ
+selectall
+key CONVERT
+wait 700
+key ENTER
+wait 300
+expect 猫

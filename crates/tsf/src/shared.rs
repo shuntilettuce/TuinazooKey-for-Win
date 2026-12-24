@@ -160,6 +160,10 @@ fn add_words(e: &mut Engine) {
     // 「ユーザ辞書の単語は、読みが一致する部分から変換して表示する」がオフなら、読み全体の時だけ出す
     let whole = !crate::settings::bool_of("user_dict_partial", true);
     for w in user_words().into_iter().chain(system_words()) {
+        // 日付や乱数のひな形は、変換するたびに中身が変わるので、候補の一覧を作る時に入れる
+        if tzk_core::template::has(&w.surface) {
+            continue;
+        }
         let ok = match w.kind.as_str() {
             "名詞" | "" => e.user_add(&w.reading, &w.surface, "はしら", "柱", 1500, whole),
             "人名" => e.user_add(&w.reading, &w.surface, "たなか", "田中", 1500, whole),
@@ -405,7 +409,7 @@ pub fn config() -> Config {
     c.typo = bool_of("typo", true);
     c.typo_fix = crate::settings::int_of("typo_fix", 1).clamp(0, 2) as u8;
     c.latin = bool_of("latin", false);
-    c.dvorak = bool_of("dvorak", false);
+    c.layout = keyboard_layout();
     c.punct_commit = bool_of("punct_commit", false);
     c.punct_commit_comma = bool_of("punct_commit_comma", true);
     c.punct_commit_marks = bool_of("punct_commit_marks", true);
@@ -418,6 +422,7 @@ pub fn config() -> Config {
     c.space2 = c.punct_commit && bool_of("space2", false);
     c.zenz = zenz_selected();
     c.zenz_limit = int_of("zenz_limit", 5).clamp(1, 10) as usize;
+    c.paraphrase = bool_of("ai_paraphrase", true) && crate::ai::enabled();
     // 配信モード: 学習せず、学習した候補と予測を出さない
     if bool_of("stream_mode", false) {
         c.learn = false;
@@ -425,6 +430,11 @@ pub fn config() -> Config {
         c.hide_learned = true;
     }
     c
+}
+
+/// 設定の「キーボード配列」。
+pub fn keyboard_layout() -> tzk_core::keymap::Layout {
+    tzk_core::keymap::Layout::from_setting(crate::settings::int_of("dvorak", 0) as i32)
 }
 
 /// いまの入力の表の名前: "standard"・同梱の表の名前・"kana_jis"・"kana_us"。
@@ -553,6 +563,8 @@ pub fn apply_preset(p: &tzk_core::preset::Preset) {
     set("atok_keys", b(p.atok_keys));
     set("dvorak", b(p.dvorak));
     set("punct_commit", b(p.punct_commit));
+    // →キーで意味パネルへ移るのは「TuinazooKey標準」だけ (ほかでは→キーを文節の操作に使う)
+    set("dict_arrow", b(p.id == tzk_core::preset::PRESETS[0].id));
     set("preset", p.id);
 }
 
@@ -569,7 +581,7 @@ pub fn current_preset() -> Option<&'static tzk_core::preset::Preset> {
         typo: bool_of("typo", true),
         emoji: bool_of("show_emoji", true),
         atok_keys: bool_of("atok_keys", false),
-        dvorak: bool_of("dvorak", false),
+        dvorak: matches!(crate::settings::int_of("dvorak", 0), 1 | 5),
     };
     if crate::settings::get("kana_input").map(|k| !k.is_empty()).unwrap_or(false) {
         return None;

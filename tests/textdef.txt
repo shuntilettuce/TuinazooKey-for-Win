@@ -1,0 +1,18 @@
+# テキスト加工の定義: 足したボタンがパネルに出て、その形で加工する
+wait 1200
+set tool! textdef-add 0 第01話 第{n}話： 2
+wait 200
+set tool! textdef-add 1 ♪ ♪ 0
+wait 200
+set tool! textdef-add 2 ≪≫ ≪…≫ 0
+wait 200
+settext ねこ\nいぬ
+selectall
+set tool! textproc 0 12
+wait 400
+expect 第01話：ねこ\n第02話：いぬ
+settext ねこ
+selectall
+set tool! textproc 2 13
+wait 400
+expect ≪ねこ≫

@@ -150,11 +150,72 @@ pub fn kana_table() -> Vec<(String, String)> {
     v
 }
 
+/// 設定の「キーボード配列」。QWERTYの位置で打った字を、選んだ配列の字に読み替える。
+/// 値は設定`dvorak`の数 (0と1は、QWERTYとDvorakの2つだった時のまま)。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Layout {
+    Qwerty,
+    /// 字はDvorak、Ctrlと一緒の時はQWERTY
+    DvorakQwerty,
+    Australian,
+    British,
+    Colemak,
+    Dvorak,
+}
+
+const QWERTY_KEYS: &str = "qwertyuiop[]asdfghjkl;'zxcvbnm,./-=QWERTYUIOP{}ASDFGHJKL:\"ZXCVBNM<>?_+";
+const DVORAK_KEYS: &str = "',.pyfgcrl/=aoeuidhtns-;qjkxbmwvz[]\"<>PYFGCRL?+AOEUIDHTNS_:QJKXBMWVZ{}";
+const COLEMAK_KEYS: &str = "qwfpgjluy;[]arstdhneio'zxcvbkm,./-=QWFPGJLUY:{}ARSTDHNEIO\"ZXCVBKM<>?_+";
+
+impl Layout {
+    pub fn from_setting(v: i32) -> Layout {
+        match v {
+            1 => Layout::DvorakQwerty,
+            2 => Layout::Australian,
+            3 => Layout::British,
+            4 => Layout::Colemak,
+            5 => Layout::Dvorak,
+            _ => Layout::Qwerty,
+        }
+    }
+
+    /// 打った字 (QWERTYのキーボードでの字) を、この配列の字にする。
+    pub fn map(self, c: char) -> char {
+        let to = match self {
+            // オーストラリアの配列は、字の並びがアメリカのQWERTYと同じ
+            Layout::Qwerty | Layout::Australian => return c,
+            // イギリスの配列は、Shift+3がポンド記号になる
+            Layout::British => return if c == '#' { '£' } else { c },
+            Layout::DvorakQwerty | Layout::Dvorak => DVORAK_KEYS,
+            Layout::Colemak => COLEMAK_KEYS,
+        };
+        QWERTY_KEYS.chars().position(|x| x == c).and_then(|i| to.chars().nth(i)).unwrap_or(c)
+    }
+
+    /// Ctrlと一緒に打った字を、この配列の字にする。「Dvorak - QWERTY」ではQWERTYのまま。
+    pub fn ctrl_char(self, c: char) -> char {
+        if matches!(self, Layout::Colemak | Layout::Dvorak) {
+            self.map(c)
+        } else {
+            c
+        }
+    }
+
+    /// Ctrlと一緒に打った英字のキー (仮想キー) を、この配列の字のキーにする。
+    pub fn map_ctrl(self, vk: u32) -> u32 {
+        if !matches!(self, Layout::Colemak | Layout::Dvorak) || !(0x41..=0x5A).contains(&vk) {
+            return vk;
+        }
+        match self.map((vk as u8 as char).to_ascii_lowercase()) {
+            c if c.is_ascii_lowercase() => c.to_ascii_uppercase() as u32,
+            _ => vk,
+        }
+    }
+}
+
 /// QWERTYの位置で打った字を、Dvorakの字に読み替える (ACTのため)。
 pub fn dvorak(c: char) -> char {
-    const Q: &str = "qwertyuiop[]asdfghjkl;'zxcvbnm,./-=QWERTYUIOP{}ASDFGHJKL:\"ZXCVBNM<>?_+";
-    const D: &str = "',.pyfgcrl/=aoeuidhtns-;qjkxbmwvz[]\"<>PYFGCRL?+AOEUIDHTNS_:QJKXBMWVZ{}";
-    Q.chars().position(|x| x == c).and_then(|i| D.chars().nth(i)).unwrap_or(c)
+    Layout::Dvorak.map(c)
 }
 
 #[cfg(test)]
@@ -188,5 +249,28 @@ mod tests {
     fn dvorak_map() {
         assert_eq!("hello".chars().map(dvorak).collect::<String>(), "d.nnr");
         assert_eq!(dvorak('s'), 'o');
+    }
+
+    #[test]
+    fn layouts() {
+        for t in [DVORAK_KEYS, COLEMAK_KEYS] {
+            assert_eq!(t.chars().count(), QWERTY_KEYS.chars().count());
+            let mut a: Vec<char> = t.chars().collect();
+            let mut b: Vec<char> = QWERTY_KEYS.chars().collect();
+            a.sort_unstable();
+            b.sort_unstable();
+            assert_eq!(a, b);
+        }
+        let typ = |l: Layout, s: &str| s.chars().map(|c| l.map(c)).collect::<String>();
+        assert_eq!(typ(Layout::Colemak, "asdfghjkl;"), "arstdhneio");
+        assert_eq!(typ(Layout::Colemak, "qwertyuiop"), "qwfpgjluy;");
+        assert_eq!(typ(Layout::Colemak, "SKN"), "REK");
+        assert_eq!(typ(Layout::British, "a#3"), "a£3");
+        assert_eq!(typ(Layout::Australian, "a#'"), "a#'");
+        // Ctrlと一緒の時: Dvorak - QWERTYは打ったキーのまま
+        assert_eq!(Layout::DvorakQwerty.map_ctrl(0x53), 0x53);
+        assert_eq!(Layout::Dvorak.map_ctrl(0x3B), 0x3B);
+        assert_eq!(Layout::Dvorak.map_ctrl(0x53), b'O' as u32);
+        assert_eq!(Layout::Colemak.map_ctrl(0x44), b'S' as u32);
     }
 }

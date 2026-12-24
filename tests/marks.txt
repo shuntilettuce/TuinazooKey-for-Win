@@ -1,0 +1,42 @@
+# 候補ウィンドウの札・注釈・下の帯・予測 (見た目は写しで確かめる)
+wait 1500
+type kyou
+key SPACE
+key SPACE
+key SPACE
+key SPACE
+wait 400
+key ESC
+key ESC
+clear
+type simyure-syon
+key SPACE
+key SPACE
+wait 400
+key ESC
+key ESC
+clear
+type arigatou
+key TAB
+wait 500
+key ENTER
+show
+clear
+# もしかしての札と下の帯
+type saikuo
+key SPACE
+key SPACE
+wait 400
+key DOWN
+key DOWN
+key DOWN
+wait 300
+key ESC
+key ESC
+clear
+type konnsyuunonitiyoubi
+key SPACE
+key SPACE
+wait 400
+key ENTER
+show

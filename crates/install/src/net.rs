@@ -63,7 +63,8 @@ fn location_of(req: *mut core::ffi::c_void) -> Option<String> {
 }
 
 /// GETして、受け取った部分を f に渡す。f が false を返したら中止。
-fn get(url: &str, mut f: impl FnMut(&[u8]) -> bool) -> Result<(), String> {
+/// range = 取る範囲 [始め, 終わり)。範囲を無視して全部を返すサーバー (200) は断る。
+fn get(url: &str, range: Option<(u64, u64)>, mut f: impl FnMut(&[u8]) -> bool) -> Result<(), String> {
     let mut url = url.to_string();
     for _ in 0..6 {
         let u = crack(&url)?;
@@ -93,7 +94,8 @@ fn get(url: &str, mut f: impl FnMut(&[u8]) -> bool) -> Result<(), String> {
             // リダイレクトは自分で追い、移転先が https か確かめる (WinHTTP に任せると http へも移る)
             let policy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER.to_le_bytes();
             let _ = WinHttpSetOption(Some(req), WINHTTP_OPTION_REDIRECT_POLICY, Some(&policy));
-            let headers: Vec<u16> = "Accept: */*\r\nUser-Agent: TuinazooKey\r\n".encode_utf16().collect();
+            let part = range.map(|(a, b)| format!("Range: bytes={a}-{}\r\n", b - 1)).unwrap_or_default();
+            let headers: Vec<u16> = format!("Accept: */*\r\nUser-Agent: TuinazooKey\r\n{part}").encode_utf16().collect();
             let mut ok = WinHttpSendRequest(req, Some(&headers), None, 0, 0, 0).is_ok();
             if ok {
                 ok = WinHttpReceiveResponse(req, std::ptr::null_mut()).is_ok();
@@ -118,7 +120,7 @@ fn get(url: &str, mut f: impl FnMut(&[u8]) -> bool) -> Result<(), String> {
                     _ => return Err("移転先が分かりません".into()),
                 }
             }
-            if status != 200 {
+            if status != if range.is_some() { 206 } else { 200 } {
                 let _ = WinHttpCloseHandle(req);
                 let _ = WinHttpCloseHandle(con);
                 let _ = WinHttpCloseHandle(ses);
@@ -167,15 +169,50 @@ fn get(url: &str, mut f: impl FnMut(&[u8]) -> bool) -> Result<(), String> {
 
 /// 文字として取る (更新の表)。
 pub fn get_text(url: &str) -> Result<String, String> {
+    Ok(String::from_utf8_lossy(&get_bytes(url)?).into_owned())
+}
+
+/// 小さいファイルを、そのままの中身で取る。
+pub fn get_bytes(url: &str) -> Result<Vec<u8>, String> {
     if !url.starts_with("http") {
-        return std::fs::read_to_string(url).map_err(|e| format!("読めません：{e}"));
+        return std::fs::read(url).map_err(|e| format!("読めません：{e}"));
     }
     let mut out = Vec::new();
-    get(url, |b| {
+    get(url, None, |b| {
         out.extend_from_slice(b);
         true
     })?;
-    Ok(String::from_utf8_lossy(&out).into_owned())
+    Ok(out)
+}
+
+/// ファイルの [start, end) だけを取る。progress には取った量を渡し、falseを返したら中止する。
+pub fn get_range(url: &str, start: u64, end: u64, mut progress: impl FnMut(u64) -> bool) -> Result<Vec<u8>, String> {
+    if start >= end {
+        return Err("取る範囲が空です".into());
+    }
+    let want = (end - start) as usize;
+    let mut out = Vec::new();
+    if url.starts_with("http") {
+        let mut over = false;
+        get(url, Some((start, end)), |b| {
+            out.extend_from_slice(b);
+            over = out.len() > want;
+            !over && progress(out.len() as u64)
+        })
+        .map_err(|e| if over { "頼んだ範囲より多く届きました".to_string() } else { e })?;
+    } else {
+        use std::io::{Read, Seek, SeekFrom};
+        let mut f = std::fs::File::open(url).map_err(|e| format!("読めません：{e}"))?;
+        f.seek(SeekFrom::Start(start)).map_err(|e| format!("読めません：{e}"))?;
+        f.take(want as u64).read_to_end(&mut out).map_err(|e| format!("読めません：{e}"))?;
+        if !progress(out.len() as u64) {
+            return Err("中止しました".into());
+        }
+    }
+    if out.len() != want {
+        return Err("通信が途中で切れました".into());
+    }
+    Ok(out)
 }
 
 /// ファイルとして取る。取った量の合計を返す。progress が false を返したら中止する。
@@ -194,7 +231,7 @@ pub fn get_file(url: &str, dst: &Path, mut progress: impl FnMut(u64) -> bool) ->
     let mut file = std::fs::File::create(dst).map_err(|e| format!("保存先を作れません：{e}"))?;
     let mut total = 0u64;
     let mut err = None;
-    let r = get(url, |b| {
+    let r = get(url, None, |b| {
         use std::io::Write;
         if let Err(e) = file.write_all(b) {
             err = Some(format!("書き込めません：{e}"));

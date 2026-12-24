@@ -21,6 +21,7 @@ pub mod json;
 pub mod release;
 pub mod manifest;
 pub mod net;
+pub mod partial;
 pub mod ui;
 
 pub const CLSID_STR: &str = "{B3B0E2B4-6C2A-4B2E-9C6E-2B0F2E4D7A11}";

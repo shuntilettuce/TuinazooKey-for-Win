@@ -114,3 +114,48 @@ pub fn class_bounds(s: &str) -> Vec<usize> {
     }
     out
 }
+
+/// 行の終わり (forwardなら後ろ、でなければ前) までのUTF-16の長さ。textはカーソルの後ろ (前) の文。
+/// すでに行の終わりにいる時は、改行1つの長さ。
+pub fn line_cut(text: &[u16], forward: bool) -> usize {
+    let nl = |c: u16| c == 0x0a || c == 0x0d;
+    let n = text.len();
+    if forward {
+        match text.iter().position(|&c| nl(c)) {
+            Some(0) if text.starts_with(&[0x0d, 0x0a]) => 2,
+            Some(0) => 1,
+            Some(i) => i,
+            None => n,
+        }
+    } else {
+        match text.iter().rposition(|&c| nl(c)) {
+            Some(i) if i + 1 == n && text.ends_with(&[0x0d, 0x0a]) => 2,
+            Some(i) if i + 1 == n => 1,
+            Some(i) => n - i - 1,
+            None => n,
+        }
+    }
+}
+
+#[cfg(test)]
+mod line_tests {
+    use super::line_cut;
+
+    #[test]
+    fn cut_to_line_end() {
+        let w = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
+        for (s, forward, n) in [
+            ("今日は\r\n雨", true, 3),
+            ("\r\n雨", true, 2),
+            ("\r雨", true, 1),
+            ("雨です", true, 3),
+            ("", true, 0),
+            ("晴れ\n今日は", false, 3),
+            ("晴れ\r\n", false, 2),
+            ("晴れ\r", false, 1),
+            ("今日は", false, 3),
+        ] {
+            assert_eq!(line_cut(&w(s), forward), n, "{s:?} {forward}");
+        }
+    }
+}

@@ -1,0 +1,23 @@
+# デバッグウィンドウ: 候補を選んでいる時にdで記録、Shift+Dで候補に戻る
+wait 1500
+set debug_window 1
+type kanji
+key SPACE
+key SPACE
+type d
+wait 400
+key DOWN
+wait 300
+type D
+wait 300
+key ENTER
+show
+clear
+# オフの時のdは、確定して次の字になる
+set debug_window 0
+type kanji
+key SPACE
+key SPACE
+type da
+key ENTER
+show

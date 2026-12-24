@@ -21,6 +21,14 @@ pub fn enabled() -> bool {
     matches!(crate::settings::get("ai_backend").as_deref(), Some("openai" | "opencode_go" | "local" | "compatible"))
 }
 
+/// いい感じ変換のショートカットの初めの値 (本家と同じ)
+pub const DEFAULT_SHORTCUT: &str = "Ctrl+S";
+
+/// いい感じ変換のショートカット (設定で変えられる)。
+pub fn shortcut() -> String {
+    crate::settings::get("ai_shortcut").filter(|s| crate::voice::parse_shortcut(s).is_some()).unwrap_or_else(|| DEFAULT_SHORTCUT.into())
+}
+
 /// OpenCode Go (定額の外部API)。OpenAI互換のchat/completions
 pub const GO_ENDPOINT: &str = "https://opencode.ai/zen/go/v1/chat/completions";
 pub const GO_MODEL: &str = "deepseek-v4.1-flash";

@@ -140,6 +140,9 @@ KKC_API int kkc_user_add_like(kkc_engine* e, const uint16_t* r, int nr, const ui
 // 最大 maxout 個、0 区切りの UTF-16 で out に書く (こん → こんにちは・こんばんは・今度…)。返り値は数 (out が足りなければ -1)。
 // 辞書を読むだけなので、変換中の別のスレッドから呼んでもよい
 KKC_API int kkc_complete(kkc_engine* e, const uint16_t* prefix, int np, int max_extra, int maxout, uint16_t* out, int cap);
+// 打っている間に自動で出す予測: kkc_complete と同じ引き方で、言い切れる形の語だけを 1 つの読みに 1 つずつ。
+// out には 読み\0表記\0 を組にして書く。返り値は組の数
+KKC_API int kkc_complete_words(kkc_engine* e, const uint16_t* prefix, int np, int max_extra, int maxout, uint16_t* out, int cap);
 
 // ユーザーごとに育つ小さいモデル。本体は固めたまま、確定した文から少しずつ動く (約 1 万個の数)。
 // オンにすると変換のスコアに上乗せが入る (初めは 0 = 本体そのまま)。版 7 のモデルはユーザーベクトルも、それより前の版は MLP だけ

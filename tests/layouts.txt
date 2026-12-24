@@ -1,0 +1,37 @@
+# キーボード配列の読み替え (WindowsはQWERTYのまま)
+wait 1500
+set live 0
+# Colemak: kはQWERTYのn、sはd
+set dvorak 4
+type nada
+key ENTER
+expect かさ
+clear
+# Dvorak: kはQWERTYのv、sは;
+set dvorak 5
+type va;a
+key ENTER
+expect かさ
+clear
+# Dvorak - QWERTY: 字はDvorak、Ctrlと一緒の時はQWERTY (Ctrl+Mで確定)
+set dvorak 1
+type va;a
+key ctrl+M
+expect かさ
+clear
+# ColemakのCtrl+M (mはQWERTYと同じ位置)、Ctrl+N (nはQWERTYのj)
+set dvorak 4
+type vaka
+key ctrl+M
+expect ゔぁえあ
+clear
+# イギリス: Shift+3は£
+set dvorak 3
+type #
+key ENTER
+show
+clear
+set dvorak 0
+type kasa
+key ENTER
+expect かさ

@@ -18,7 +18,9 @@ const KEEP: usize = 6;
 #[derive(Default)]
 pub struct History {
     map: HashMap<String, Vec<String>>,
-    ranks: HashMap<(String, String), i32>,
+    /// 順位の段と、登録した順の番号
+    ranks: HashMap<(String, String), (i32, u32)>,
+    rank_seq: u32,
     path: Option<PathBuf>,
     stamp: Option<(SystemTime, u64)>,
 }
@@ -57,7 +59,7 @@ impl History {
                     if level == 0 {
                         self.ranks.remove(&(r.to_string(), s.to_string()));
                     } else {
-                        self.ranks.insert((r.to_string(), s.to_string()), level);
+                        Self::put_rank(&mut self.ranks, &mut self.rank_seq, r, s, level);
                     }
                 }
                 (Some("-"), Some(r), Some(s)) => {
@@ -77,7 +79,7 @@ impl History {
                     out.push_str(&format!("{r}\t{s}\n"));
                 }
             }
-            for ((r, s), level) in &self.ranks {
+            for (r, s, level) in self.ranked() {
                 out.push_str(&format!("=\t{r}\t{s}\t{level}\n"));
             }
             let tmp = p.with_extension("tmp");
@@ -108,14 +110,14 @@ impl History {
         self.map.get(reading).map(|v| v.as_slice()).unwrap_or(&[])
     }
 
-    /// 読みが1字違いの、学習した語 (もしかして用)。新しい順。
-    pub fn near(&self, reading: &str) -> Vec<String> {
-        let mut out = Vec::new();
+    /// 読みが1字違いの、学習した語の (読み, 表記) (もしかして用)。新しい順。
+    pub fn near(&self, reading: &str) -> Vec<(String, String)> {
+        let mut out: Vec<(String, String)> = Vec::new();
         for (r, xs) in &self.map {
             if r != reading && !r.starts_with(reading) && crate::extras::within_one(r, reading) {
                 for s in xs {
-                    if !out.contains(s) {
-                        out.push(s.clone());
+                    if !out.iter().any(|(_, x)| x == s) {
+                        out.push((r.clone(), s.clone()));
                     }
                 }
             }
@@ -158,15 +160,29 @@ impl History {
 
     /// 候補の順位の段 (0 = 標準)。
     pub fn rank(&self, reading: &str, surface: &str) -> i32 {
-        self.ranks.get(&(reading.to_string(), surface.to_string())).copied().unwrap_or(0)
+        self.ranks.get(&(reading.to_string(), surface.to_string())).map(|x| x.0).unwrap_or(0)
+    }
+
+    /// 順位を変えた語の (読み, 表記, 段)。登録した順。
+    pub fn ranked(&self) -> Vec<(String, String, i32)> {
+        let mut v: Vec<_> = self.ranks.iter().collect();
+        v.sort_by_key(|(_, (_, n))| *n);
+        v.into_iter().map(|((r, s), (level, _))| (r.clone(), s.clone(), *level)).collect()
+    }
+
+    /// 段を変えても、登録した順は変えない。
+    fn put_rank(ranks: &mut HashMap<(String, String), (i32, u32)>, seq: &mut u32, r: &str, s: &str, level: i32) {
+        *seq += 1;
+        let n = *seq;
+        ranks.entry((r.to_string(), s.to_string())).and_modify(|x| x.0 = level).or_insert((level, n));
     }
 
     /// 読みの候補のうち、順位をいちばん上げた表記 (上げたものが無ければNone)。
     pub fn top_ranked(&self, reading: &str) -> Option<String> {
         self.ranks
             .iter()
-            .filter(|((r, _), lv)| r == reading && **lv > 0)
-            .max_by_key(|(_, lv)| **lv)
+            .filter(|((r, _), (lv, _))| r == reading && *lv > 0)
+            .max_by_key(|(_, (lv, _))| *lv)
             .map(|((_, s), _)| s.clone())
     }
 
@@ -179,24 +195,24 @@ impl History {
         if level == 0 {
             self.ranks.remove(&(reading.to_string(), surface.to_string()));
         } else {
-            self.ranks.insert((reading.to_string(), surface.to_string()), level);
+            Self::put_rank(&mut self.ranks, &mut self.rank_seq, reading, surface, level);
         }
         self.append(&format!("=\t{reading}\t{surface}\t{level}\n"));
         level
     }
 
-    /// 予測用: 読みがprefixで始まる学習語。
-    pub fn starting_with(&self, prefix: &str, max: usize) -> Vec<String> {
-        let mut out: Vec<(usize, String)> = Vec::new();
+    /// 予測用: 読みがprefixで始まる学習語の (読み, 表記)。読みの短い順。
+    pub fn starting_with(&self, prefix: &str, max: usize) -> Vec<(String, String)> {
+        let mut out: Vec<(usize, String, String)> = Vec::new();
         for (r, v) in &self.map {
             if r.len() > prefix.len() && r.starts_with(prefix) {
                 if let Some(s) = v.first() {
-                    out.push((r.chars().count(), s.clone()));
+                    out.push((r.chars().count(), r.clone(), s.clone()));
                 }
             }
         }
         out.sort();
-        out.into_iter().map(|(_, s)| s).take(max).collect()
+        out.into_iter().map(|(_, r, s)| (r, s)).take(max).collect()
     }
 }
 

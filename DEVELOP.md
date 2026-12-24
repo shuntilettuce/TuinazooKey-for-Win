@@ -41,7 +41,18 @@ $env:CARGO_TARGET_DIR="$PWD\target"
 cargo build -p tzk-tsf --release
 ```
 
-32bitのアプリ用は`--target i686-pc-windows-msvc`を足します。
+32bitのアプリ用は`--target i686-pc-windows-msvc`、ARM版のアプリ用は`--target aarch64-pc-windows-msvc --lib`を足します。`xtask package`は3つとも作るので、先に次の2つを用意してください。
+
+- `rustup target add i686-pc-windows-msvc aarch64-pc-windows-msvc`
+- Visual StudioのC++のツールのうち、ARM64とARM64ECのもの
+
+## ARM版のWindows
+
+ARM版のWindowsでは、ARM64のアプリとx64のアプリが同じ64bitの登録を見ます。登録できるDLLは1つなので、`tuinazookey_arm64x.dll` (ARM64X) を登録します。中身は無く、ARM64のアプリからの呼び出しは`tuinazookey_arm64.dll`へ、x64のアプリからは`tuinazookey.dll`へつなぎます。32bitのアプリはx64のPCと同じ`x86\tuinazookey.dll`です。どれを登録するかは`tzk_install::dll64_in`がPCの種類を見て決めます。
+
+- 本体・インストーラー・更新の道具はx64のものだけを配り、ARMではエミュレーションで動かします
+- llama.cppはMSVCでARM64向けにビルドできないので、`crates/zenz`はARM64では中身の無い`none.rs`になります
+- 開発のPCがx64の時は動かして試せません。`.github/workflows/package-test.yml`がGitHubのARMとx64の試験機で配布の一式を入れ、`tests/package.ps1`で登録・読み込み・入力・削除まで確かめます
 
 ## xtask
 
@@ -52,7 +63,7 @@ cargo build -p tzk-tsf --release
 | `deploy-dev` | 作ったDLLと本体を`dist`に写し、この利用者(HKCU)の登録をそこへ向ける。使用中のDLLは名前を変えてよける。HKCUの登録はHKLMより優先されるので、インストールした版に戻す時は`tuinazookey-setup.exe`を実行する (開発用の登録を消す) |
 | `test-ui <台本>` | 見えないデスクトップで試験のアプリを動かし、台本どおりに打って確かめる。使っている人のフォーカスを取らない |
 | `png <bmp>…` | 試験の絵(BMP)をPNGにする |
-| `package` | `dist\package`に配布物を作る(64/32bitのDLL、インストールのプログラム、本体、assets、data、文書) |
+| `package` | `dist\package`に配布物を作る(64/32bitとARMのDLL、インストールのプログラム、本体、assets、data、文書) |
 | `icons` | `crates\tsf\res\mac`のMac版の絵から、アイコン (`crates\tsf\res\*.ico`)と埋め込み用の絵を作る |
 | `mac-assets <Resources> <出力>` | Mac版の`.app\Contents\Resources`から、icns・tiff・Assets.car (LZFSEとdeepmap2)の絵をPNGで取り出す。deepmap2の読み方はcarfile-go (MIT)に倣った |
 | `import-tables` | Mac版の文字列からローマ字の表を取り出し、`crates\core\data\romaji_tables.tsv`に書く |
@@ -71,6 +82,7 @@ cargo build -p tzk-tsf --release
   - `type 文字`、`key [shift+][ctrl+][alt+]名前`、`keyrepeat [修飾+]名前` (押しっぱなしの繰り返し)、`expect 期待する文`、`show`、`clear`、`settext`、`selectall`、`wait ミリ秒`
   - `set キー 値`: 設定を変える。特別なキー: `preset!`・`table!`・`picker!`・`cand!` (候補のクリック)・`prefs!` (設定のウィンドウ)・`tool!` (道具のウィンドウ)
 - 環境変数`TZK_SNAP_DIR`を付けると、ウィンドウを画面の外に出し、描くたびに絵をBMPで書き出す。普通のウィンドウの絵には子のEDITは写らない
+- 環境変数`TZK_SOFT_DRAW`を付けると、GPUの無いPCと同じくCPUで描く。閉じる時に落ちないかは、台本の最後の`exit=`で見る (0以外は異常終了)
 - 試験ごとに`TZK_USER_DIR`で設定と学習を別の場所にする
 - 試すDLLは`dist\tuinazookey.dll`。環境変数`TZK_DLL`で、登録してあるDLL (インストール後の`%LOCALAPPDATA%\TuinazooKey\app\<版>\tuinazookey.dll`など)を指せる。登録していないDLLを渡すと、TSFは登録先のDLLを使うので台本は空振りする
 
@@ -78,7 +90,7 @@ cargo build -p tzk-tsf --release
 
 ## インストーラ
 
-`tuinazookey-setup.exe`は利用者の権限だけで動きます。管理者の確認は出ません。
+`tuinazookey-setup.exe`は利用者の権限で動きます。入力方式の登録がPCに無い時 (初めてのインストールなど) だけ、管理者の確認が1回出ます。
 
 1. 一式を`%LOCALAPPDATA%\TuinazooKey\app\<版>`に写す (前の版と同じファイルはハードリンクで済ませる)
 2. 旧`%APPDATA%\TuinazookeyWin`の設定と学習を`%LOCALAPPDATA%\TuinazooKey\user`に写す
@@ -93,8 +105,8 @@ cargo build -p tzk-tsf --release
 
 リリースは版ごとに1つだけ。添付は3つ。
 
-1. `tuinazookey-v<版>-win64.zip` … 人が入れる一式。どの版からの更新もこれを落とす
-2. `latest.tsv` … 0.1.1の自動更新と`tuinazookey-update.exe`が読む更新の表。1のzipを指す。`version`・`base`・`page`・`zip`・`zipsize`・`zipsha`・`note`・`file`の行
+1. `tuinazookey-v<版>-win64.zip` … 人が入れる一式。どの版からの更新もこれを使う
+2. `latest.tsv` … 更新の表。1のzipと、その中の全部のファイルのSHA-256。0.2.5からの更新は、これといま入っている版を比べて、変わったファイルだけをzipから取る (`crates/install/src/partial.rs`)。0.1.1の自動更新と`tuinazookey-update.exe`も読む。zipを差し替えた時は、必ずこれも作り直して差し替える (合わないと、更新はzipを丸ごと落とす)。`version`・`base`・`page`・`zip`・`zipsize`・`zipsha`・`note`・`file`の行
 3. `tuinazookey-update.exe` … 0.1.0のように自動更新を持たない版から移る道具。毎回添付する
 
 手順 (版を x.y.z にする時):
@@ -110,7 +122,7 @@ cargo build -p tzk-tsf --release
    - 添付した後に `xtask release-check v<版>-win` を通す。Releaseから実際に落として同じ手順を試す。終わったら `xtask deploy-dev` で開発中の版に戻す
 6. 本文は利用者が書く。勝手に書き換えない
 
-0.2.0からのアプリはReleaseの一覧 (api.github.com) から最新の版を探し、一式のzipを落としてsetupを起動する。0.1.1と`tuinazookey-update.exe`は`releases/latest/download/latest.tsv`を読む。`TZK_UPDATE_URL`を付けると、その場所から読ませられる (試験用)。
+0.2.0からのアプリはReleaseの一覧 (api.github.com) から最新の版を探し、一式のzipを落としてsetupを起動する (0.2.5からは変わったファイルだけを取る)。0.1.1と`tuinazookey-update.exe`は`releases/latest/download/latest.tsv`を読む。`TZK_UPDATE_URL`を付けると、その場所から読ませられる (試験用)。
 
 ### 2026-12-13 に落ち着いた形
 

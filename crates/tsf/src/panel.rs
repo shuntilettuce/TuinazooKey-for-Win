@@ -81,6 +81,13 @@ struct Panel {
     gfx: Gfx,
     card: Card,
     sticky: Option<Sticky>,
+    /// 出している場所 (画面の座標)
+    at: (i32, i32),
+    /// 意味パネルの中身を送った量と、送れる量 (DIP)
+    scroll: f32,
+    scroll_max: f32,
+    /// 意味パネルへキーの操作が移っているか
+    focus: bool,
     /// 付箋のボタン (クライアント座標のDIP)
     btn_copy: [f32; 4],
     btn_notes: [f32; 4],
@@ -144,7 +151,7 @@ fn ensure(k: Kind) -> bool {
             )
         };
         let Ok(hwnd) = hwnd else { return false };
-        *s.borrow_mut() = Some(Panel { hwnd, gfx, card: Card::default(), sticky: None, btn_copy: [0.0; 4], btn_notes: [0.0; 4] });
+        *s.borrow_mut() = Some(Panel { hwnd, gfx, card: Card::default(), sticky: None, at: (0, 0), scroll: 0.0, scroll_max: 0.0, focus: false, btn_copy: [0.0; 4], btn_notes: [0.0; 4] });
         true
     })
 }
@@ -163,7 +170,66 @@ fn wrapped(gfx: &Gfx, s: &str, f: &IDWriteTextFormat, width: f32) -> Option<(IDW
 
 /// 意味パネル (Mac版と同じ形): 見出しと中身を1つの段落に流し、下に説明を1行置く。
 fn draw_meaning(c: &Card, place: impl FnOnce(i32, i32, f32) -> (i32, i32)) {
-    draw(c, Kind::Meaning, &meaning_foot(c), place);
+    let focused = meaning_focused();
+    draw(c, Kind::Meaning, &if focused { "Enter：出典のページで続きを読む　↑↓：送る　←：候補に戻る".to_string() } else { meaning_foot(c) }, place);
+}
+
+// ---- 意味パネルのキーの操作 (候補を選んでいる間。キーはserviceが受けて渡す)
+
+/// 1回に送る量 (2行ぶん)
+const MEANING_STEP: f32 = 34.0;
+
+pub fn is_meaning_visible() -> bool {
+    MEANING.with(|s| s.borrow().as_ref().map(|p| unsafe { IsWindowVisible(p.hwnd).as_bool() } && !crate::ui::is_float_hidden(p.hwnd)).unwrap_or(false))
+}
+
+pub fn meaning_focused() -> bool {
+    MEANING.with(|s| s.borrow().as_ref().map(|p| p.focus).unwrap_or(false))
+}
+
+/// 意味パネルへ操作を移す・候補へ戻す。
+pub fn focus_meaning(on: bool) {
+    crate::diag(&format!("MEANING focus={on}"));
+    update_meaning(|p| p.focus = on);
+}
+
+/// 中身を送る (d > 0 で下へ)。
+pub fn scroll_meaning(d: i32) {
+    update_meaning(|p| p.scroll = (p.scroll + d as f32 * MEANING_STEP).clamp(0.0, p.scroll_max));
+    crate::diag(&format!("MEANING scroll={:.0}", MEANING.with(|s| s.borrow().as_ref().map(|p| p.scroll).unwrap_or(0.0))));
+}
+
+/// 同じ場所に描き直す。
+fn update_meaning(f: impl FnOnce(&mut Panel)) {
+    let got = MEANING.with(|s| {
+        let mut g = s.borrow_mut();
+        let p = g.as_mut()?;
+        f(p);
+        Some((p.card.clone(), p.at))
+    });
+    if let Some((card, at)) = got.filter(|_| is_meaning_visible()) {
+        draw_meaning(&card, |_, _, _| at);
+    }
+}
+
+/// 出典のページで続きを読む (Mac版は「辞書」.app)。語義の出典 (Wiktionary・Wikipedia) があればその記事を開く。
+/// CC BY-SAの出典をたどれるようにする
+pub fn open_meaning() {
+    let (word, rows) = MEANING.with(|s| s.borrow().as_ref().map(|p| (p.card.title.clone(), p.card.rows.clone()))).unwrap_or_default();
+    if word.is_empty() {
+        return;
+    }
+    let enc: String = word.bytes().map(|b| format!("%{b:02X}")).collect();
+    let url = if rows.iter().any(|(h, _)| h == "意味（Wiktionary）") {
+        format!("https://ja.wiktionary.org/wiki/{enc}")
+    } else if rows.iter().any(|(h, _)| h == "意味（Wikipedia）") {
+        format!("https://ja.wikipedia.org/wiki/{enc}")
+    } else {
+        format!("https://www.weblio.jp/content/{enc}")
+    };
+    crate::diag(&format!("MEANING open {url}"));
+    crate::ui::open_url(&url);
+    hide_meaning();
 }
 
 /// 意味パネルの下の1行。本家の使用許諾どおり、ウィクショナリー由来の語義には「出典：ウィクショナリー日本語版（CC BY-SA 4.0）」を出す
@@ -222,18 +288,29 @@ fn draw(c: &Card, kind: Kind, foot: &str, place: impl FnOnce(i32, i32, f32) -> (
             x = -32000;
             y = -32000;
         }
+        p.at = (x, y);
+        p.scroll_max = (bh - body_h).max(0.0);
+        p.scroll = p.scroll.min(p.scroll_max);
+        let (scroll, focus) = (p.scroll, p.focus);
         present(p.hwnd, gfx, x, y, pw, ph, |rt, _| unsafe {
             let (l, t) = (SHADOW, SHADOW);
             let (paper, line, ink, sub) = (0xf6f6f6u32, 0xc4c4c4u32, 0x242424u32, 0x6e6e6eu32);
             crate::candwin::card_with(rt, l, t, l + MW, t + h, 10.0, paper, line);
+            // 操作が移っている間は、縁を選択色にする
+            if focus {
+                if let Some(br) = brush(rt, rgba(crate::candwin::select_color(&crate::candwin::theme()), 1.0)) {
+                    rt.DrawRoundedRectangle(&crate::candwin::rrect(l + 1.0, t + 1.0, l + MW - 1.0, t + h - 1.0, 9.0), &br, 2.0, None);
+                }
+            }
             rt.PushAxisAlignedClip(&crate::ui::rect(l, t + 8.0, l + MW, t + 10.0 + body_h), windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_ALIASED);
-            text(rt, &bl, l + 10.0, t + 10.0, rgba(ink, 1.0));
+            text(rt, &bl, l + 10.0, t + 10.0 - scroll, rgba(ink, 1.0));
             rt.PopAxisAlignedClip();
             // 続きがある時の送りの印
             if bh > body_h {
                 if let Some(br) = brush(rt, rgba(0x000000, 0.45)) {
                     let bar = body_h * body_h / bh;
-                    rt.FillRoundedRectangle(&crate::candwin::rrect(l + MW - 11.0, t + 10.0, l + MW - 6.0, t + 10.0 + bar, 2.5), &br);
+                    let top = t + 10.0 + (body_h - bar) * scroll / (bh - body_h);
+                    rt.FillRoundedRectangle(&crate::candwin::rrect(l + MW - 11.0, top, l + MW - 6.0, top + bar, 2.5), &br);
                 }
             }
             if let Some((fl, _, fh)) = &foot {
@@ -451,6 +528,7 @@ pub fn show_meaning(c: &Card, beside: RECT) {
         hide_meaning();
         return;
     }
+    reset_meaning();
     draw_meaning(c, |pw, ph, dpi| {
         let sh = (SHADOW * dpi) as i32;
         let wa = work_area(POINT { x: beside.right, y: beside.top });
@@ -465,6 +543,16 @@ pub fn show_meaning(c: &Card, beside: RECT) {
 
 pub fn hide_meaning() {
     hide(Kind::Meaning);
+    reset_meaning();
+}
+
+/// 送りとキーの操作を初めに戻す。
+fn reset_meaning() {
+    MEANING.with(|s| {
+        if let Some(p) = s.borrow_mut().as_mut() {
+            (p.scroll, p.focus) = (0.0, false);
+        }
+    });
 }
 
 /// 1文字の情報の付箋を出す。
@@ -523,19 +611,11 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
     match msg {
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_LBUTTONUP if MEANING.with(|s| s.borrow().as_ref().map(|p| p.hwnd == hwnd).unwrap_or(false)) => {
-            // 意味パネルを押したら、辞書サイトで続きを読む (Mac版は「辞書」.app)
-            // 語義の出典 (Wiktionary・Wikipedia) があればその記事を開く。CC BY-SAの出典をたどれるようにする
-            let (word, rows) = MEANING.with(|s| s.borrow().as_ref().map(|p| (p.card.title.clone(), p.card.rows.clone()))).unwrap_or_default();
-            let enc: String = word.bytes().map(|b| format!("%{b:02X}")).collect();
-            let url = if rows.iter().any(|(h, _)| h == "意味（Wiktionary）") {
-                format!("https://ja.wiktionary.org/wiki/{enc}")
-            } else if rows.iter().any(|(h, _)| h == "意味（Wikipedia）") {
-                format!("https://ja.wikipedia.org/wiki/{enc}")
-            } else {
-                format!("https://www.weblio.jp/content/{enc}")
-            };
-            crate::ui::open_url(&url);
-            crate::ui::hide_float(hwnd);
+            open_meaning();
+            LRESULT(0)
+        }
+        WM_MOUSEWHEEL if MEANING.with(|s| s.borrow().as_ref().map(|p| p.hwnd == hwnd).unwrap_or(false)) => {
+            scroll_meaning(if (((wp.0 >> 16) & 0xffff) as i16) < 0 { 1 } else { -1 });
             LRESULT(0)
         }
         WM_LBUTTONUP if CHAR.with(|s| s.borrow().as_ref().map(|p| p.hwnd == hwnd).unwrap_or(false)) => {

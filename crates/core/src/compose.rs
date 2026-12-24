@@ -36,6 +36,8 @@ pub enum Key {
     Tab,
     /// F6〜F10 (ひらがな・カタカナ・半角カタカナ・全角英数・半角英数)
     F(u8),
+    /// 予測の行をクリックした (上から0番)。打鍵ではない
+    Row(u8),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -93,14 +95,16 @@ pub struct Config {
     pub space2: bool,
     /// 英字の打ち分け: ローマ字のまま打った英単語 (iPhone・GitHub) を変換に混ぜる
     pub latin: bool,
-    /// キーをDvorakとして読み替えている (打ち間違いの隣のキーを物理キーで見る)
-    pub dvorak: bool,
+    /// キーボード配列の読み替え (打ち間違いの隣のキーを物理キーで見る)
+    pub layout: crate::keymap::Layout,
     /// 変換中の候補で、ジャンル辞書を見出し行つきにまとめ、絵文字・顔文字をフォルダにまとめる
     pub group_cands: bool,
     /// AI変換 (zenz) で候補を検証する
     pub zenz: bool,
     /// zenz が候補を評価する回数の上限
     pub zenz_limit: usize,
+    /// 再変換した時、候補の最後に「書き換えする」を出す
+    pub paraphrase: bool,
 }
 
 impl Default for Config {
@@ -136,10 +140,11 @@ impl Default for Config {
             show_synonyms: false,
             space2: false,
             latin: false,
-            dvorak: false,
+            layout: crate::keymap::Layout::Qwerty,
             group_cands: false,
             zenz: true,
             zenz_limit: 5,
+            paraphrase: false,
         }
     }
 }
@@ -181,12 +186,16 @@ pub struct Typed {
 
 /// 異体字・旧字体の候補に付ける印 (Mac版と同じ文言)。
 pub const VARIANT_NOTE: &str = "異体字・旧字体";
-/// Ctrl+Shift+Eで足した英語の候補の印 (Mac版の「英語 · 半角」)
-pub const ENGLISH_NOTE: &str = "英語 · 半角";
+/// 打ち間違いを直した候補の印
+pub const MAYBE_NOTE: &str = "もしかして";
+/// Ctrl+Shift+Eで足した英語の候補の印 (候補ウィンドウが「半角」を足して「英語 ・ 半角」と出す)
+pub const ENGLISH_NOTE: &str = "英語";
 /// Ctrl+Shift+Aで足したシソーラスの候補の印 (Mac版は朱の字で出す)
 pub const THESAURUS_NOTE: &str = "シソーラス ▶";
 /// 開いた絵文字・顔文字フォルダの中で、元の候補に戻る行の文言
 pub const CLOSE_FOLDER: &str = "フォルダを閉じる";
+/// 再変換した時の、言い換え案のパネルを開く行の文言
+pub const REWRITE: &str = "書き換えする";
 
 /// 候補の行の種類。見出し行は選べず、フォルダ項目は中身を開ける。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -199,9 +208,11 @@ pub enum CandKind {
     Folder,
     /// 開いたフォルダの中の「フォルダを閉じる」行
     CloseFolder,
+    /// 再変換した時の、一覧の最後の「書き換えする」行 (決めると言い換え案のパネルを開く)
+    Rewrite,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Cand {
     pub text: String,
     pub note: String,
@@ -215,6 +226,8 @@ pub struct Cand {
     pub children: Vec<Cand>,
     /// 読みの先頭から何字ぶんの候補か (入力の芯の中だけで使う)
     pub used: usize,
+    /// もしかしての候補の、直した読み (分からなければ空)。予測では、その語の読み
+    pub fixed: String,
 }
 
 impl Cand {
@@ -222,7 +235,7 @@ impl Cand {
         Cand::with(t, "")
     }
     fn with(t: impl Into<String>, note: impl Into<String>) -> Cand {
-        Cand { text: t.into(), note: note.into(), learned: false, rank: 0, kind: CandKind::Normal, children: Vec::new(), used: 0 }
+        Cand { text: t.into(), note: note.into(), ..Cand::default() }
     }
     fn special(t: impl Into<String>, kind: CandKind) -> Cand {
         Cand { kind, ..Cand::with(t, "") }
@@ -230,6 +243,10 @@ impl Cand {
     fn used(mut self, n: usize) -> Cand {
         self.used = n;
         self
+    }
+    /// 打ち間違いを直した候補
+    fn maybe(t: impl Into<String>, fixed: impl Into<String>) -> Cand {
+        Cand { fixed: fixed.into(), ..Cand::with(t, MAYBE_NOTE) }
     }
 }
 
@@ -250,6 +267,18 @@ pub struct Span {
     pub kind: SpanKind,
 }
 
+/// 候補ウィンドウに出している物。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ListKind {
+    /// 変換の候補
+    #[default]
+    Convert,
+    /// 予測 (番号・注釈・下の帯は無し)
+    Predict,
+    /// 選んだ文に使う道具の一覧
+    Tools,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CandView {
     pub items: Vec<Cand>,
@@ -263,9 +292,15 @@ pub struct CandView {
     pub foot: String,
     /// 辞書名の見出し・絵文字フォルダ・注釈のチップを出す (設定group_candsの変換中の候補)
     pub grouped: bool,
+    pub kind: ListKind,
 }
 
 impl CandView {
+    /// 予測の一覧。sel が行数以上なら、どの行も選んでいない。
+    pub fn predict(items: Vec<Cand>, sel: usize) -> CandView {
+        CandView { items, sel, top: 0, page_size: 9, title: "予測".into(), foot: String::new(), grouped: false, kind: ListKind::Predict }
+    }
+
     /// 先頭から数えて k 番目 (0始まり) の選べる候補の、items の中の位置。
     pub fn digit_item(&self, k: usize) -> Option<usize> {
         digit_item(&self.items, self.top, self.page_size.max(1), k)
@@ -341,6 +376,8 @@ pub struct View {
     pub strokes: usize,
     /// 打ち間違いを「置換」で直してライブ変換に出している時の中身 (巻物に出す)
     pub fix: Option<Fix>,
+    /// 打っている間に出す予測 (何も選んでいない時だけ。Tabで選び始めると cands に移る)
+    pub pred: Vec<String>,
 }
 
 /// 「置換」で直した所。typed は打ったままの読み、marks は直した字の範囲 (typed の字の位置)、
@@ -400,6 +437,9 @@ pub struct Composer {
     /// 候補ウィンドウの下の帯に出す知らせ (次のキーで消す)
     foot: String,
     conv: Option<Conv>,
+    /// 打っている読みの続きの予測 (読み, 表記) と、引いた時の読み
+    pred: Vec<(String, String)>,
+    pred_of: String,
     commit: Option<String>,
     /// 確定した文の読み (再変換に使う)
     commit_reading: String,
@@ -466,19 +506,6 @@ enum ReconvEdit {
     Deleted(std::time::Instant),
 }
 
-fn push_unique(v: &mut Vec<Cand>, c: Cand) {
-    if c.text.is_empty() {
-        return;
-    }
-    if let Some(e) = v.iter_mut().find(|x| x.text == c.text) {
-        if e.note.is_empty() && !c.note.is_empty() {
-            e.note = c.note;
-        }
-        return;
-    }
-    v.push(c);
-}
-
 impl Composer {
     pub fn new() -> Composer {
         Composer::default()
@@ -493,8 +520,9 @@ impl Composer {
         self.head.is_empty() && self.tail.is_empty() && self.conv.is_none()
     }
 
+    /// 変換の候補を選んでいるか。予測を選んでいる間は、本家と同じくまだ打っている途中。
     pub fn is_converting(&self) -> bool {
-        self.conv.is_some()
+        self.conv.as_ref().map(|c| !c.predict).unwrap_or(false)
     }
 
     /// 確定した文字列を取り出す (キー処理の後に呼ぶ)。
@@ -543,6 +571,8 @@ impl Composer {
         for ch in text.chars() {
             self.head.units.push(Unit::new(ch, 0));
         }
+        self.pred.clear();
+        self.pred_of.clear();
         self.typed.clear();
     }
 
@@ -633,7 +663,11 @@ impl Composer {
             put(&mut v, &f.text, SpanKind::Converted);
         }
         v.reading = self.fixed_reading();
-        if let Some(c) = &self.conv {
+        let (predict, conv) = match &self.conv {
+            Some(c) if c.predict => (Some(c), None),
+            c => (None, c.as_ref()),
+        };
+        if let Some(c) = conv {
             v.anchor = u16len(&v.text);
             put(&mut v, &c.text, SpanKind::Focus);
             put(&mut v, &c.rest_text(), SpanKind::Converted);
@@ -644,11 +678,20 @@ impl Composer {
                 sel: c.list.sel,
                 top: c.list.top,
                 page_size: cfg.page_size.max(1),
-                title: if c.predict { "予測".into() } else { self.selected_reading() },
+                title: self.selected_reading(),
                 foot: self.foot.clone(),
-                grouped: cfg.group_cands && !c.predict,
+                grouped: cfg.group_cands,
+                kind: ListKind::Convert,
             });
             return v;
+        }
+        // 予測のウィンドウは、打っている読みの先頭に合わせる
+        if let Some(c) = predict {
+            v.anchor = u16len(&v.text);
+            v.cands = Some(CandView::predict(c.list.items.clone(), c.list.sel));
+        } else if self.preview.is_none() && !self.pred.is_empty() {
+            v.anchor = u16len(&v.text);
+            v.pred = self.pred.iter().map(|p| p.1.clone()).collect();
         }
         let (head, tail) = self.shown();
         let kind = if self.preview.is_some() { SpanKind::Converted } else { SpanKind::Input };
@@ -663,6 +706,12 @@ impl Composer {
 
     /// キーを処理する。使わないキーならfalse (アプリに渡す)。
     pub fn key(&mut self, key: Key, m: Mods, svc: &mut Services) -> bool {
+        let used = self.key_one(key, m, svc);
+        self.update_pred(svc);
+        used
+    }
+
+    fn key_one(&mut self, key: Key, m: Mods, svc: &mut Services) -> bool {
         self.gen = self.gen.wrapping_add(1);
         self.zenz_pending = None;
         self.refine_wanted = false;
@@ -675,7 +724,9 @@ impl Composer {
             self.typed.clear();
             self.strokes = 0;
         }
-        self.strokes += 1;
+        if !matches!(key, Key::Row(_)) {
+            self.strokes += 1;
+        }
         if let Key::Char(c) = key {
             if !m.ctrl && c.is_ascii_graphic() {
                 self.typed.push(c);
@@ -695,7 +746,7 @@ impl Composer {
             }
         }
         let o = select::op(key, m, svc.cfg);
-        if self.conv.is_some() {
+        if self.is_converting() {
             return self.key_conv(o, key == Key::Down && !m.ctrl, svc);
         }
         if self.is_empty() {
@@ -721,7 +772,11 @@ impl Composer {
             self.reset();
             return true;
         }
-        self.key_input(o, svc);
+        if self.conv.is_some() {
+            self.key_predict(o, svc);
+        } else {
+            self.key_input(o, svc);
+        }
         true
     }
 
@@ -921,7 +976,7 @@ impl Composer {
                 let mut fx = Fix { typed: kana.clone(), marks, was, now: t.clone(), ..Default::default() };
                 // どのキーをどう直したか: 直した区間だけを変える打ち直しのうち、変換すると同じ形になるもの
                 if let (Some(ty), Some(&(a, b))) = (svc.typed.as_ref(), fx.marks.first()) {
-                    let all = crate::typo_alts::key_fixes(svc.table, &ty.keys, svc.cfg.dvorak, a, b);
+                    let all = crate::typo_alts::key_fixes(svc.table, &ty.keys, svc.cfg.layout, a, b);
                     // 読みが直した語そのもの (かなの語) なら変換せずに決める。無ければ、前の方の打ち直しだけ変換して照らす
                     let hira = crate::text::to_hiragana(t);
                     let exact: Vec<_> = all.iter().filter(|k| k.reading == hira).cloned().collect();
@@ -1206,7 +1261,7 @@ impl Composer {
             let delete = matches!(key, Key::Backspace | Key::Delete);
             // 一覧を開いた後の←→は文節を選び直すキー。開く前の←→と、BackspaceとDeleteで、表記のまま直す状態に入る
             let into_edit = !m.ctrl && !m.shift && (delete || (self.preview.is_some() && matches!(key, Key::Left | Key::Right)));
-            if !into_edit || self.conv.as_ref().map(|c| c.predict).unwrap_or(false) {
+            if !into_edit {
                 if matches!(key, Key::Char(_)) || key == Key::Escape {
                     self.reconv = None;
                 }
@@ -1329,9 +1384,11 @@ impl Composer {
                     self.reset();
                 }
             }
-            Op::Tab(_) => {
-                if svc.cfg.predict && left_over {
-                    self.start_predict(svc);
+            Op::Tab(back) => self.start_predict(if back { self.pred.len().saturating_sub(1) } else { 0 }, svc),
+            Op::Row(i) => {
+                self.start_predict(i, svc);
+                if self.conv.is_some() {
+                    self.finish(svc);
                 }
             }
             _ => {}
@@ -1526,7 +1583,7 @@ fn prime(e: &mut Engine, cfg: &Config, table: &Table, typed: Option<&Typed>, rea
     }
     if typo && t.all.ends_with(reading) {
         let off = t.all.chars().count() - n;
-        if let Some(alts) = typo_alts::alt_readings(table, &t.keys, cfg.dvorak, &t.all, off) {
+        if let Some(alts) = typo_alts::alt_readings(table, &t.keys, cfg.layout, &t.all, off) {
             e.set_alt_readings(&alts, n);
         }
     }

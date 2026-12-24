@@ -15,7 +15,8 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use tzk_core::{CandKind, CandView};
+use tzk_core::compose::MAYBE_NOTE;
+use tzk_core::{CandKind, CandView, ListKind};
 
 // ------------------------------------------------------------------ 色
 
@@ -247,6 +248,8 @@ struct Win {
     /// 文字の位置 (画面の座標)。ウィンドウはこの下に出す
     anchor: RECT,
     hover: Option<usize>,
+    /// 最後に中身を出した時
+    shown: std::time::Instant,
     /// 今のウィンドウの大きさ (DIP)
     size: (f32, f32),
     /// 今のウィンドウの画面の矩形 (影を除く)
@@ -291,6 +294,9 @@ pub fn set_vertical(v: bool) {
 /// 候補の上で止まってから意味パネルを出すまで (ms)。
 const REST_MS: u32 = 350;
 const TIMER_REST: usize = 7;
+/// 続きの予測が無くなってから、前の予測を残しておく時間 (本家と同じ1秒。最後に出した時から数える)
+const LINGER_MS: u128 = 1000;
+const TIMER_LINGER: usize = 8;
 
 thread_local! {
     static WIN: RefCell<Option<Win>> = const { RefCell::new(None) };
@@ -340,6 +346,7 @@ fn ensure() -> bool {
             view: CandView::default(),
             anchor: RECT::default(),
             hover: None,
+            shown: std::time::Instant::now(),
             size: (0.0, 0.0),
             screen: RECT::default(),
             on_pick: None,
@@ -355,14 +362,21 @@ pub fn show(view: &CandView, anchor: RECT, on_pick: Box<dyn Fn(usize)>) {
         hide();
         return;
     }
-    let moved = WIN.with(|w| {
+    let (moved, same) = WIN.with(|w| {
         let mut g = w.borrow_mut();
         let win = g.as_mut().unwrap();
+        // 打ちかけの英字が増えただけなら、予測の中身も場所も変わらない。描き直しを省く
+        let old = win.anchor;
+        let same = view.kind == ListKind::Predict && win.view == *view && win.hover.is_none() && unsafe { IsWindowVisible(win.hwnd).as_bool() };
         let before = win.view.items.get(win.view.sel).map(|c| c.text.clone());
         if win.view != *view {
             win.hover = None;
         }
         win.view = view.clone();
+        win.shown = std::time::Instant::now();
+        unsafe {
+            let _ = KillTimer(win.hwnd, TIMER_LINGER);
+        }
         if anchor.right > anchor.left || anchor.bottom > anchor.top {
             win.anchor = anchor;
         }
@@ -372,17 +386,38 @@ pub fn show(view: &CandView, anchor: RECT, on_pick: Box<dyn Fn(usize)>) {
             crate::ui::show_float(win.hwnd);
         }
         let now = view.items.get(view.sel).map(|c| c.text.clone());
-        (before != now).then_some(win.hwnd)
+        // 予測を選んでいる間は、まだ打っている途中なので意味パネルを出さない
+        ((before != now).then_some(win.hwnd), same && old == win.anchor)
     });
-    redraw();
+    if !same {
+        redraw();
+    }
     // 選んだ候補が変わったら、意味パネルを消して、止まるのを待つ
     if let Some(hwnd) = moved {
         crate::panel::hide_meaning();
-        if crate::settings::bool_of("show_meaning", true) {
+        if view.kind != ListKind::Predict && crate::settings::bool_of("show_meaning", true) {
             unsafe {
                 SetTimer(hwnd, TIMER_REST, REST_MS, None);
             }
         }
+    }
+}
+
+/// 打っている間の予測が無くなった。1字ごとにちらつかないよう、最後に出してから1秒は残す。
+/// 予測を選んでいた時や、ほかの一覧が出ている時はすぐ消す。
+pub fn linger() {
+    let left = WIN.with(|w| {
+        let g = w.borrow();
+        let win = g.as_ref()?;
+        let auto = win.view.kind == ListKind::Predict && win.view.sel >= win.view.items.len();
+        let left = LINGER_MS.checked_sub(win.shown.elapsed().as_millis()).filter(|x| *x > 0)?;
+        (auto && unsafe { IsWindowVisible(win.hwnd).as_bool() }).then_some((win.hwnd, left as u32))
+    });
+    match left {
+        Some((hwnd, ms)) => unsafe {
+            SetTimer(hwnd, TIMER_LINGER, ms, None);
+        },
+        None => hide(),
     }
 }
 
@@ -392,6 +427,7 @@ pub fn hide() {
         if let Some(win) = w.borrow().as_ref() {
             unsafe {
                 let _ = KillTimer(win.hwnd, TIMER_REST);
+                let _ = KillTimer(win.hwnd, TIMER_LINGER);
             }
             crate::ui::hide_float(win.hwnd);
         }
@@ -456,15 +492,12 @@ fn redraw() {
             }
             let header = it.kind == CandKind::Header;
             let t = if header { gfx.layout(&it.text, &gfx.small) } else { gfx.layout(&it.text, &gfx.text) };
-            let plain_note = !header && !it.note.is_empty() && !it.learned && it.rank == 0 && it.note != "もしかして";
-            let n = if header {
-                None
-            } else if it.learned || it.rank != 0 {
-                gfx.layout(&badge_label(it), &gfx.small)
-            } else if it.note.is_empty() {
-                None
-            } else {
-                gfx.layout(&it.note, &gfx.small)
+            let mark = if header { Mark::None } else { row_mark(it, v.kind) };
+            let plain_note = matches!(mark, Mark::Note(_));
+            let n = match &mark {
+                Mark::None => None,
+                Mark::Note(s) => gfx.layout(s, &gfx.small),
+                Mark::Badge(s) => gfx.layout(s, &gfx.num),
             };
             if let Some((_, tw, _)) = &t {
                 text_w = text_w.max(*tw);
@@ -473,7 +506,7 @@ fn redraw() {
                 note_w = note_w.max(nw.min(220.0) + if v.grouped && plain_note { 10.0 } else { 0.0 });
             }
             if visible {
-                rows.push((i, t, n));
+                rows.push((i, t, n, matches!(mark, Mark::Badge(_))));
             }
         }
         // 学習した語を選んでいる時は、消し方の案内 (Mac版と同じ)
@@ -481,17 +514,27 @@ fn redraw() {
             _ if !v.foot.is_empty() => v.foot.clone(),
             Some(c) if c.kind == CandKind::Folder => "Enter／→／↓：フォルダを開く".into(),
             Some(c) if c.kind == CandKind::CloseFolder => "Enter／Esc／←：フォルダを閉じる".into(),
-            Some(c) if c.rank != 0 => format!("Ctrl+Shift+↑↓：順位を調整（現在 {}）", tzk_core::compose::rank_mark(c.rank)),
+            Some(c) if c.kind == CandKind::Rewrite => "Enter：書き換えする".into(),
+            // 再変換した文では、どの行でも言い換え案を出せる
+            Some(_) if v.items.iter().any(|c| c.kind == CandKind::Rewrite) => "Ctrl+Shift+5：言い換え案".into(),
             Some(c) if c.learned => FOOT_LEARNED.into(),
+            Some(c) if c.note == MAYBE_NOTE && c.fixed.is_empty() => "もしかして：打ち間違いを直した候補です".into(),
+            Some(c) if c.note == MAYBE_NOTE => format!("もしかして：『{}』の変換候補です", c.fixed),
+            Some(c) if c.rank != 0 => format!("Ctrl+Shift+↑↓：順位を調整（現在 {}）", tzk_core::compose::rank_mark(c.rank)),
             _ => FOOT_HINT.into(),
         };
-        let hint = gfx.layout(&foot, &gfx.small);
+        // 予測のウィンドウは、番号も下の帯も無い (本家と同じ)
+        let predict = v.kind == ListKind::Predict;
+        let hint = if predict { None } else { gfx.layout(&foot, &gfx.small) };
+        let (foot_h, text_x) = if predict { (0.0, 33.0) } else { (FOOT, 23.0) };
         let scroll = v.items.len() > v.page_size.max(1);
         let foot_w = hint.as_ref().map(|t| t.1).unwrap_or(0.0) + 22.0;
-        let inner_w = (23.0 + text_w + if note_w > 0.0 { 24.0 + note_w } else { 0.0 } + 8.0 + if scroll { SCROLLER } else { 0.0 })
-            .max(foot_w)
-            .clamp(150.0, 620.0);
-        let inner_h = 1.0 + PAD + ROW * rows.len() as f32 + FOOT + 1.0;
+        let inner_w = if predict {
+            (text_x + text_w + 30.0).clamp(95.0, 620.0)
+        } else {
+            (text_x + text_w + if note_w > 0.0 { 24.0 + note_w } else { 0.0 } + 8.0 + if scroll { SCROLLER } else { 0.0 }).max(foot_w).clamp(150.0, 620.0)
+        };
+        let inner_h = 1.0 + PAD + ROW * rows.len() as f32 + foot_h + 1.0;
         let (cw, ch) = (inner_w + SHADOW * 2.0, inner_h + SHADOW * 2.0);
         win.size = (cw, ch);
         let dpi = unsafe { GetDpiForWindow(win.hwnd).max(96) } as f32 / 96.0;
@@ -540,7 +583,7 @@ fn redraw() {
             let list_r = if scroll { r - 1.0 - SCROLLER } else { r - 1.0 };
             let (sel_l, sel_r) = (l + 5.0, list_r - 4.0);
             let variants = &crate::shared::data().variant_chars;
-            for (k, (i, tl, nl)) in rows.iter().enumerate() {
+            for (k, (i, tl, nl, badge)) in rows.iter().enumerate() {
                 let y0 = rows_top + ROW * k as f32;
                 let item = &v.items[*i];
                 let white = rgba(0xffffff, 1.0);
@@ -581,24 +624,32 @@ fn redraw() {
                             }
                         }
                     }
-                    text(rt, tl, l + 23.0, ty, if selected { white } else if item.note == tzk_core::compose::THESAURUS_NOTE { rgba(MAC_THESAURUS, 1.0) } else { rgba(MAC_INK, 1.0) });
+                    text(rt, tl, l + text_x, ty, if selected { white } else if item.note == tzk_core::compose::THESAURUS_NOTE { rgba(MAC_THESAURUS, 1.0) } else { rgba(MAC_INK, 1.0) });
+                }
+                if predict {
+                    // 本家の「→|」の印 (arrow.forward.to.line.compact)
+                    if let Some(br) = brush(rt, if selected { white } else { rgba(MAC_SECONDARY, 1.0) }) {
+                        let (x, y) = (l + 13.0, y0 + ROW / 2.0);
+                        for (x0, y0, x1, y1) in [(0.0, 0.0, 7.5, 0.0), (4.6, -2.9, 7.5, 0.0), (4.6, 2.9, 7.5, 0.0), (10.0, -4.5, 10.0, 4.5)] {
+                            rt.DrawLine(D2D_POINT_2F { x: x + x0, y: y + y0 }, D2D_POINT_2F { x: x + x1, y: y + y1 }, &br, 1.3, None);
+                        }
+                    }
                 }
                 // 番号は見出し行を数えず、選べる候補だけに振る
                 let num = v.items[start..*i].iter().filter(|c| c.kind != CandKind::Header).count() + 1;
-                if let Some((nl, _, _)) = gfx.layout(&format!("{}.", num), &gfx.num) {
+                if let Some((nl, _, _)) = if predict { None } else { gfx.layout(&format!("{}.", num), &gfx.num) } {
                     let asc = first_baseline(&nl);
                     text(rt, &nl, l + 9.0, base - asc - 1.0, if selected { rgba(0xffffff, 0.9) } else { rgba(MAC_SECONDARY, 1.0) });
                 }
-                if item.learned || item.rank != 0 || item.note == "もしかして" {
-                    // Mac版: 学習・順位・打ち間違いの直しは、朱の薄い地に朱の字の札
-                    let label = if item.note == "もしかして" { item.note.clone() } else { badge_label(item) };
-                    if let Some((bl, bw, bh)) = gfx.layout(&label, &gfx.num) {
+                if *badge {
+                    // Mac版: 注釈の無い候補の、学習・半角・順位・打ち間違いの直しは、朱の薄い地に朱の字の札
+                    if let Some((bl, bw, bh)) = nl {
                         let (br_, cy) = (sel_r - 6.0, y0 + ROW / 2.0 - 0.5);
                         let pill = D2D_RECT_F { left: br_ - bw - 8.0, top: cy - 6.5, right: br_, bottom: cy + 6.5 };
                         if let Some(b) = brush(rt, if selected { rgba(0xffffff, 0.25) } else { rgba(select_color(&th), 0.15) }) {
                             rt.FillRoundedRectangle(&rrect(pill.left, pill.top, pill.right, pill.bottom, 2.0), &b);
                         }
-                        text(rt, &bl, pill.left + 4.0, cy - bh / 2.0, if selected { white } else { rgba(select_color(&th), 1.0) });
+                        text(rt, bl, pill.left + 4.0, cy - bh / 2.0, if selected { white } else { rgba(select_color(&th), 1.0) });
                     }
                 } else if let Some((nl, nw, nh)) = nl {
                     if v.grouped {
@@ -687,6 +738,10 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         WM_TIMER if wp.0 == TIMER_REST => {
             let _ = KillTimer(hwnd, TIMER_REST);
             show_meaning_now();
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == TIMER_LINGER => {
+            hide();
             LRESULT(0)
         }
         WM_MOUSEMOVE => {
@@ -784,13 +839,67 @@ pub fn write_bmp(name: &str, px: &[u8], w: i32, h: i32) {
     let _ = std::fs::write(std::path::Path::new(&dir).join(format!("{name}_{k:03}.bmp")), f);
 }
 
-/// 候補の札の字: 「学習」「▲▲」「学習・▼」(Mac版と同じ)。
-fn badge_label(c: &tzk_core::compose::Cand) -> String {
-    let mark = if c.rank != 0 { tzk_core::compose::rank_mark(c.rank) } else { String::new() };
-    match (c.learned, mark.is_empty()) {
-        (true, true) => "学習".into(),
-        (true, false) => format!("学習・{mark}"),
-        _ => mark,
+/// 行の右に出す字。
+#[derive(Debug, PartialEq)]
+enum Mark {
+    None,
+    /// 灰色の字: 「日付 ・ 半角」「カタカナ ・ ▼」
+    Note(String),
+    /// 朱の札: 「学習」「半角」「学習・▲▲」「もしかして」
+    Badge(String),
+}
+
+/// 注釈に、学習・半角と全角・順位・打ち間違いの直しの印を、この順に続ける (本家2.797と同じ)。
+/// 注釈がある候補は灰色の字、無い候補は朱の札になる。
+fn row_mark(c: &tzk_core::Cand, kind: ListKind) -> Mark {
+    if kind == ListKind::Predict {
+        return Mark::None;
+    }
+    let maybe = c.note == MAYBE_NOTE;
+    let mut tags: Vec<String> = Vec::new();
+    if c.learned {
+        tags.push("学習".into());
+    }
+    if kind == ListKind::Convert && c.kind == CandKind::Normal && !c.text.is_empty() {
+        if c.text.chars().all(|x| x.is_ascii_graphic()) {
+            tags.push("半角".into());
+        } else if c.text.chars().all(|x| ('\u{ff01}'..='\u{ff5e}').contains(&x)) {
+            tags.push("全角".into());
+        }
+    }
+    if c.rank != 0 {
+        tags.push(tzk_core::compose::rank_mark(c.rank));
+    }
+    if maybe {
+        tags.push(MAYBE_NOTE.into());
+    }
+    if c.note.is_empty() || maybe {
+        return if tags.is_empty() { Mark::None } else { Mark::Badge(tags.join("・")) };
+    }
+    tags.insert(0, c.note.clone());
+    Mark::Note(tags.join(" ・ "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tzk_core::Cand;
+
+    #[test]
+    fn marks_like_mac() {
+        let c = |text: &str, note: &str, learned: bool, rank: i32| Cand { text: text.into(), note: note.into(), learned, rank, ..Cand::default() };
+        let m = |c: Cand| row_mark(&c, ListKind::Convert);
+        assert_eq!(m(c("2026/12/24", "日付", false, 0)), Mark::Note("日付 ・ 半角".into()));
+        assert_eq!(m(c("ネコ", "カタカナ", false, -1)), Mark::Note("カタカナ ・ ▼".into()));
+        assert_eq!(m(c("neko", "英数", false, 0)), Mark::Note("英数 ・ 半角".into()));
+        assert_eq!(m(c("ＮＥＫＯ", "英数", false, 0)), Mark::Note("英数 ・ 全角".into()));
+        assert_eq!(m(c("10", "", false, 0)), Mark::Badge("半角".into()));
+        assert_eq!(m(c("猫", "", true, 1)), Mark::Badge("学習・▲".into()));
+        assert_eq!(m(c("シミュレーション", "もしかして", false, 0)), Mark::Badge("もしかして".into()));
+        assert_eq!(m(c("猫", "", false, 0)), Mark::None);
+        assert_eq!(m(c("Hello World", "", false, 0)), Mark::None);
+        assert_eq!(row_mark(&c("neko", "学習", true, 1), ListKind::Predict), Mark::None);
+        assert_eq!(row_mark(&c("neko", "半角", false, 0), ListKind::Tools), Mark::Note("半角".into()));
     }
 }
 

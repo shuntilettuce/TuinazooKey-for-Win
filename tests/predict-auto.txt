@@ -1,0 +1,72 @@
+# 打っている間の予測 (見た目は写しで確かめる)
+wait 800
+type ohayo
+wait 300
+expect おはよ
+# Tabで選ぶ。打っている文は変わらない
+key TAB
+wait 200
+expect おはよ
+key TAB
+wait 200
+key shift+TAB
+wait 200
+key ENTER
+expect おはよう
+clear
+# 字を打つと、選んだ予測を確定して続ける
+type arigato
+key TAB
+type neko
+key ENTER
+expect ありがとう猫
+clear
+# Escは選ぶのをやめるだけ。もう一度で取り消す
+type ohayo
+key TAB
+key ESC
+expect おはよ
+key ESC
+expect 
+# 行をクリックして確定 (マウスの押しを送る。2行目)
+type bennkyo
+wait 300
+set tool! click cand 40 52
+wait 200
+expect 勉強会
+clear
+# 続きが無くなったら、1秒で消える (ログのVIS candは true・true・false・true・false の順)
+type bennkyo
+wait 400
+set tool! vis cand
+type 77
+wait 100
+set tool! vis cand
+wait 1000
+set tool! vis cand
+key ESC
+type bennkyo
+wait 100
+set tool! vis cand
+key ENTER
+wait 50
+set tool! vis cand
+clear
+# スペースで変換の一覧に替わる
+type kyou
+wait 200
+key SPACE
+key SPACE
+wait 300
+key ESC
+key ESC
+clear
+# 設定で切る
+set prediction false
+type ohayo
+key TAB
+wait 300
+key ENTER
+expect おはよ
+set prediction true
+clear

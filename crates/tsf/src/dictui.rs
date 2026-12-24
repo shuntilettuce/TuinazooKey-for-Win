@@ -2,7 +2,8 @@
 //!
 //! 「＋ 追加」で上に 単語・読み・品詞 の欄が出て、「完了」(かEnter) で登録する。表の行の鉛筆で直し、ごみ箱で消す。
 //! 動詞と形容詞は活用した形も一緒に登録する。中身は %APPDATA%\TuinazookeyWin\user_dict.tsv (読みTAB単語TAB品詞)。
-//! Mac版の「ヒント」と「そのほかの単語の順位」はWindows版に無い (順位は候補のウィンドウでCtrl+Shift+↑↓)。
+//! 行の▲▼で候補の順位を上げ下げする (候補のウィンドウのCtrl+Shift+↑↓と同じ)。辞書にない語の順位は「そのほかの単語の順位」(rankui) で扱う。
+//! Mac版の「ヒント」はWindows版に無い。
 //!
 //! 辞書の管理 (shunti IMEから): 語をパックに分ける。フィルターの左の「パック」で絞り込み・作る・名前を変える・消す。
 //! 行を右クリックすると別のパックへ移せる。下の「読み込む」「書き出す」でMicrosoft IME・CSV・Mozcの形式を扱う。
@@ -62,6 +63,9 @@ enum Hit {
     Open,
     Edit(usize),
     Delete(usize),
+    Up(usize),
+    Down(usize),
+    Ranks,
     Pack,
     Import,
     Export,
@@ -283,14 +287,14 @@ fn render() {
     });
 }
 
-fn icon_format(dw: &windows::Win32::Graphics::DirectWrite::IDWriteFactory) -> Option<IDWriteTextFormat> {
+pub(crate) fn icon_format(dw: &windows::Win32::Graphics::DirectWrite::IDWriteFactory) -> Option<IDWriteTextFormat> {
     use windows::Win32::Graphics::DirectWrite::*;
     let fam = if ui::has_font("Segoe Fluent Icons") { w!("Segoe Fluent Icons") } else { w!("Segoe MDL2 Assets") };
     unsafe { dw.CreateTextFormat(fam, None, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 11.0, w!("ja-jp")).ok() }
 }
 
 /// 白い欄 (macOSの文字の欄)。
-fn field(pen: &Pen, r: D2D_RECT_F) {
+pub(crate) fn field(pen: &Pen, r: D2D_RECT_F) {
     pen.fill(r, 0.0, rgba(FIELD_LINE, 1.0));
     pen.fill(rect(r.left + 1.0, r.top + 1.0, r.right - 1.0, r.bottom - 1.0), 0.0, rgba(0xffffff, 1.0));
 }
@@ -347,6 +351,10 @@ fn paint(st: &Dict, f: &Fonts, pen: &Pen, vw: f32, vh: f32, rows: &[usize], hits
         let plus = rect(vw / 2.0 - 33.0, TOP + 47.0, vw / 2.0 + 33.0, TOP + 67.0);
         ui::mac_button(pen, &f.label, "＋  追加", plus, st.hover == Some(Hit::Plus), true);
         hits.add(plus, Hit::Plus);
+        let label = "そのほかの単語の順位…";
+        let rb = rect(vw - 24.0 - pen.measure(label, &f.small, 300.0).0 - 16.0, plus.top, vw - 24.0, plus.bottom);
+        ui::mac_button(pen, &f.small, label, rb, st.hover == Some(Hit::Ranks), true);
+        hits.add(rb, Hit::Ranks);
     }
     // パックの選び口・フィルター・語の数
     let pr = pack_rect(vw, st.adding);
@@ -377,8 +385,10 @@ fn paint(st: &Dict, f: &Fonts, pen: &Pen, vw: f32, vh: f32, rows: &[usize], hits
     unsafe {
         pen.rt.PushAxisAlignedClip(&rect(t.left, top, t.right, t.bottom), D2D1_ANTIALIAS_MODE_ALIASED);
     }
-    let mut y = top - st.scroll;
-    let mut k = 0usize;
+    let mut k = (st.scroll / ROW) as usize;
+    let mut y = top - st.scroll + ROW * k as f32;
+    let mut hist = crate::shared::history().lock().unwrap_or_else(|p| p.into_inner());
+    hist.refresh();
     while y < t.bottom {
         if k % 2 == 1 {
             pen.fill(rect(t.left, y, t.right, y + ROW), 0.0, rgba(0xf4f4f4, 1.0));
@@ -393,17 +403,33 @@ fn paint(st: &Dict, f: &Fonts, pen: &Pen, vw: f32, vh: f32, rows: &[usize], hits
                 ui::mac_button(pen, &f.icon, glyph, b, st.hover == Some(h), true);
                 hits.add(b, h);
             }
+            let level = hist.rank(&wd.reading, &wd.surface);
+            for (h, glyph, l) in [(Hit::Up(i), "▲", t.left + 88.0), (Hit::Down(i), "▼", t.left + 106.0)] {
+                let b = rect(l, mid - 9.0, l + 16.0, mid + 9.0);
+                let max = if matches!(h, Hit::Up(_)) { tzk_core::store::RANK_MAX } else { -tzk_core::store::RANK_MAX };
+                ui::mac_button(pen, &f.note, glyph, b, st.hover == Some(h), level != max);
+                hits.add(b, h);
+            }
             let kind = if wd.kind.is_empty() { "名詞" } else { wd.kind.as_str() };
             for (c, s_) in [(0, wd.surface.as_str()), (1, wd.reading.as_str()), (2, kind), (3, wd.pack.as_str())] {
                 let x = t.left + COL[c] - 24.0;
                 let (_, th) = pen.measure(s_, &f.label, 110.0);
-                let wmax = if c == 3 { (t.right - 12.0 - x).max(20.0) } else { COL[c + 1] - COL[c] - 8.0 };
+                let mut wmax = if c == 3 { (t.right - 12.0 - x).max(20.0) } else { COL[c + 1] - COL[c] - 8.0 };
+                if c == 0 && level != 0 {
+                    // 順位の段を単語の後ろに出す
+                    let mark = tzk_core::compose::rank_mark(level);
+                    let mw = pen.measure(&mark, &f.note, 100.0).0;
+                    wmax -= mw + 4.0;
+                    let ww = pen.measure(s_, &f.label, 1000.0).0.min(wmax);
+                    pen.text(&mark, &f.note, x + ww + 4.0, mid - 6.0, 100.0, rgba(crate::candwin::theme().accent, 1.0));
+                }
                 pen.text_clip(s_, &f.label, x, mid - th / 2.0, wmax, rgba(if c == 3 { SUB } else { INK }, 1.0));
             }
         }
         y += ROW;
         k += 1;
     }
+    drop(hist);
     if rows.is_empty() {
         let msg = if st.words.is_empty() { "まだ何も登録していません。「＋ 追加」から登録します" } else { "フィルターに合う語はありません" };
         pen.text_center(msg, &f.small, rect(t.left, top + 40.0, t.right, top + 60.0), rgba(SUB, 1.0));
@@ -439,7 +465,7 @@ fn set_status(s: String) {
 }
 
 /// 読みは平仮名にそろえる (カタカナで打っても通る)。
-fn normalize_reading(r: &str) -> String {
+pub(crate) fn normalize_reading(r: &str) -> String {
     tzk_core::text::to_hiragana(r.trim())
 }
 
@@ -635,6 +661,14 @@ fn delete_entry(i: usize) {
     commit(words, packs, "消したの", format!("「{}」（{}）を消しました", target.1, target.0));
 }
 
+/// 登録した語の順位を上げ下げする。
+fn rank_entry(i: usize, d: i32) {
+    let Some((r, s)) = DICT.with(|x| x.borrow().as_ref().and_then(|s| s.words.get(i).map(|w| (w.reading.clone(), w.surface.clone())))) else { return };
+    let (_, msg) = crate::rankui::step(&r, &s, d);
+    set_status(msg);
+    invalidate();
+}
+
 /// 語を別のパックへ移す (空なら未収録へ)。
 fn move_entry(i: usize, to: &str) {
     let Some(target) = DICT.with(|d| d.borrow().as_ref().and_then(|s| s.words.get(i).map(|w| (w.reading.clone(), w.surface.clone())))) else { return };
@@ -754,7 +788,7 @@ fn pack_menu() {
 }
 
 /// メニューを矩形の下に出し、選んだ番号を返す (0 = 選ばなかった)。メニューは消す。
-unsafe fn popup(m: HMENU, hwnd: HWND, r: D2D_RECT_F) -> usize {
+pub(crate) unsafe fn popup(m: HMENU, hwnd: HWND, r: D2D_RECT_F) -> usize {
     let d = ui::dpi_of(hwnd);
     let mut pt = POINT { x: (r.left * d) as i32, y: (r.bottom * d) as i32 };
     let _ = ClientToScreen(hwnd, &mut pt);
@@ -1034,6 +1068,9 @@ fn press(h: Hit) {
         Hit::Kind => kind_menu(),
         Hit::Edit(i) => edit_entry(i),
         Hit::Delete(i) => delete_entry(i),
+        Hit::Up(i) => rank_entry(i, 1),
+        Hit::Down(i) => rank_entry(i, -1),
+        Hit::Ranks => crate::rankui::toggle(),
         Hit::Pack => pack_menu(),
         Hit::Import => import_file(),
         Hit::Export => export_menu(),
@@ -1198,7 +1235,7 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         WM_RBUTTONUP => {
             let (x, y) = ui::mouse_dip(hwnd, lp);
             match DICT.with(|d| d.borrow().as_ref().and_then(|s| s.hits.at(x, y))) {
-                Some(Hit::Row(i) | Hit::Edit(i) | Hit::Delete(i)) => row_menu(i, x, y),
+                Some(Hit::Row(i) | Hit::Edit(i) | Hit::Delete(i) | Hit::Up(i) | Hit::Down(i)) => row_menu(i, x, y),
                 _ => {}
             }
             LRESULT(0)

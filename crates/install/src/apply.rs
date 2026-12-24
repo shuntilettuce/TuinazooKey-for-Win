@@ -62,9 +62,21 @@ pub fn apply(m: &Manifest, current: &Path, p: &Progress) -> Result<(), String> {
 /// 表のとおりの一式を tmp に作る。登録や今の版には触らない。
 fn assemble(m: &Manifest, current: &Path, tmp: &Path, zip: &Path, p: &Progress) -> Result<(), String> {
     crate::remove_tree(tmp);
+    // いまの版と同じファイルは使い回し、変わった物だけをzipから取る。できない時は、下で丸ごと落とす
+    if m.zip.is_some() {
+        p.text("変わったファイルを調べています...");
+        let small = zip.with_extension("part");
+        let r = crate::partial::plan_from(m.clone(), &m.zip_url(), current).and_then(|plan| crate::partial::build(&plan, &m.zip_url(), tmp, &small, p));
+        let _ = std::fs::remove_file(&small);
+        p.check()?;
+        if r.is_ok() {
+            return Ok(());
+        }
+        crate::remove_tree(tmp);
+    }
     std::fs::create_dir_all(tmp).map_err(|e| format!("置き場所を作れません：{e}"))?;
 
-    // 変わったファイルのzipを落として、SHA-256を確かめて展開する
+    // 配布のzipを落として、SHA-256を確かめて展開する
     if m.zip.is_some() {
         let _ = std::fs::remove_file(zip);
         p.text("更新用のファイルを取得しています");

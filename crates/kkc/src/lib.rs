@@ -126,6 +126,15 @@ extern "C" {
         out: *mut u16,
         cap: c_int,
     ) -> c_int;
+    fn kkc_complete_words(
+        e: *mut kkc_engine,
+        prefix: *const u16,
+        np: c_int,
+        max_extra: c_int,
+        maxout: c_int,
+        out: *mut u16,
+        cap: c_int,
+    ) -> c_int;
     fn kkc_has_right_ctx(e: *mut kkc_engine) -> c_int;
 }
 
@@ -480,6 +489,20 @@ impl Engine {
             out.push(Path16 { cost: costs[p], words, pos });
         }
         out
+    }
+
+    /// 予測: 読みがprefixで始まり、言い切れる形の語の (読み, 表記)。よく使う順に、1つの読みに1つずつ。
+    pub fn complete_words(&mut self, prefix: &str, max_extra: usize, max: usize) -> Vec<(String, String)> {
+        let p = utf16(prefix);
+        let mut out = vec![0u16; 8192];
+        let n = unsafe {
+            kkc_complete_words(self.e, p.as_ptr(), p.len() as c_int, max_extra as c_int, max as c_int, out.as_mut_ptr(), out.len() as c_int)
+        };
+        if n <= 0 {
+            return Vec::new();
+        }
+        let v = split0(&out, n as usize * 2);
+        v.chunks_exact(2).map(|c| (c[0].clone(), c[1].clone())).collect()
     }
 
     /// 予測: 読みがprefixで始まる辞書の語 (よく使う順)。

@@ -1,6 +1,8 @@
 # 候補の辞書見出しと絵文字フォルダ (設定group_cands。本家2.797)
 wait 1200
 set group_cands 1
+# →で意味パネルへ移らず、フォルダを開くようにする
+set dict_arrow 0
 type natsumesouseki
 wait 300
 key SPACE

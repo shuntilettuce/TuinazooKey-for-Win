@@ -1,0 +1,45 @@
+# 意味パネルのキー: →かCtrl+Fで移り、↑↓で送り、←で候補に戻る
+wait 1500
+type tekitou
+key SPACE
+key SPACE
+key UP
+wait 1500
+key RIGHT
+wait 200
+key DOWN
+key DOWN
+wait 200
+key ctrl+P
+key LEFT
+wait 200
+# 戻った後のEnterは確定
+key ENTER
+expect 適当
+clear
+# 設定をオフにすると、→は文節の操作のまま
+set dict_arrow 0
+set dict_ctrlf 0
+type tekitou
+key SPACE
+key SPACE
+key UP
+wait 1500
+key RIGHT
+wait 300
+key ENTER
+expect 適当
+clear
+# パネルにいる時にほかのキーを押すと、そのキーはいつもの動きをする
+set dict_ctrlf 1
+type tekitou
+key SPACE
+key SPACE
+key UP
+wait 1500
+key ctrl+F
+wait 200
+key BACK
+wait 300
+key ENTER
+show

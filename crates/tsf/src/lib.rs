@@ -29,6 +29,9 @@ mod charinfo;
 mod updatedlg;
 mod commands;
 mod dictui;
+mod rankui;
+mod textdef;
+mod debugwin;
 mod tableui;
 mod maki;
 mod makiremote;
@@ -289,6 +292,7 @@ pub extern "system" fn TzkVersionString(out: *mut u16, cap: i32) -> i32 {
 fn win_class(name: &str) -> Option<windows::core::PCWSTR> {
     use windows::core::w;
     Some(match name {
+        "cand" => w!("TuinazookeyCandidates"),
         "maki" => w!("TzkMakiWindow"),
         "tora" => w!("TuinazookeyToranomaki"),
         "hand" => w!("TuinazookeyHand"),
@@ -298,6 +302,8 @@ fn win_class(name: &str) -> Option<windows::core::PCWSTR> {
         "notes" => w!("TzkNotesWindow"),
         "dict" => w!("TzkDictWindow"),
         "table" => w!("TzkTableWindow"),
+        "rank" => w!("TzkRankWindow"),
+        "textdef" => w!("TzkTextDefWindow"),
         "prefs" => w!("TuinazookeyPrefs"),
         "charinfo" => w!("TuinazookeyCharInfo"),
         _ => return None,
@@ -350,6 +356,9 @@ pub unsafe extern "system" fn TzkTestSetting(key: *const u16, value: *const u16)
             "dict-add" => dictui::test_add(rest.first().copied().unwrap_or(""), rest.get(1).copied().unwrap_or(""), num(2)),
             "dict-filter" => dictui::test_filter(rest.first().copied().unwrap_or("")),
             "dict-manage" => dictui::test_manage(),
+            "dict" => dictui::toggle(),
+            "rank-add" => rankui::test_add(rest.first().copied().unwrap_or(""), rest.get(1).copied().unwrap_or("")),
+            "textdef-add" => textdef::test_add(num(0), rest.get(1).copied().unwrap_or(""), rest.get(2).copied().unwrap_or(""), num(3)),
             "maki" => maki::test_expand(num(0) == 1),
             "maki-fix" => maki::test_fix(),
             "maki-anim" => maki::test_animate(num(0) == 1),

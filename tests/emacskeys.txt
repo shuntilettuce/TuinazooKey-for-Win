@@ -1,0 +1,38 @@
+# 何も打っていない時のCtrl+K・Ctrl+Y (設定でオンにした時だけ)
+wait 1200
+settext 今日は晴れ\n明日は雨
+caret 3
+key ctrl+K
+expect 今日は晴れ\n明日は雨
+set emacs_kill 1
+key ctrl+K
+expect 今日は\n明日は雨
+# 行の終わりで押すと改行を切り取り、続けて押した分は1つにつながる
+key ctrl+K
+expect 今日は明日は雨
+key ctrl+Y
+wait 200
+expect 今日は晴れ\n明日は雨
+# Ctrl+Shift+Kは行の頭まで
+caret 10
+key ctrl+shift+K
+expect 今日は晴れ\n雨
+key ctrl+Y
+wait 200
+key ctrl+Y
+wait 200
+expect 今日は晴れ\n明日は明日は雨
+# 文を選んでいる時は、その文だけ
+settext ねこいぬ
+selectall
+key ctrl+K
+expect
+key ctrl+Y
+wait 200
+expect ねこいぬ
+# 打っている間は今までどおり (Ctrl+Kはカタカナ)
+clear
+type neko
+key ctrl+K
+key ENTER
+expect ネコ

@@ -2,7 +2,7 @@
 //!
 //! Ctrl+Shift+Jか巻物の「TEX...」で開く (設定の「選択テキスト加工を使う」がオンの時)。
 //! ボタンを押すと、文書で選んでいる文を書き換える。Ctrl+Shift+Uで直前の加工を元に戻す。
-//! ボタンの中身は %APPDATA%\TuinazookeyWin\テキスト加工.tsvで変えられる (設定の「テキスト加工の定義を編集」)。
+//! ボタンの中身は設定の「テキスト加工の定義を編集」(textdef) で変えられる。%APPDATA%\TuinazookeyWin\テキスト加工.tsvに置く。
 
 use std::cell::RefCell;
 use windows::core::{w, HSTRING, PCWSTR};
@@ -24,7 +24,7 @@ const PITCH: f32 = 30.0;
 /// 加工の種類
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
-    /// 行ごとの連番 ({n}・{n2}・{n3}・{alpha}・{Alpha}・{circled})
+    /// 行ごとの連番 ({n}・{alpha}・{Alpha}・{circled}。{n2}〜{n9}はその桁数までゼロで埋める)
     Number(String),
     /// 行頭に付ける
     Bullet(String),
@@ -34,14 +34,22 @@ pub enum Kind {
     Check,
 }
 
-#[derive(Clone, Debug)]
-struct Item {
-    label: String,
-    kind: Kind,
+#[derive(Clone, Debug, PartialEq)]
+pub struct Item {
+    pub label: String,
+    pub kind: Kind,
 }
 
 /// 見出しと、その中のボタン
-fn defaults() -> Vec<(String, Vec<Item>)> {
+pub type Groups = Vec<(String, Vec<Item>)>;
+
+/// 連番の中身に、数の入る所があるか。
+pub fn has_number(p: &str) -> bool {
+    ["{n}", "{circled}", "{alpha}", "{Alpha}"].iter().any(|t| p.contains(t)) || (2..=9).any(|d| p.contains(&format!("{{n{d}}}")))
+}
+
+/// 標準の定義
+pub fn defaults() -> Groups {
     let n = |l: &str, p: &str| Item { label: l.into(), kind: Kind::Number(p.into()) };
     let b = |l: &str, p: &str| Item { label: l.into(), kind: Kind::Bullet(p.into()) };
     let wr = |l: &str, a: &str, z: &str| Item { label: l.into(), kind: Kind::Wrap(a.into(), z.into()) };
@@ -115,10 +123,12 @@ fn def_path() -> std::path::PathBuf {
     crate::shared::user_dir().join("テキスト加工.tsv")
 }
 
-/// 定義のファイル: 見出しTAB名前TAB種類 (連番・行頭・囲み・チェック) TAB中身 [TAB右側]
-fn write_defaults(p: &std::path::Path) {
-    let mut s = String::from("# テキスト加工の定義。1行に「見出しTABボタンの名前TAB種類TAB中身（囲みはTAB右側）」。\n# 種類は連番・行頭・囲み・チェック。連番の中身には{n}、{n2}、{n3}、{circled}、{alpha}、{Alpha}のいずれかを含めてください。\n# 行頭に付ける文字は、そのまま行頭に付きます。後ろにスペースが要る場合は含めてください。\n");
-    for (head, items) in defaults() {
+const FILE_NOTE: &str = "# テキスト加工の定義。1行に「見出しTABボタンの名前TAB種類TAB中身（囲みはTAB右側）」。\n# 種類は連番・行頭・囲み・チェック。連番の中身には{n}、{circled}、{alpha}、{Alpha}のいずれかを含めてください。{n2}や{n3}は、その桁数までゼロで埋めます。\n# 行頭に付ける文字は、そのまま行頭に付きます。後ろにスペースが要る場合は含めてください。\n";
+
+/// 定義のファイルの中身: 見出しTAB名前TAB種類 (連番・行頭・囲み・チェック) TAB中身 [TAB右側]
+fn to_file(groups: &Groups, note: &str) -> String {
+    let mut s = String::from(note);
+    for (head, items) in groups {
         for it in items {
             let (k, body) = match &it.kind {
                 Kind::Number(p) => ("連番", p.clone()),
@@ -129,13 +139,36 @@ fn write_defaults(p: &std::path::Path) {
             s.push_str(&format!("{head}\t{}\t{k}\t{body}\n", it.label));
         }
     }
-    let _ = std::fs::create_dir_all(crate::shared::user_dir());
-    let _ = std::fs::write(p, s);
+    s
 }
 
-fn load() -> Vec<(String, Vec<Item>)> {
-    let Ok(body) = std::fs::read_to_string(def_path()) else { return defaults() };
-    let mut out: Vec<(String, Vec<Item>)> = Vec::new();
+/// 定義を保存し、出ているパネルに映す。ファイルの頭に書いてある説明 (#の行) は残す。
+pub fn save(groups: &Groups) -> std::io::Result<()> {
+    let p = def_path();
+    let old = std::fs::read_to_string(&p).unwrap_or_default();
+    let note: String = old.lines().filter(|l| l.starts_with('#')).map(|l| format!("{l}\n")).collect();
+    let _ = std::fs::create_dir_all(crate::shared::user_dir());
+    let tmp = p.with_extension("tmp");
+    std::fs::write(&tmp, to_file(groups, if note.is_empty() { FILE_NOTE } else { &note }))?;
+    std::fs::rename(&tmp, &p)?;
+    if is_visible() {
+        PANEL.with(|p| {
+            if let Some(st) = p.borrow_mut().as_mut() {
+                st.groups = load();
+                st.hover = None;
+            }
+        });
+        redraw();
+    }
+    Ok(())
+}
+
+pub fn load() -> Groups {
+    std::fs::read_to_string(def_path()).map(|b| parse(&b)).unwrap_or_else(|_| defaults())
+}
+
+fn parse(body: &str) -> Groups {
+    let mut out: Groups = Vec::new();
     for line in body.lines() {
         if line.starts_with('#') || line.trim().is_empty() {
             continue;
@@ -146,7 +179,7 @@ fn load() -> Vec<(String, Vec<Item>)> {
         }
         let body = f.get(3).copied().unwrap_or("");
         let kind = match f[2] {
-            "連番" if ["{n}", "{n2}", "{n3}", "{circled}", "{alpha}", "{Alpha}"].iter().any(|t| body.contains(t)) => Kind::Number(body.into()),
+            "連番" if has_number(body) => Kind::Number(body.into()),
             "行頭" if !body.is_empty() => Kind::Bullet(body.into()),
             "囲み" => Kind::Wrap(body.into(), f.get(4).copied().unwrap_or("").into()),
             "チェック" => Kind::Check,
@@ -165,11 +198,11 @@ fn load() -> Vec<(String, Vec<Item>)> {
     }
 }
 
-/// 設定の「テキスト加工の定義を編集（連番・行頭記号・囲み）」: 定義のファイルを開く (無ければ標準の内容で作る)。
+/// 定義のファイルを開く (無ければ標準の内容で作る)。
 pub fn open_definitions() {
     let p = def_path();
     if !p.exists() {
-        write_defaults(&p);
+        let _ = save(&defaults());
     }
     unsafe {
         windows::Win32::UI::Shell::ShellExecuteW(None, w!("open"), &HSTRING::from(p.as_os_str()), None, None, SW_SHOWNORMAL);
@@ -214,9 +247,8 @@ pub fn apply(kind: &Kind, text: &str, start: i64, step: i64) -> String {
                     }
                     let n = start + step * k;
                     k += 1;
-                    let pre = p
-                        .replace("{n3}", &format!("{n:03}"))
-                        .replace("{n2}", &format!("{n:02}"))
+                    let zeros = (2..=9usize).fold(p.clone(), |s, d| s.replace(&format!("{{n{d}}}"), &format!("{n:0d$}")));
+                    let pre = zeros
                         .replace("{n}", &n.to_string())
                         .replace("{circled}", &circled(n))
                         .replace("{alpha}", &alpha(n, false))
@@ -560,6 +592,13 @@ mod tests {
         assert_eq!(apply(&Kind::Number("{n}. ".into()), "a\nb", 1, 1), "1. a\n2. b");
         assert_eq!(apply(&Kind::Number("{circled}".into()), "a\n\nb", 1, 2), "①a\n\n③b");
         assert_eq!(apply(&Kind::Wrap("「".into(), "」".into()), "x", 1, 1), "「x」");
+        assert_eq!(apply(&Kind::Number("{n2}-{n4}. ".into()), "a", 7, 1), "07-0007. a");
+    }
+
+    #[test]
+    fn definitions_round_trip() {
+        assert_eq!(parse(&to_file(&defaults(), FILE_NOTE)), defaults());
+        assert!(has_number("第{n3}回") && !has_number("{m}"));
     }
 }
 

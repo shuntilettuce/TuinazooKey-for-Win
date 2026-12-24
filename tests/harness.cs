@@ -6,6 +6,8 @@
 //   key <名前>          SPACE ENTER ESC BACK TAB LEFT RIGHT UP DOWN HOME END DELETE PGUP PGDN F6〜F10 CONVERT 1〜9。shift+ ctrl+ を前に付けられる
 //   expect <文>         入力欄の文全体が一致するか
 //   show                入力欄の文を記録する
+//   settext <文>        入力欄の文を入れ替え、カーソルを終わりに置く (\n は改行。expect も同じ)
+//   caret <番目>        カーソルを動かす
 //   clear               入力欄を空にする
 //   wait <ms>
 //   # で始まる行は飛ばす
@@ -201,12 +203,14 @@ class Harness
                         }
                         break;
                     case "expect":
-                        if (box.Text == arg) { passes++; say("PASS [" + arg + "]"); }
+                        arg = arg.Replace("\\n", "\n");
+                        if (box.Text.Replace("\r\n", "\n") == arg) { passes++; say("PASS [" + arg + "]"); }
                         else { fails++; say("FAIL expected [" + arg + "] got [" + box.Text + "]"); }
                         break;
                     case "show": say("TEXT [" + box.Text + "]"); break;
                     case "clear": box.Text = ""; break;
-                    case "settext": box.Text = arg; box.CaretIndex = arg.Length; break;
+                    case "settext": arg = arg.Replace("\\n", "\r\n"); box.Text = arg; box.CaretIndex = arg.Length; break;
+                    case "caret": box.CaretIndex = int.Parse(arg); break;
                     case "selectall": box.SelectAll(); break;
                     case "set": { int q = arg.IndexOf(' '); setting(arg.Substring(0, q), arg.Substring(q + 1)); } break;
                     case "wait": timer.Interval = TimeSpan.FromMilliseconds(int.Parse(arg)); break;

@@ -2,6 +2,7 @@
 //!
 //! 版はReleaseの一覧 (api.github.com) のタグ `v<版>-win` から読む。配布のzipは `tuinazookey-v<版>-win64.zip`。
 //! 落としたzipはGitHubが添付に付けるSHA-256 (digest) と比べてから展開し、中のインストーラーを動かす。
+//! いま入っている版と同じファイルは落とし直さず、変わった物だけをzipから取る (partial.rs)。できない時は丸ごと落とす。
 //! 変更点は本文の `<!-- 更新の確認 ... -->` (ページには出ない) の行、無ければ本文の箇条書きから出す。
 
 use crate::json::{self, Json};
@@ -21,8 +22,26 @@ pub struct Release {
     pub size: u64,
     /// 添付のSHA-256 (16進の小文字)
     pub sha256: String,
+    /// 添付のlatest.tsv (全部のファイルのSHA-256) と、そのSHA-256
+    pub table_url: String,
+    pub table_sha: String,
     pub page_url: String,
     pub changes: Vec<String>,
+    /// 変わったファイルだけを取る計画。無ければzipを丸ごと落とす
+    pub plan: Option<crate::partial::Plan>,
+}
+
+impl Release {
+    /// 変わったファイルだけで済むかを調べる (通信と、いまの版のファイルの読み込みがある)。
+    pub fn prepare(&mut self) {
+        // ほとんど全部を取るなら、丸ごと落として全体のSHA-256を見る方が確か
+        self.plan = crate::current_bundle().and_then(|cur| crate::partial::plan(self, &cur).ok()).filter(|p| p.bytes < self.size / 10 * 9);
+    }
+
+    /// 落とす量。
+    pub fn download_size(&self) -> u64 {
+        self.plan.as_ref().map(|p| p.bytes).unwrap_or(self.size)
+    }
 }
 
 /// Releaseの一覧を取ってくる場所。TZK_UPDATE_URL で差し替えられる (試験用。ファイルの名前でもよい)。
@@ -55,19 +74,22 @@ pub fn latest(body: &str) -> Option<Release> {
             }
         }
         let want = format!("tuinazookey-v{ver}-win64.zip");
-        let Some(asset) = r.get("assets").and_then(Json::as_arr).and_then(|a| a.iter().find(|x| x.get("name").and_then(Json::as_str) == Some(want.as_str()))) else {
-            continue;
-        };
+        let find = |name: &str| r.get("assets").and_then(Json::as_arr).and_then(|a| a.iter().find(|x| x.get("name").and_then(Json::as_str) == Some(name)));
+        let Some(asset) = find(&want) else { continue };
         let Some(url) = asset.get("browser_download_url").and_then(Json::as_str) else { continue };
-        let sha = asset.get("digest").and_then(Json::as_str).and_then(|d| d.strip_prefix("sha256:")).unwrap_or("").to_ascii_lowercase();
+        let sha_of = |a: &Json| a.get("digest").and_then(Json::as_str).and_then(|d| d.strip_prefix("sha256:")).unwrap_or("").to_ascii_lowercase();
+        let table = find("latest.tsv");
         best = Some(Release {
             version: ver.to_string(),
             zip_url: url.to_string(),
             zip_name: want,
             size: asset.get("size").and_then(Json::as_u64).unwrap_or(0),
-            sha256: sha,
+            sha256: sha_of(asset),
+            table_url: table.and_then(|t| t.get("browser_download_url")).and_then(Json::as_str).unwrap_or("").to_string(),
+            table_sha: table.map(sha_of).unwrap_or_default(),
             page_url: r.get("html_url").and_then(Json::as_str).unwrap_or("").to_string(),
             changes: change_lines(r.get("body").and_then(Json::as_str).unwrap_or("")),
+            plan: None,
         });
     }
     best
@@ -133,7 +155,29 @@ pub fn download_and_install(r: &Release, p: &Progress) -> Result<(), String> {
 }
 
 fn fetch_and_start(r: &Release, p: &Progress, dir: &Path) -> Result<(), String> {
+    let x = fetch(r, p, dir)?;
+    let setup = find(&x, "tuinazookey-setup.exe").ok_or("配布のファイルにインストーラーがありません")?;
+    p.commit()?;
+    p.text("インストーラーを起動しています...");
+    std::process::Command::new(&setup).current_dir(setup.parent().unwrap_or(&x)).spawn().map_err(|e| format!("インストーラーを起動できません：{e}"))?;
+    Ok(())
+}
+
+/// 新しい版の一式をdirの下に作り、そのフォルダを返す。
+pub fn fetch(r: &Release, p: &Progress, dir: &Path) -> Result<PathBuf, String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("置き場所を作れません：{e}"))?;
+    if let Some(plan) = &r.plan {
+        let x = dir.join("part");
+        match crate::partial::build(plan, &r.zip_url, &x, &dir.join("part.zip"), p) {
+            Ok(()) => return Ok(x),
+            Err(e) => {
+                p.check()?;
+                // 変わったファイルだけでは組み立てられなかった。丸ごと落とし直す
+                eprintln!("partial: {e}");
+                crate::remove_tree(&x);
+            }
+        }
+    }
     let zip = dir.join(&r.zip_name);
     p.text("配布のファイルを取得しています");
     p.set(0, r.size);
@@ -149,24 +193,27 @@ fn fetch_and_start(r: &Release, p: &Progress, dir: &Path) -> Result<(), String> 
     p.text("展開しています...");
     let x = dir.join("x");
     std::fs::create_dir_all(&x).map_err(|e| e.to_string())?;
+    let done = extract(&zip, &x);
+    let _ = std::fs::remove_file(&zip);
+    done?;
+    Ok(x)
+}
+
+/// zipをdirに展開する (Windowsに入っているtar.exe)。
+pub(crate) fn extract(zip: &Path, dir: &Path) -> Result<(), String> {
     let ok = std::process::Command::new("tar")
         .arg("-xf")
-        .arg(&zip)
+        .arg(zip)
         .arg("-C")
-        .arg(&x)
+        .arg(dir)
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status()
         .map(|s| s.success())
         .unwrap_or(false);
-    let _ = std::fs::remove_file(&zip);
     if !ok {
         return Err("配布のファイルを展開できませんでした".into());
     }
-    let setup = find(&x, "tuinazookey-setup.exe").ok_or("配布のファイルにインストーラーがありません")?;
-    p.commit()?;
-    p.text("インストーラーを起動しています...");
-    std::process::Command::new(&setup).current_dir(setup.parent().unwrap_or(&x)).spawn().map_err(|e| format!("インストーラーを起動できません：{e}"))?;
     Ok(())
 }
 
@@ -191,7 +238,7 @@ mod tests {
 
     const LIST: &str = r#"[
       {"tag_name":"v0.2.0-win","draft":false,"prerelease":true,"html_url":"https://x/p","body":"","assets":[{"name":"tuinazookey-v0.2.0-win64.zip","size":5,"digest":"sha256:AA","browser_download_url":"https://x/a"}]},
-      {"tag_name":"v0.1.2-win","draft":false,"prerelease":false,"html_url":"https://x/v012","body":"- **誤字訂正**: 3段階に\n- 英字の打ち分け\n## 導入\n- 入れ方","assets":[{"name":"latest.tsv"},{"name":"tuinazookey-v0.1.2-win64.zip","size":100,"digest":"sha256:ABCDEF","browser_download_url":"https://x/z"}]},
+      {"tag_name":"v0.1.2-win","draft":false,"prerelease":false,"html_url":"https://x/v012","body":"- **誤字訂正**: 3段階に\n- 英字の打ち分け\n## 導入\n- 入れ方","assets":[{"name":"latest.tsv","digest":"sha256:0F","browser_download_url":"https://x/t"},{"name":"tuinazookey-v0.1.2-win64.zip","size":100,"digest":"sha256:ABCDEF","browser_download_url":"https://x/z"}]},
       {"tag_name":"v0.1.1-win","draft":false,"prerelease":false,"html_url":"https://x/v011","body":"","assets":[{"name":"tuinazookey-v0.1.1-win64.zip","size":1,"digest":"sha256:00","browser_download_url":"https://x/y"}]},
       {"tag_name":"windows-v9.9.9","assets":[]}
     ]"#;
@@ -203,6 +250,8 @@ mod tests {
         assert_eq!(r.zip_url, "https://x/z");
         assert_eq!(r.sha256, "abcdef");
         assert_eq!(r.size, 100);
+        assert_eq!((r.table_url.as_str(), r.table_sha.as_str()), ("https://x/t", "0f"));
+        assert_eq!(r.download_size(), 100);
         assert_eq!(r.changes, vec!["誤字訂正", "英字の打ち分け"]);
     }
 

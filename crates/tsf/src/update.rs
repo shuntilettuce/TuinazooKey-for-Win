@@ -50,7 +50,12 @@ fn due() -> bool {
 }
 
 fn fetch() -> Result<Release, String> {
-    tzk_install::release::fetch_latest()
+    let mut r = tzk_install::release::fetch_latest()?;
+    if tzk_install::newer(&r.version, VERSION) {
+        // 聞く時に落とす量を見せるので、ここで調べておく
+        r.prepare();
+    }
+    Ok(r)
 }
 
 /// 設定の画面に出す、いまの様子。
@@ -236,7 +241,7 @@ fn ask_and_install(m: &Release) {
         return;
     }
     let notes = if m.changes.is_empty() { "（変更点の説明はありません）".to_string() } else { m.changes.iter().map(|c| format!("・{c}")).collect::<Vec<_>>().join("\n") };
-    let mb = if m.size > 0 { format!("（約{} MB）", (m.size + 524_288) / 1_048_576) } else { String::new() };
+    let mb = if m.size > 0 { format!("（約{} MB）", ((m.download_size() + 524_288) / 1_048_576).max(1)) } else { String::new() };
     let body = format!("{notes}\n\nいまの版はv{VERSION}です。ダウンロードしてインストールしますか？{mb}");
     let yes = updatedlg::ask(&format!("最新版（v{}）がリリースされています", m.version), &body);
     if yes {

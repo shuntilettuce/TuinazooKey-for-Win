@@ -15,10 +15,11 @@ pub mod preset;
 pub mod proofread;
 pub mod romaji;
 pub mod store;
+pub mod template;
 pub mod text;
 pub mod typo_alts;
 
-pub use compose::{clause_bounds, Cand, CandKind, CandView, Composer, Config, Key, Mods, Services, Span, SpanKind, View};
+pub use compose::{clause_bounds, Cand, CandKind, CandView, Composer, Config, Key, ListKind, Mods, Services, Span, SpanKind, View};
 pub use tzk_kkc::Engine;
 pub use tzk_zenz::{Selected, Zenz};
 

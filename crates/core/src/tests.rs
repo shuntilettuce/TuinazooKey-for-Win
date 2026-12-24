@@ -415,14 +415,172 @@ fn tuinazookey_candidates() {
     assert!(items.iter().any(|c| c.note == "絵文字"), "{items:?}");
 }
 
+/// 打っている間に、続きの予測が自動で出る (本家2.797と同じ)。読みが2字から、3件まで
+#[test]
+fn predictions_show_while_typing() {
+    let mut r = Rig::new();
+    r.typ("ko");
+    assert!(r.view().pred.is_empty(), "1字では出さない");
+    r.typ("nnnichi");
+    let v = r.view();
+    assert_eq!(v.pred.first().map(String::as_str), Some("こんにちは"), "{:?}", v.pred);
+    assert!(v.cands.is_none() && !r.c.is_converting(), "まだ何も選んでいない");
+    // 打ちかけの英字があっても、同じ予測のまま
+    r.typ("h");
+    assert_eq!(r.view().pred, v.pred);
+    // 変換を始めると消える。Escで戻ると、また出る
+    r.key(Key::Backspace);
+    r.key(Key::Space);
+    assert!(r.view().pred.is_empty() && r.c.is_converting());
+    r.key(Key::Escape);
+    assert_eq!(r.view().pred, v.pred);
+    r.key(Key::Enter);
+    assert!(r.view().pred.is_empty());
+    // よく打つ語は、活用の切れ端や読みの同じ珍しい表記より先に出る
+    for (typed, want) in [("shigo", "仕事"), ("bennkyo", "勉強"), ("sennse", "先生"), ("renra", "連絡"), ("arigato", "ありがとう")] {
+        r.reset_state();
+        r.typ(typed);
+        assert!(r.view().pred.len() <= 3);
+        assert_eq!(r.view().pred.first().map(String::as_str), Some(want), "{typed}: {:?}", r.view().pred);
+    }
+    r.reset_state();
+    r.typ("konndo");
+    assert!(!r.view().pred.iter().any(|p| p.contains("コンドーム")), "{:?}", r.view().pred);
+}
+
+/// Tabで先頭から、Shift+Tabで最後から選ぶ。端の次は反対の端。選んでいる間も、打っている文は変えずに見せる
 #[test]
 fn prediction_with_tab() {
+    let shift = Mods { shift: true, ctrl: false };
     let mut r = Rig::new();
-    r.typ("konnichi");
+    r.typ("kyou");
+    let before = r.view();
+    assert_eq!(before.pred.len(), 3, "{:?}", before.pred);
     r.key(Key::Tab);
     let v = r.view();
-    let items = v.cands.unwrap().items;
-    assert!(items.iter().any(|c| c.text == "こんにちは"), "{items:?}");
+    let cv = v.cands.unwrap();
+    assert_eq!((cv.kind, cv.sel), (ListKind::Predict, 0));
+    assert_eq!(cv.items.iter().map(|c| c.text.clone()).collect::<Vec<_>>(), before.pred);
+    assert!(cv.items.iter().all(|c| c.note.is_empty()), "{:?}", cv.items);
+    assert_eq!((v.text, v.spans, v.caret), (before.text.clone(), before.spans, before.caret));
+    assert!(!r.c.is_converting());
+    r.key_m(Key::Tab, shift);
+    assert_eq!(r.view().cands.unwrap().sel, 2);
+    r.key(Key::Tab);
+    assert_eq!(r.view().cands.unwrap().sel, 0);
+    // Escは選ぶのをやめるだけ
+    r.key(Key::Escape);
+    let v = r.view();
+    assert!(v.cands.is_none());
+    assert_eq!((v.text, v.pred), (before.text, before.pred.clone()));
+    r.key_m(Key::Tab, shift);
+    assert_eq!(r.view().cands.unwrap().sel, 2);
+    r.key(Key::Enter);
+    assert_eq!(r.out, before.pred[2]);
+    assert!(r.c.is_empty());
+}
+
+/// 予測を選んでいる時に字を打つと、確定して続きを打つ。番号は無いので、数字も同じ (本家2.797と同じ)
+#[test]
+fn typing_accepts_the_prediction() {
+    for next in ["2", "g"] {
+        let mut r = Rig::new();
+        r.typ("arigato");
+        r.key(Key::Tab);
+        r.typ(next);
+        assert_eq!(r.out, "ありがとう");
+        assert_eq!(r.view().text, next);
+        // 再変換のために、足した分まで含めた読みを覚えている
+        assert_eq!(r.c.last_reading(), "ありがとう");
+    }
+}
+
+/// 予測を選んでいる時のほかのキーは、打っている途中と同じ動き。クリックした行は、そのまま確定する
+#[test]
+fn other_keys_leave_the_prediction() {
+    let mut r = Rig::new();
+    r.typ("kyou");
+    let pred = r.view().pred;
+    r.key(Key::Tab);
+    r.key(Key::Backspace);
+    assert_eq!(r.view().reading, "きょ");
+    r.typ("u");
+    r.key(Key::Tab);
+    r.key(Key::Space);
+    assert!(r.c.is_converting());
+    assert_eq!(r.view().cands.unwrap().title, "きょう");
+    r.reset_state();
+    r.typ("kyou");
+    r.key(Key::Row(1));
+    assert_eq!(r.out, pred[1]);
+    r.reset_state();
+    r.typ("kyou");
+    r.key(Key::Tab);
+    r.key(Key::Row(2));
+    assert_eq!(r.out, pred[2]);
+    // 予測が出ていなければ、Tabは何もしない
+    r.reset_state();
+    r.typ("ki");
+    let v = r.view();
+    r.key(Key::Tab);
+    assert_eq!(r.view().text, v.text);
+    assert!(r.view().cands.is_none());
+}
+
+/// 学習した語とユーザ辞書の語が先に出る。順位を下げた語・設定で切った時・学習候補を隠す時は出さない
+#[test]
+fn predictions_from_learned_and_user_words() {
+    let mut r = Rig::new();
+    r.hist.record("きょうかせんもんか", "京香専門家");
+    r.user.push(UserWord { reading: "きょうばしえき".into(), surface: "京橋駅".into(), kind: "名詞".into(), pack: String::new() });
+    r.typ("kyou");
+    assert_eq!(r.view().pred[0], "京香専門家");
+    assert_eq!(r.view().pred[1], "京橋駅");
+    r.c = Composer::new();
+    r.hist.set_rank("きょうかせんもんか", "京香専門家", -1);
+    r.typ("kyou");
+    assert_eq!(r.view().pred[0], "京橋駅");
+    r.c = Composer::new();
+    r.hist.set_rank("きょうかせんもんか", "京香専門家", 0);
+    r.cfg.hide_learned = true;
+    r.typ("kyou");
+    assert_eq!(r.view().pred[0], "京橋駅");
+    r.c = Composer::new();
+    r.cfg.predict = false;
+    r.typ("kyou");
+    assert!(r.view().pred.is_empty());
+    r.key(Key::Tab);
+    assert!(r.view().cands.is_none());
+}
+
+/// ユーザ辞書の日付と乱数のひな形は、変換した時の字になって1番目に出る。学習はしない
+#[test]
+fn user_word_templates() {
+    let mut r = Rig::new();
+    let word = |reading: &str, surface: &str| UserWord { reading: reading.into(), surface: surface.into(), kind: "名詞".into(), pack: String::new() };
+    r.user = vec![
+        word("さいころ", r#"<random type="int" value="4,4">の目"#),
+        word("きょうのひづけ", r#"<date format="yyyy" type="western" language="ja_JP" delta="0" deltaunit="1">年"#),
+    ];
+    r.typ("saikoro");
+    r.key(Key::Space);
+    let items = r.view().cands.unwrap().items;
+    assert_eq!((items[0].text.as_str(), items[0].note.as_str()), ("4の目", "乱数"));
+    r.key(Key::Enter);
+    assert_eq!(r.out, "4の目");
+    assert!(r.hist.get("さいころ").is_empty());
+    let mut q = Rig::new();
+    q.user = r.user.clone();
+    q.typ("kyounohiduke");
+    q.key(Key::Space);
+    let items = q.view().cands.unwrap().items;
+    assert_eq!((items[0].text.clone(), items[0].note.as_str()), (format!("{}年", crate::dates::today().y), "日付"));
+    // 1字違いの読みの「もしかして」に、ひな形をそのまま出さない
+    let mut q = Rig::new();
+    q.user = r.user.clone();
+    q.typ("saikorp");
+    q.key(Key::Space);
+    assert!(q.view().cands.unwrap().items.iter().all(|c| !c.text.contains('<')));
 }
 
 #[test]
@@ -672,7 +830,8 @@ fn engine_typo_fix_is_a_suggestion() {
     r.key(Key::Space);
     let items = r.view().cands.unwrap().items;
     assert_ne!(items[0].text, "最高", "直した語を先頭にしない");
-    assert!(items.iter().any(|c| c.text == "最高" && c.note == "もしかして"), "{items:?}");
+    // 下の帯に出す、直した読みも付く
+    assert!(items.iter().any(|c| c.text == "最高" && c.note == "もしかして" && c.fixed == "さいこう"), "{items:?}");
     // 打ち間違いの無い読みは崩さない
     let mut r = Rig::new();
     r.typ("saikou");
@@ -1228,6 +1387,28 @@ fn reconv_rig(wait_ms: u32) -> Rig {
     }
     assert_eq!(r.view().text, "今日はいい天気です");
     r
+}
+
+/// 再変換した時だけ、候補の最後に「書き換えする」の行が出る。決めても確定しない (パネルは文書に出す側が開く)
+#[test]
+fn reconvert_has_rewrite_row() {
+    let mut r = reconv_rig(1000);
+    r.cfg.paraphrase = true;
+    r.key(Key::Space);
+    let cv = r.view().cands.unwrap();
+    assert_eq!(cv.items.last().map(|c| (c.text.as_str(), c.kind)), Some((REWRITE, CandKind::Rewrite)));
+    r.key_m(Key::Char('e'), Mods { shift: false, ctrl: true });
+    let cv = r.view().cands.unwrap();
+    assert_eq!(cv.items[cv.sel].kind, CandKind::Rewrite);
+    r.key(Key::Enter);
+    r.key(Key::Right);
+    assert!(r.out.is_empty() && r.view().cands.is_some());
+    // ふつうに打った時は出ない
+    let mut r = Rig::new();
+    r.cfg.paraphrase = true;
+    r.typ("kyou");
+    r.key(Key::Space);
+    assert!(r.view().cands.unwrap().items.iter().all(|c| c.kind != CandKind::Rewrite));
 }
 
 /// 本家2.797の再変換: 候補を選んだ後の普通のキーは全文を確定して次の文へ
@@ -1837,12 +2018,16 @@ fn fuzz(part: u64) {
                 assert!(!v.text.is_empty(), "一覧だけが残った {}", at());
             }
             // Enterは、見えている形をそのまま確定する (打ちかけのnを「ん」にする表があるので、英字を含む時は見ない)
-            if k == Key::Enter && m == Mods::default() && r.c.is_empty() && !before.text.contains(|c: char| c.is_ascii_alphabetic()) {
+            let predict = before.cands.as_ref().filter(|c| c.kind == ListKind::Predict);
+            if let (Key::Enter, Some(c)) = (k, predict) {
+                let fixed: String = String::from_utf16_lossy(&before.text.encode_utf16().take(before.anchor).collect::<Vec<_>>());
+                assert_eq!(r.out[out.len()..], format!("{fixed}{}", c.items[c.sel].text), "予測を確定した形 {}", at());
+            } else if k == Key::Enter && m == Mods::default() && r.c.is_empty() && !before.text.contains(|c: char| c.is_ascii_alphabetic()) {
                 assert_eq!(&r.out[out.len()..], before.text, "確定した形 {}", at());
             }
             // 選んでいる間の移動では、読みは変わらない
             let moves = matches!(k, Key::Space | Key::Up | Key::Down | Key::Left | Key::Right | Key::PageUp | Key::PageDown | Key::Escape) && !m.ctrl;
-            if conv && moves && v.cands.is_some() && r.out == out {
+            if conv && predict.is_none() && moves && v.cands.is_some() && r.out == out {
                 assert_eq!(v.reading, before.reading, "読み {}", at());
             }
         }
@@ -1956,4 +2141,31 @@ fn mac_keys_dump() {
         }
     }
     std::fs::write(std::env::var("TZK_SEQS_OUT").unwrap(), out).unwrap();
+}
+
+/// 順位を変えた語の一覧は登録した順。段を変えても順は変わらず、標準に戻すと消える。
+#[test]
+fn ranked_list_keeps_order() {
+    let mut h = crate::store::History::memory();
+    h.set_rank("ねこ", "猫", -1);
+    h.set_rank("いぬ", "犬", 1);
+    h.set_rank("とり", "鳥", 2);
+    h.set_rank("ねこ", "猫", -2);
+    let list = |h: &crate::store::History| h.ranked().iter().map(|(r, s, n)| format!("{r}{s}{n}")).collect::<Vec<_>>();
+    assert_eq!(list(&h), ["ねこ猫-2", "いぬ犬1", "とり鳥2"]);
+    h.set_rank("いぬ", "犬", 0);
+    assert_eq!(list(&h), ["ねこ猫-2", "とり鳥2"]);
+}
+
+/// 打ちかけの読みごとに、予測に出る語を並べる。
+/// `cargo test --release -p tzk-core prediction_dump -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn prediction_dump() {
+    let mut e = engine().lock().unwrap();
+    for reading in "きょう きょうは おは おはよ あり ありが おつ おつか よろ よろし かん かんじ かいぎ しりょ でん でんし わた わたし おも おもし たの たのし べん べんきょ しご しごと ありがとうご おねが すみま もうし にほ にほん がっこ せんせ こん こんど あし あした むず むずか ていねい さくせ かくに れんら おく おくり つか つかい できま わか わかり".split(' ') {
+        let a = Instant::now();
+        let v = e.complete_words(reading, 8, 8);
+        println!("{reading} {:.2}ms: {}", a.elapsed().as_secs_f64() * 1000.0, v.iter().map(|x| x.1.as_str()).collect::<Vec<_>>().join(" "));
+    }
 }

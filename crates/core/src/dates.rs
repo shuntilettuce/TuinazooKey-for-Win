@@ -83,6 +83,16 @@ fn add_months(date: Date, n: i32) -> Date {
     }
 }
 
+/// 1970-01-01からの日数の日。
+pub fn from_days(days: i64) -> Date {
+    civil_from_days(days)
+}
+
+/// 曜日の番号 (日曜が0)。
+pub fn weekday_index(date: Date) -> usize {
+    (days_from_civil(date.y, date.m, date.d) + 4).rem_euclid(7) as usize
+}
+
 /// Weekday as the single kanji used by Japanese calendars.
 pub fn weekday(date: Date) -> &'static str {
     // 1970-01-01 was a Thursday.
@@ -119,15 +129,25 @@ fn date_for(reading: &str) -> Option<Date> {
         "いっさくじつ" => add_days(base, -2),
         "さきおととい" => add_days(base, -3),
         "あさって" => add_days(base, 2),
-        _ => return weekday_date(reading, base),
+        "しあさって" => add_days(base, 3),
+        _ => return week_date(reading, base).or_else(|| weekday_date(reading, base)),
     };
     Some(d)
 }
 
+const WEEKDAYS: [&str; 7] = ["にちようび", "げつようび", "かようび", "すいようび", "もくようび", "きんようび", "どようび"];
+
+/// 「らいしゅうのげつようび」→ その週の日。週は日曜から始まる (本家2.797と同じ)。
+fn week_date(reading: &str, base: Date) -> Option<Date> {
+    let (day, k) = [("こんしゅうの", 0), ("らいしゅうの", 1), ("せんしゅうの", -1)].iter().find_map(|(p, k)| Some((reading.strip_prefix(p)?, *k)))?;
+    let want = WEEKDAYS.iter().position(|n| *n == day)? as i64;
+    let now = (days_from_civil(base.y, base.m, base.d) + 4).rem_euclid(7);
+    Some(add_days(base, want - now + 7 * k))
+}
+
 /// 「げつようび」→ 今日か、次に来るその曜日の日。
 fn weekday_date(reading: &str, base: Date) -> Option<Date> {
-    const NAMES: [&str; 7] = ["にちようび", "げつようび", "かようび", "すいようび", "もくようび", "きんようび", "どようび"];
-    let want = NAMES.iter().position(|n| *n == reading)?;
+    let want = WEEKDAYS.iter().position(|n| *n == reading)?;
     (0..7).map(|k| add_days(base, k)).find(|d| weekday(*d) == ["日", "月", "火", "水", "木", "金", "土"][want])
 }
 
@@ -277,5 +297,22 @@ mod tests {
         assert!(relative_candidates("ことし")[0].ends_with('年'));
         assert_eq!(relative_candidates("げつようび").len(), 12);
         assert!(relative_candidates("zzz").is_empty());
+        assert_eq!(date_for("しあさって"), Some(add_days(t, 3)));
+    }
+
+    #[test]
+    fn week_words() {
+        // 2026-12-24は木曜日。週は日曜 (12-20) から土曜 (12-26) まで
+        let base = Date { y: 2026, m: 12, d: 24 };
+        let day = |r: &str| week_date(r, base).map(|d| (d.m, d.d));
+        assert_eq!(day("こんしゅうのにちようび"), Some((12, 20)));
+        assert_eq!(day("こんしゅうのもくようび"), Some((12, 24)));
+        assert_eq!(day("こんしゅうのどようび"), Some((12, 26)));
+        assert_eq!(day("らいしゅうのげつようび"), Some((12, 28)));
+        assert_eq!(week_date("らいしゅうのきんようび", base), Some(Date { y: 2027, m: 1, d: 1 }));
+        assert_eq!(day("せんしゅうのすいようび"), Some((12, 16)));
+        assert_eq!(day("こんしゅうの"), None);
+        assert_eq!(day("らいしゅうのよてい"), None);
+        assert_eq!(relative_candidates("らいしゅうのかようび").len(), 12);
     }
 }

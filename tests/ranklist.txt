@@ -1,0 +1,21 @@
+# そのほかの単語の順位: 足すと▼になり、変換で後ろへ回る
+wait 1500
+type kanji
+key SPACE
+key ENTER
+expect 感じ
+clear
+set tool! rank-add かんじ 感じ
+wait 300
+set tool! rank-add ねこ 猫
+wait 300
+type kanji
+key SPACE
+key ENTER
+expect 漢字
+clear
+# 辞書の表にも▲▼がある
+set tool! dict-add ついな 追儺 0
+wait 300
+set tool! dict
+wait 300

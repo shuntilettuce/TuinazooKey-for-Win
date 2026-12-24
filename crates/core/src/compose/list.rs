@@ -6,6 +6,7 @@
 //! 日付・顔文字・英字と、その後ろの文字種の形は、読み全体が当たった時だけ前に出る。
 
 use super::*;
+use crate::template;
 
 /// 読み全体を1つで選ぶ字数。これより長い文は先頭の文節から選ぶ
 /// (本家の46文の記録: 11字までの文はほとんどが全体、12字の「今日はいい天気ですね」からは文節)
@@ -185,7 +186,7 @@ fn raw(svc: &mut Services, units: &[Uc], reading: &str, clauses: &[Clause], edit
         };
         for (i, s) in res.into_iter().take(max).enumerate() {
             // 1位にした打ち間違いの直しには印を付ける (打ったままの形は2位に残る)
-            let c = if i == 0 && top_fixed { Cand::with(s, "もしかして") } else { Cand::plain(s) };
+            let c = if i == 0 && top_fixed { Cand::maybe(s, "") } else { Cand::plain(s) };
             push(&mut v, c.used(n));
         }
         drop_mixed_junk(&mut v);
@@ -195,7 +196,7 @@ fn raw(svc: &mut Services, units: &[Uc], reading: &str, clauses: &[Clause], edit
                 Suggest::Typo => {
                     let at = v.len().min(2);
                     if !v.iter().any(|c| c.text == s) {
-                        v.insert(at, Cand::with(s, "もしかして").used(n));
+                        v.insert(at, Cand::maybe(s, "").used(n));
                     }
                 }
                 Suggest::English => push(&mut v, Cand::with(s, "英語").used(n)),
@@ -214,7 +215,7 @@ fn raw(svc: &mut Services, units: &[Uc], reading: &str, clauses: &[Clause], edit
         let mut at = v.len().min(3);
         for s in fixes {
             if !v.iter().any(|c| c.text == s) {
-                v.insert(at, Cand::with(s, "もしかして").used(n));
+                v.insert(at, Cand::maybe(s, "").used(n));
                 at += 1;
             }
         }
@@ -368,6 +369,12 @@ fn raw(svc: &mut Services, units: &[Uc], reading: &str, clauses: &[Clause], edit
         front.append(&mut v);
         v = front;
     }
+    // ユーザ辞書の日付と乱数のひな形: 読み全体が一致した時に、いまの日付などにして1番目から並べる
+    let words_of = svc.user.iter().filter(|w| w.reading == reading && template::has(&w.surface));
+    for (i, w) in words_of.enumerate() {
+        let note = if w.surface.contains("<date ") { "日付" } else { "乱数" };
+        raise(&mut v, i, Cand::with(template::expand(&w.surface), note).used(n));
+    }
     // 打ち間違いの直し (Mac版の「もしかして」): ユーザ辞書と学習した語から、読みが1字違いの物
     if cfg.typo {
         let mut targets = vec![(reading.to_string(), n)];
@@ -375,20 +382,17 @@ fn raw(svc: &mut Services, units: &[Uc], reading: &str, clauses: &[Clause], edit
             targets.push((clauses[0].reading.clone(), first.1));
         }
         for (rd, used) in targets {
-            let mut typo: Vec<String> = Vec::new();
+            // (直した読み, 表記)
+            let mut typo: Vec<(String, String)> = Vec::new();
             for w in svc.user {
-                if w.reading != rd && !w.reading.starts_with(rd.as_str()) && crate::extras::within_one(&w.reading, &rd) && !typo.contains(&w.surface) {
-                    typo.push(w.surface.clone());
+                if w.reading != rd && !w.reading.starts_with(rd.as_str()) && crate::extras::within_one(&w.reading, &rd) && !template::has(&w.surface) {
+                    typo.push((w.reading.clone(), w.surface.clone()));
                 }
             }
-            for s in svc.hist.near(&rd) {
-                if !typo.contains(&s) {
-                    typo.push(s);
-                }
-            }
-            for s in typo {
+            typo.extend(svc.hist.near(&rd));
+            for (r, s) in typo {
                 if !v.iter().any(|c| c.text == s) {
-                    v.push(Cand::with(s, "もしかして").used(used));
+                    v.push(Cand::maybe(s, r).used(used));
                 }
             }
         }
@@ -415,5 +419,27 @@ fn raw(svc: &mut Services, units: &[Uc], reading: &str, clauses: &[Clause], edit
     for c in words {
         push(&mut v, c);
     }
+    if v.iter().any(|c| c.note == MAYBE_NOTE && c.fixed.is_empty()) {
+        fixed_readings(svc, reading, &mut v);
+    }
     v
+}
+
+/// エンジンが直した「もしかして」の候補に、直した読みを入れる (候補ウィンドウの下の帯に出す)。
+fn fixed_readings(svc: &mut Services, reading: &str, v: &mut [Cand]) {
+    let mut alts: Vec<String> = Vec::new();
+    if let Some(t) = svc.typed.as_ref().filter(|t| t.all.ends_with(reading)) {
+        let off = t.all.chars().count() - reading.chars().count();
+        alts = typo_alts::alt_readings(svc.table, &t.keys, svc.cfg.layout, &t.all, off).unwrap_or_default();
+    }
+    for c in v.iter_mut().filter(|c| c.note == MAYBE_NOTE && c.fixed.is_empty()) {
+        if !c.text.is_empty() && c.text.chars().all(text::is_kana) {
+            c.fixed = text::to_hiragana(&c.text);
+            continue;
+        }
+        let Some(e) = svc.engine.as_deref_mut() else { continue };
+        if let Some(r) = alts.iter().find(|r| e.has_word(r, &c.text)) {
+            c.fixed = r.clone();
+        }
+    }
 }

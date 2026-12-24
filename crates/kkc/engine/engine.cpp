@@ -4975,7 +4975,7 @@ const NgWord kNgPredict[] = {
     {u"中出し", u"なかだし"}, {u"手コキ", u"てこき"}, {u"痴漢", u"ちかん"}, {u"痴女", u"ちじょ"}, {u"強姦", u"ごうかん"},
     {u"レイプ", u"れいぷ"}, {u"乳首", u"ちくび"}, {u"おっぱい", u"おっぱい"}, {u"巨乳", u"きょにゅう"}, {u"爆乳", u"ばくにゅう"},
     {u"貧乳", u"ひんにゅう"}, {u"淫", u"いん"}, {u"童貞", u"どうてい"}, {u"処女", u"しょじょ"}, {u"風俗", u"ふうぞく"},
-    {u"ソープ嬢", u"そーぷじょう"}, {u"デリヘル", u"でりへる"}, {u"ラブホ", u"らぶほ"}, {u"アダルト", u"あだると"}, {u"エロ", u"えろ"},
+    {u"ソープ嬢", u"そーぷじょう"}, {u"デリヘル", u"でりへる"}, {u"コンドーム", u"こんどーむ"}, {u"ラブホ", u"らぶほ"}, {u"アダルト", u"あだると"}, {u"エロ", u"えろ"},
     {u"ヌード", u"ぬーど"}, {u"全裸", u"ぜんら"}, {u"陰毛", u"いんもう"}, {u"陰部", u"いんぶ"}, {u"性器", u"せいき"},
     {u"性交", u"せいこう"}, {u"売春", u"ばいしゅん"}, {u"援交", u"えんこう"}, {u"援助交際", u"えんじょこうさい"}, {u"姦", u"かん"},
     {u"肉便器", u"にくべんき"}, {u"精液", u"せいえき"}, {u"愛液", u"あいえき"}, {u"潮吹き", u"しおふき"}, {u"クンニ", u"くんに"},
@@ -4998,7 +4998,37 @@ bool ng_predict(const ustr& sf, const std::u16string& pre) {
 }
 }  // namespace
 
-KKC_API int kkc_complete(kkc_engine* e, const uint16_t* prefix, int np, int max_extra, int maxout, uint16_t* out, int cap) {
+// 1 つの語として読みの続きに出せるか (左右の ID は Mozc の id.def)。
+// 左: 語の頭になれない品詞 (助動詞・助詞・接尾・数・非自立・接頭詞・記号) は出さない。
+// 右: 活用する語は、そこで言い切れる形 (基本形と、形容詞の「〜く」) だけ。命令形・仮定形・意向形・連用形
+// (しごけ・考えれ・考えよう・供し) や、助詞で終わる形 (今日の) は出さない。
+// 「〜ね」の付きやすさで見分ける kkc_complete のやり方だと、「〜する」になる名詞 (仕事・勉強・連絡) まで落ちる
+static bool whole_word(int lid, int rid) {
+    static const struct { int16_t a, b; } kNotHead[] = {{29, 433}, {1936, 2041}, {2043, 2195}, {2596, 2658}};
+    for (const auto& r : kNotHead)
+        if (lid >= r.a && lid <= r.b) return false;
+    if (rid == 35 || (rid >= 268 && rid <= 404) || rid == 433) return false;   // 〜う・終助詞でない助詞
+    static const struct { int16_t a, b; } kInflected[] = {{29, 267}, {434, 1840}, {2196, 2590}};
+    static const struct { int16_t a, b; } kWhole[] = {
+        {32, 32}, {35, 48}, {53, 53}, {62, 63}, {82, 83}, {98, 98}, {100, 100}, {103, 104}, {114, 115}, {120, 121}, {126, 126},
+        {129, 129}, {134, 134}, {137, 137}, {142, 143}, {151, 154}, {161, 161}, {165, 165}, {169, 179}, {203, 206}, {214, 214},
+        {217, 217}, {239, 244}, {265, 265}, {464, 469}, {512, 519}, {558, 560}, {590, 591}, {609, 610}, {621, 621}, {633, 633},
+        {642, 642}, {680, 686}, {713, 713}, {719, 719}, {723, 723}, {731, 731}, {739, 739}, {763, 766}, {791, 791}, {799, 799},
+        {813, 816}, {837, 837}, {845, 845}, {852, 852}, {855, 855}, {863, 863}, {873, 873}, {1082, 1122}, {1249, 1249},
+        {1256, 1257}, {1294, 1305}, {1370, 1374}, {1401, 1402}, {1433, 1440}, {1471, 1472}, {1579, 1598}, {1725, 1729},
+        {1779, 1790}, {1838, 1838}, {2288, 2300}, {2354, 2366}, {2379, 2380}, {2389, 2390}, {2392, 2392}, {2425, 2429},
+        {2454, 2460}, {2467, 2467}, {2472, 2472}, {2474, 2476}, {2524, 2531}, {2560, 2566}, {2579, 2580}, {2589, 2590}};
+    if (rid >= 2596 && rid <= 2658) return false;   // 接頭詞・記号
+    bool inflected = false;
+    for (const auto& r : kInflected) inflected = inflected || (rid >= r.a && rid <= r.b);
+    if (!inflected) return true;
+    for (const auto& r : kWhole)
+        if (rid >= r.a && rid <= r.b) return true;
+    return false;
+}
+
+// words: 言い切れる形の語だけを、1 つの読みに 1 つ (いちばんよく使う表記) ずつ、読み・表記の順に書く
+static int complete_impl(kkc_engine* e, const uint16_t* prefix, int np, int max_extra, int maxout, uint16_t* out, int cap, bool words) {
     if (!e || np <= 0) return 0;
     const Lex& L = e->lex;
     const std::u16string pre16(reinterpret_cast<const char16_t*>(prefix), size_t(np));
@@ -5016,8 +5046,9 @@ KKC_API int kkc_complete(kkc_engine* e, const uint16_t* prefix, int np, int max_
                 if (en.slen == 1 && L.s_blob[en.soff] == ne && en.cost < best) best = en.cost, ne_lid = en.lid;
             }
     }
-    struct C { int32_t cost; uint32_t ent; };
+    struct C { int32_t cost; uint32_t ent; int read; };
     std::vector<C> found;
+    std::vector<ustr> reads;   // words の時の、候補の読み
     uint16_t rbuf[Lex::MAXR];
     for (int i = lo, scanned = 0; i < L.nread && scanned < 50000; i++, scanned++) {
         // 版 2 は前の読みから順に戻す (1 つ目だけ区切りの先頭から)
@@ -5028,8 +5059,10 @@ KKC_API int kkc_complete(kkc_engine* e, const uint16_t* prefix, int np, int max_
         // 順位は語のコスト (よく使う語ほど低い)。ただし後ろに終助詞「ね」が付きにくい語 (よろしけれ・いただい など
         // 活用の途中の形) は、言い切れないので除く
         for (uint32_t j = L.e_first[i]; j < L.e_first[i + 1]; j++)
-            if (L.ent(j).cost < ENG_COST && L.conn(L.ent(j).rid, ne_lid) <= KKC_FRAG && !proper_noun_lid(L.ent(j).lid))
-                found.push_back({L.ent(j).cost, j});
+            if (L.ent(j).cost < ENG_COST && !proper_noun_lid(L.ent(j).lid) &&
+                (words ? whole_word(L.ent(j).lid, L.ent(j).rid) : L.conn(L.ent(j).rid, ne_lid) <= KKC_FRAG))
+                found.push_back({L.ent(j).cost, j, int(reads.size())});
+        if (words && !found.empty() && found.back().read == int(reads.size())) reads.push_back(from16(r, rn));
     }
     std::sort(found.begin(), found.end(), [](const C& a, const C& b) { return a.cost < b.cost; });
     std::unordered_set<ustr> all;   // 候補の表記すべて (言いかけの形を見分けるため)
@@ -5039,6 +5072,7 @@ KKC_API int kkc_complete(kkc_engine* e, const uint16_t* prefix, int np, int max_
     }
     std::vector<uint16_t> buf;
     std::unordered_set<ustr> seen;
+    std::unordered_set<int> seen_read;
     int n = 0;
     for (const C& c : found) {
         if (n >= maxout) break;
@@ -5053,7 +5087,13 @@ KKC_API int kkc_complete(kkc_engine* e, const uint16_t* prefix, int np, int max_
         // 感動詞・接続詞 (Mozc の ID 2591・2593: おはよ / おはよう) は別の語なので除かない
         if (en.lid != 2591 && en.lid != 2593 && all.count(sf + U"う")) continue;
         if (ng_predict(sf, pre16)) continue;
+        if (words && seen_read.count(c.read)) continue;
         if (!seen.insert(sf).second) continue;
+        if (words) {
+            seen_read.insert(c.read);
+            to16(reads[size_t(c.read)], buf);
+            buf.push_back(0);
+        }
         to16(sf, buf);
         buf.push_back(0);
         n++;
@@ -5061,6 +5101,14 @@ KKC_API int kkc_complete(kkc_engine* e, const uint16_t* prefix, int np, int max_
     if (int(buf.size()) > cap) return -1;
     std::copy(buf.begin(), buf.end(), out);
     return n;
+}
+
+KKC_API int kkc_complete(kkc_engine* e, const uint16_t* prefix, int np, int max_extra, int maxout, uint16_t* out, int cap) {
+    return complete_impl(e, prefix, np, max_extra, maxout, out, cap, false);
+}
+
+KKC_API int kkc_complete_words(kkc_engine* e, const uint16_t* prefix, int np, int max_extra, int maxout, uint16_t* out, int cap) {
+    return complete_impl(e, prefix, np, max_extra, maxout, out, cap, true);
 }
 
 // ---------------------------------------------------------------- ユーザーごとに育つ小さいモデル (Romance、版 7 のモデルで v・W も)

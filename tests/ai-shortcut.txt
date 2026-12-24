@@ -1,0 +1,13 @@
+# いい感じ変換のショートカットを変える (APIキーは入れないので、外へは送らない)
+wait 1500
+set ai_backend openai
+type neko
+key ctrl+S
+wait 300
+set ai_shortcut Ctrl+Alt+G
+key ctrl+S
+wait 300
+key ctrl+alt+G
+wait 300
+key ENTER
+show

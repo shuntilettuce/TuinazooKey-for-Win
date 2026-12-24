@@ -74,7 +74,7 @@ const M_CMD: u32 = 100;
 /// メニューから動かす項目の名前 (番号はこの並び)
 const CMDS: &[&str] = &[
     "学習", "いい感じ変換", "単語登録", "再変換", "シソーラス", "英語変換", "TEXT加工", "言い換え", "加工を戻す", "文字数", "絵文字", "手書き", "虎の巻", "続きを書く",
-    "付箋", "付箋に送る", "付箋へ移動", "巻物", "巻物の位置", "巻物の効果音", "巻物の中央", "巻物を消さない", "ポモドーロ", "ポモドーロ停止", "設定", "GitHub", "道具の一覧", "次の単語へ", "前の単語へ", "次の単語まで選択", "前の単語まで選択",
+    "付箋", "付箋に送る", "付箋へ移動", "巻物", "巻物の位置", "巻物の効果音", "巻物の中央", "巻物を消さない", "ポモドーロ", "ポモドーロ停止", "設定", "GitHub", "道具の一覧", "次の単語へ", "前の単語へ", "次の単語まで選択", "前の単語まで選択", "入門パックの一覧",
 ];
 
 fn cmd_index(name: &str) -> u32 {
@@ -255,10 +255,11 @@ fn items(svc: &TextService) -> Vec<(u32, u32, String)> {
         add(m, 0, TF_LBMENUF_GRAYED, "TuinazooKey");
         add(m, M_LIVE, check(bool_of("live", true)), "ライブ変換");
         add(m, M_CMD + cmd_index("学習"), 0, &crate::commands::label("学習"));
+        let key = crate::ai::shortcut();
         if crate::ai::enabled() {
-            add(m, M_CMD + cmd_index("いい感じ変換"), 0, "いい感じ変換\tCtrl+S");
+            add(m, M_CMD + cmd_index("いい感じ変換"), 0, &format!("いい感じ変換\t{key}"));
         } else {
-            add(m, M_CMD + cmd_index("いい感じ変換"), TF_LBMENUF_GRAYED, "いい感じ変換（無効/バックエンドなし）\tCtrl+S");
+            add(m, M_CMD + cmd_index("いい感じ変換"), TF_LBMENUF_GRAYED, &format!("いい感じ変換（無効/バックエンドなし）\t{key}"));
         }
         add(m, M_CMD + cmd_index("単語登録"), 0, "単語登録…\tCtrl+Shift+F5");
         for group in MENU {
@@ -271,6 +272,7 @@ fn items(svc: &TextService) -> Vec<(u32, u32, String)> {
         }
         add(m, 0, TF_LBMENUF_SEPARATOR, "");
         add(m, M_CMD + cmd_index("設定"), 0, "設定…\tCtrl+Shift+S");
+        add(m, M_CMD + cmd_index("入門パックの一覧"), 0, "TUINAZIK入門パック 変換リスト一覧…");
         add(m, M_CMD + cmd_index("GitHub"), 0, "View on GitHub…");
     }
     out

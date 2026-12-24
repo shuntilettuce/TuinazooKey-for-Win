@@ -3,10 +3,10 @@
 //! 1通 = 長さ (u32 LE) + 中身。中身は先頭1バイトが種類で、あとは下のWriterで詰めた値。
 //! 依存を増やさないため、決まった型だけを手で詰める。
 
-use crate::compose::{Cand, CandKind, CandView, Key, Mods, Span, SpanKind, View};
+use crate::compose::{Cand, CandKind, CandView, Key, ListKind, Mods, Span, SpanKind, View};
 
 /// やりとりの版。DLLと本体で違えば、DLLは自分の中で変換する (古い本体が残っていても壊れない)。
-pub const PROTO: u32 = 5;
+pub const PROTO: u32 = 7;
 
 #[derive(Default)]
 pub struct Writer(pub Vec<u8>);
@@ -55,6 +55,7 @@ impl Writer {
             Key::PageDown => (13, 0),
             Key::Tab => (14, 0),
             Key::F(n) => (15, n as u32),
+            Key::Row(i) => (16, i as u32),
         };
         self.u8(tag).u32(v)
     }
@@ -68,8 +69,9 @@ impl Writer {
             CandKind::Header => 1,
             CandKind::Folder => 2,
             CandKind::CloseFolder => 3,
+            CandKind::Rewrite => 4,
         };
-        self.u8(kind).u32(c.children.len() as u32);
+        self.u8(kind).str(&c.fixed).u32(c.children.len() as u32);
         for ch in &c.children {
             self.cand(ch);
         }
@@ -93,12 +95,21 @@ impl Writer {
                     self.cand(it);
                 }
                 self.u32(c.sel as u32).u32(c.top as u32).u32(c.page_size as u32).str(&c.title).str(&c.foot).bool(c.grouped);
+                self.u8(match c.kind {
+                    ListKind::Convert => 0,
+                    ListKind::Predict => 1,
+                    ListKind::Tools => 2,
+                });
             }
             None => {
                 self.u8(0);
             }
         }
         self.u32(v.anchor as u32).str(&v.reading).str(&v.romaji).u32(v.strokes as u32);
+        self.u32(v.pred.len() as u32);
+        for p in &v.pred {
+            self.str(p);
+        }
         match &v.fix {
             None => self.u8(0),
             Some(f) => {
@@ -175,6 +186,7 @@ impl<'a> Reader<'a> {
             13 => Key::PageDown,
             14 => Key::Tab,
             15 => Key::F(v as u8),
+            16 => Key::Row(v as u8),
             _ => return None,
         })
     }
@@ -191,14 +203,16 @@ impl<'a> Reader<'a> {
             0 => CandKind::Normal,
             1 => CandKind::Header,
             2 => CandKind::Folder,
-            _ => CandKind::CloseFolder,
+            3 => CandKind::CloseFolder,
+            _ => CandKind::Rewrite,
         };
+        let fixed = self.str()?;
         let n = self.u32()? as usize;
         let mut children = Vec::with_capacity(n.min(256));
         for _ in 0..n {
             children.push(self.cand()?);
         }
-        Some(Cand { text, note, learned, rank, kind, children, used: 0 })
+        Some(Cand { text, note, learned, rank, kind, children, used: 0, fixed })
     }
     pub fn view(&mut self) -> Option<View> {
         let text = self.str()?;
@@ -223,10 +237,19 @@ impl<'a> Reader<'a> {
                 for _ in 0..n {
                     items.push(self.cand()?);
                 }
-                Some(CandView { items, sel: self.u32()? as usize, top: self.u32()? as usize, page_size: self.u32()? as usize, title: self.str()?, foot: self.str()?, grouped: self.bool()? })
+                Some(CandView { items, sel: self.u32()? as usize, top: self.u32()? as usize, page_size: self.u32()? as usize, title: self.str()?, foot: self.str()?, grouped: self.bool()?, kind: match self.u8()? {
+                    0 => ListKind::Convert,
+                    1 => ListKind::Predict,
+                    _ => ListKind::Tools,
+                } })
             }
         };
         let (anchor, reading, romaji, strokes) = (self.u32()? as usize, self.str()?, self.str()?, self.u32()? as usize);
+        let n = self.u32()? as usize;
+        let mut pred = Vec::with_capacity(n.min(64));
+        for _ in 0..n {
+            pred.push(self.str()?);
+        }
         let fix = match self.u8()? {
             0 => None,
             _ => {
@@ -251,7 +274,7 @@ impl<'a> Reader<'a> {
                 Some(crate::compose::Fix { typed, marks, was, now, keys, key_marks, fixed_keys, fixed_key_marks })
             }
         };
-        Some(View { text, spans, caret, cands, anchor, reading, romaji, strokes, fix })
+        Some(View { text, spans, caret, cands, anchor, reading, romaji, strokes, fix, pred })
     }
 }
 
@@ -299,20 +322,22 @@ mod tests {
             text: "今日は".into(),
             spans: vec![Span { start: 0, len: 2, kind: SpanKind::Focus }],
             caret: 3,
-            cands: Some(CandView { items: vec![Cand { text: "今日".into(), note: "学習".into(), learned: true, rank: -1, kind: CandKind::Normal, children: Vec::new(), used: 0 }], sel: 0, top: 0, page_size: 9, title: "t".into(), foot: "f".into(), grouped: false }),
+            cands: Some(CandView { items: vec![Cand { text: "今日".into(), note: "学習".into(), learned: true, rank: -1, fixed: "きょう".into(), ..Cand::default() }, Cand { kind: CandKind::Rewrite, ..Cand::default() }], sel: 0, top: 0, page_size: 9, title: "t".into(), foot: "f".into(), grouped: false, kind: ListKind::Predict }),
             anchor: 1,
             reading: "きょうは".into(),
             romaji: "kyouha".into(),
             strokes: 6,
             fix: Some(crate::compose::Fix { typed: "きょうわ".into(), marks: vec![(3, 4)], was: "今日わ".into(), now: "今日は".into(), keys: "kyouwa".into(), key_marks: vec![(4, 5)], fixed_keys: "kyouha".into(), fixed_key_marks: vec![(4, 5)] }),
+            pred: vec!["今日の".into(), "京都".into()],
         };
         let s = State { ret: true, commit: Some("確定".into()), last_reading: "かくてい".into(), empty: false, converting: true, refine: 2, view: v };
         let mut w = Writer::default();
         s.write(&mut w);
-        w.key(Key::F(7)).key(Key::Char('あ')).mods(Mods { shift: true, ctrl: false });
+        w.key(Key::F(7)).key(Key::Row(2)).key(Key::Char('あ')).mods(Mods { shift: true, ctrl: false });
         let mut r = Reader::new(&w.0);
         assert_eq!(State::read(&mut r), Some(s));
         assert_eq!(r.key(), Some(Key::F(7)));
+        assert_eq!(r.key(), Some(Key::Row(2)));
         assert_eq!(r.key(), Some(Key::Char('あ')));
         assert_eq!(r.mods(), Some(Mods { shift: true, ctrl: false }));
         assert_eq!(r.u8(), None);

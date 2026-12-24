@@ -1033,6 +1033,8 @@ fn manifest(args: &[String]) -> R {
     let m = Manifest { version: ver.to_string(), base, page, notes, zip: Some(zip_name), zip_size, zip_sha, files };
     let body = m.write();
     std::fs::write(upload.join("latest.tsv"), &body).map_err(e)?;
+    // アプリの更新は、この表を頼りにzipから変わったファイルだけを取る。使えない組み合わせのまま出さない
+    tzk_install::partial::check_release(&zip_path, &upload.join("latest.tsv"))?;
     println!("manifest v{ver}: {} files, {:.1} MB / full zip {:.1} MB", m.files.len(), total as f64 / 1048576.0, zip_size as f64 / 1048576.0);
     println!("upload {}", plain(&upload));
     Ok(())
