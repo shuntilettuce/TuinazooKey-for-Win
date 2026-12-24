@@ -39,10 +39,40 @@ fn fnv(s: &str) -> u32 {
     s.bytes().fold(0x811c9dc5u32, |h, b| (h ^ b as u32).wrapping_mul(0x01000193))
 }
 
-pub fn pipe_name() -> String {
+const PIPES: &str = r"\\.\pipe\";
+
+/// パイプの名前の、版より前の部分 (利用者と利用者フォルダごと)。
+fn pipe_head() -> String {
     let dir = crate::shared::user_dir().to_string_lossy().to_lowercase();
+    format!("tuinazookey-{}-{:08x}-", user_sid().unwrap_or_default(), fnv(&dir))
+}
+
+pub fn pipe_name() -> String {
     // 版ごとに別の本体を使う。更新の後も、前の版のDLLは前の版の本体と話し続けられる。
-    format!(r"\\.\pipe\tuinazookey-{}-{:08x}-{}", user_sid().unwrap_or_default(), fnv(&dir), env!("CARGO_PKG_VERSION"))
+    format!("{PIPES}{}{}", pipe_head(), env!("CARGO_PKG_VERSION"))
+}
+
+/// 同じ利用者の、ほかの版の本体のパイプ (名前の終わりが tail の物)。
+pub fn other_versions(tail: &str) -> Vec<String> {
+    let (head, own) = (pipe_head(), format!("{}{tail}", pipe_name()));
+    let mut out: Vec<String> = Vec::new();
+    unsafe {
+        let mut d = WIN32_FIND_DATAW::default();
+        let Ok(h) = FindFirstFileW(&HSTRING::from(format!("{PIPES}*")), &mut d) else { return out };
+        loop {
+            let n = d.cFileName.iter().position(|&c| c == 0).unwrap_or(d.cFileName.len());
+            let name = String::from_utf16_lossy(&d.cFileName[..n]);
+            let full = format!("{PIPES}{name}");
+            if name.starts_with(&head) && name.ends_with(tail) && full != own && !out.contains(&full) {
+                out.push(full);
+            }
+            if FindNextFileW(h, &mut d).is_err() {
+                break;
+            }
+        }
+        let _ = FindClose(h);
+    }
+    out
 }
 
 // ------------------------------------------------------------------ 本体の側

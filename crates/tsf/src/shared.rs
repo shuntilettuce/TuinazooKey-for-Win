@@ -10,7 +10,21 @@ use tzk_core::store::{self, History, UserWord};
 use tzk_core::{Config, Engine, Zenz};
 
 pub fn dll_dir() -> PathBuf {
-    PathBuf::from(crate::dll_path()).parent().map(|p| p.to_path_buf()).unwrap_or_default()
+    let d = PathBuf::from(crate::dll_path()).parent().map(|p| p.to_path_buf()).unwrap_or_default();
+    own_version_dir(&d, env!("CARGO_PKG_VERSION")).unwrap_or(d)
+}
+
+/// `app\<前の版>` から読み込まれた時の、自分の版のフォルダ (`app\<自分の版>`)。
+/// Windowsの登録が指すフォルダは名前が最初に入れた版のままで、DLLだけが新しいことがある。隣の本体は前の版なので使わない。
+fn own_version_dir(dll_dir: &std::path::Path, version: &str) -> Option<PathBuf> {
+    let x86 = dll_dir.file_name()?.eq_ignore_ascii_case("x86");
+    let root = if x86 { dll_dir.parent()? } else { dll_dir };
+    let app = root.parent()?;
+    if root.file_name()? == version || !app.file_name()?.eq_ignore_ascii_case("app") {
+        return None;
+    }
+    let own = app.join(version);
+    own.join("tuinazookey-host.exe").exists().then_some(own)
 }
 
 /// 同梱物の置き場所。DLLの隣の `assets`・`data` を探し、無ければ上の階層を探す (開発中のビルド)。
@@ -764,4 +778,24 @@ pub fn with_profile(left: &str) -> String {
     }
     let end = if p.ends_with(['。', '.', '！', '？']) { "" } else { "。" };
     format!("{p}{end}{left}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn registered_folder_uses_own_version() {
+        let app = std::env::temp_dir().join(format!("tzk-own-{}", std::process::id())).join("app");
+        std::fs::create_dir_all(app.join("0.2.5")).unwrap();
+        std::fs::write(app.join("0.2.5/tuinazookey-host.exe"), "").unwrap();
+        let own = Some(app.join("0.2.5"));
+        assert_eq!(own_version_dir(&app.join("0.1.1"), "0.2.5"), own);
+        assert_eq!(own_version_dir(&app.join("0.1.1").join("x86"), "0.2.5"), own);
+        // 自分の版のフォルダ・その版が無い時・appの外 (開発中のビルド) は、いまの場所のまま
+        assert_eq!(own_version_dir(&app.join("0.2.5").join("x86"), "0.2.5"), None);
+        assert_eq!(own_version_dir(&app.join("0.1.1"), "0.2.6"), None);
+        assert_eq!(own_version_dir(&app.parent().unwrap().join("dist"), "0.2.5"), None);
+        let _ = std::fs::remove_dir_all(app.parent().unwrap());
+    }
 }

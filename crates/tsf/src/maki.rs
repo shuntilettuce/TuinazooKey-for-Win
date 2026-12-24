@@ -14,11 +14,12 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::ui::{self, rect, rgba, Hits, Pen};
 
-const CLASS: PCWSTR = w!("TzkMakiWindow");
+pub const CLASS: PCWSTR = w!("TzkMakiWindow");
 
 const TIMER_LATCH: usize = 4;
 const TIMER_TICK: usize = 5;
 const TIMER_ANIM: usize = 6;
+const TIMER_OTHER: usize = 7;
 /// 開く・巻くの時間 (Mac版の録画から)
 const ANIM_ALL_S: f32 = 0.55;
 
@@ -207,6 +208,8 @@ struct Maki {
     moved: bool,
     /// 開く・巻くの途中
     anim: Option<Anim>,
+    /// 出した時に見えていた、ほかの版の巻物 (消すように頼んである)
+    others: Vec<isize>,
 }
 
 thread_local! {
@@ -276,6 +279,7 @@ fn ensure() -> bool {
             grab: None,
             moved: false,
             anim: None,
+            others: Vec::new(),
         })
     });
     true
@@ -736,6 +740,7 @@ fn show(rolled: bool) {
     with(|s| ui::show_float(s.hwnd));
     redraw();
     if !shown {
+        only_one();
         if !rolled {
             // 登場は巻いた形から開く (音と動きを揃える)。
             // 左端は「開いた形が画面に収まる位置」のまま。巻いた形を置き直すと
@@ -752,6 +757,19 @@ fn show(rolled: bool) {
         play_cue(crate::sound::Cue::Unroll);
     }
     crate::diag(&format!("maki show rolled={rolled} was_shown={shown}"));
+}
+
+/// 画面の巻物を1つにする。ほかの版の巻物が出ていれば消し、この後に出てきたら自分が消える (後から出た方を残す)。
+fn only_one() {
+    if !crate::host::in_host() {
+        return;
+    }
+    let now = crate::makiremote::other_makis();
+    if !now.is_empty() {
+        crate::makiremote::hide_others();
+    }
+    with(|s| s.others = now);
+    timer(TIMER_OTHER, 200);
 }
 
 /// 開く・巻くの間を、窓の幅と高さを変えてつなぐ。
@@ -856,7 +874,7 @@ fn hide_quiet() {
     MAKI.with(|m| {
         if let Some(st) = m.borrow().as_ref() {
             unsafe {
-                for t in [TIMER_LATCH, TIMER_TICK, TIMER_ANIM] {
+                for t in [TIMER_LATCH, TIMER_TICK, TIMER_ANIM, TIMER_OTHER] {
                     let _ = KillTimer(st.hwnd, t);
                 }
                 ui::hide_float(st.hwnd);
@@ -1286,6 +1304,16 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
                         }
                     }
                     redraw();
+                }
+                TIMER_OTHER => {
+                    let now = crate::makiremote::other_makis();
+                    let newer = with(|s| {
+                        s.others.retain(|h| now.contains(h));
+                        now.iter().any(|h| !s.others.contains(h))
+                    });
+                    if newer.unwrap_or(false) {
+                        hide_with(false);
+                    }
                 }
                 _ => {
                     let _ = KillTimer(hwnd, wp.0);

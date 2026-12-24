@@ -47,6 +47,13 @@ pub fn run() -> ! {
     }
     crate::makiremote::host_init();
     tzk_install::cleanup_download();
+    std::thread::spawn(|| {
+        // 更新プログラムの後片付けと重ならないよう、少し待つ
+        std::thread::sleep(std::time::Duration::from_secs(20));
+        for name in tzk_install::repair_registered(env!("CARGO_PKG_VERSION")) {
+            shared::log(&format!("host: 登録が指すフォルダ {name} を今の版にした"));
+        }
+    });
     shared::warm_up();
     let raw = first.0 as isize;
     std::thread::spawn(move || listen(name, windows::Win32::Foundation::HANDLE(raw as _)));

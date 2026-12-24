@@ -206,6 +206,41 @@ pub fn query() -> Snapshot {
 
 // ------------------------------------------------------------------ 本体の側
 
+/// ほかの版の本体が出している巻物。更新の後も開いたままのアプリは前の版の本体につながっていて、
+/// そちらでも巻物が出るので、画面に2つ並ばないように見る。
+pub fn other_makis() -> Vec<isize> {
+    let mut out = Vec::new();
+    let mut at = HWND::default();
+    unsafe {
+        while let Ok(h) = FindWindowExW(None, at, crate::maki::CLASS, None) {
+            if h.is_invalid() {
+                break;
+            }
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(h, Some(&mut pid));
+            if pid != std::process::id() && IsWindowVisible(h).as_bool() {
+                out.push(h.0 as isize);
+            }
+            at = h;
+        }
+    }
+    out
+}
+
+/// ほかの版の本体の巻物を消す。相手は0.2.4かもしれないので、前からある命令だけを使う。
+pub fn hide_others() {
+    std::thread::spawn(|| {
+        for name in ipc::other_versions("-maki") {
+            // 送り主の番号を空にして、相手のボタンの送り先を変えない
+            // 「消す」だけだと利用者が閉じた扱いになり、次の1語で出ない。空の文を送って解く
+            for cmd in ["hide", "monitor"] {
+                let ok = Client::connect(&name).and_then(|c| c.call(format!("{cmd}{SEP}{SEP}{SEP}0").as_bytes(), 500)).is_some();
+                crate::diag(&format!("maki other {cmd} ok={ok}"));
+            }
+        }
+    });
+}
+
 /// 本体の中で、いま命令を送ってきたアプリの文字の位置と、打っている最中か
 static HOST_ANCHOR: Mutex<Option<RECT>> = Mutex::new(None);
 static HOST_COMPOSING: AtomicBool = AtomicBool::new(false);

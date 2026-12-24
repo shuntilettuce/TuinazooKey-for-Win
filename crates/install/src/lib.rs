@@ -443,14 +443,7 @@ fn registered_dirs(app: &Path, files: &[PathBuf]) -> Vec<String> {
 
 fn cleanup_versions_in(app: &Path, keep: &str, registered: &[PathBuf]) {
     let fixed = registered_dirs(app, registered);
-    for name in fixed.iter().filter(|n| *n != keep) {
-        let (cur, dir) = (app.join(keep), app.join(name));
-        if cur.join("tuinazookey.dll").exists() && !dll_in_use(&dir) {
-            remove_tree(&dir);
-            // 中身はハードリンクなので、置き場所は増えない
-            let _ = install_tree(&cur, &dir, Some(&cur));
-        }
-    }
+    refresh_registered(app, keep, &fixed);
     let Ok(rd) = std::fs::read_dir(app) else { return };
     let mut vers: Vec<(std::time::SystemTime, PathBuf)> = Vec::new();
     for e in rd.flatten() {
@@ -476,12 +469,134 @@ fn cleanup_versions_in(app: &Path, keep: &str, registered: &[PathBuf]) {
     }
 }
 
+/// Windowsの登録が指すフォルダを、いまの版の中身にそろえる。変換プロセスが起動した後に呼ぶ。直したフォルダの名前を返す。
+/// 0.2.4までの更新プログラムは登録を見ずに古い版を消すので、そこから更新した人は、ここで直さないと
+/// Windowsの「設定」などが前の版で動くか、入力できなくなる。
+pub fn repair_registered(version: &str) -> Vec<String> {
+    let cur = version_dir(version);
+    let is_cur = |d: Option<PathBuf>| d.is_some_and(|d| d.as_os_str().eq_ignore_ascii_case(cur.as_os_str()));
+    let here = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf));
+    // 開発中のビルドと、もう次の版に更新された後は触らない
+    if in_package() || !is_cur(here) || !is_cur(current_bundle()) {
+        return Vec::new();
+    }
+    let app = app_dir();
+    let fixed = registered_dirs(&app, &registered_paths());
+    refresh_registered(&app, version, &fixed)
+}
+
+/// ストアアプリから起動されたか。その時の書き込みは、そのアプリ専用の写しに入り、ほかのアプリからは見えない。
+fn in_package() -> bool {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentPackageFullName(len: *mut u32, name: *mut u16) -> u32;
+    }
+    const APPMODEL_ERROR_NO_PACKAGE: u32 = 15700;
+    let mut n = 0u32;
+    unsafe { GetCurrentPackageFullName(&mut n, std::ptr::null_mut()) != APPMODEL_ERROR_NO_PACKAGE }
+}
+
+/// app の下の names のフォルダを、版 keep の中身にする。直したフォルダの名前を返す。
+fn refresh_registered(app: &Path, keep: &str, names: &[String]) -> Vec<String> {
+    let cur = app.join(keep);
+    if !cur.join("tuinazookey.dll").exists() {
+        return Vec::new();
+    }
+    let mut done = Vec::new();
+    for name in names.iter().filter(|n| *n != keep) {
+        let dir = app.join(name);
+        cleanup_old_files(&dir);
+        if same_tree(&cur, &dir) {
+            continue;
+        }
+        if old_dll_in_use(&cur, &dir) {
+            // ここで飛ばすと、Windowsの「設定」などが前の版のDLLを読み続ける (2026-12-24)。
+            // 前の版の本体と辞書は、読み込み済みのアプリがまだ使うので残す
+            if !refresh_dlls(&cur, &dir) {
+                continue;
+            }
+        } else {
+            remove_tree(&dir);
+            // 中身はハードリンクなので、置き場所は増えない
+            let _ = install_tree(&cur, &dir, Some(&cur));
+        }
+        done.push(name.clone());
+    }
+    done
+}
+
+/// 同じファイル (ハードリンク) か、中身が同じか。
+fn same_file(a: &Path, b: &Path) -> bool {
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Storage::FileSystem::{GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION};
+    let id = |p: &Path| {
+        let f = std::fs::File::open(p).ok()?;
+        let mut i = BY_HANDLE_FILE_INFORMATION::default();
+        unsafe { GetFileInformationByHandle(windows::Win32::Foundation::HANDLE(f.as_raw_handle() as _), &mut i) }.ok()?;
+        Some((i.dwVolumeSerialNumber, i.nFileIndexHigh, i.nFileIndexLow))
+    };
+    matches!((id(a), id(b)), (Some(x), Some(y)) if x == y) || same_content(a, b)
+}
+
+/// cur のファイルが全部、dir にも同じ中身であるか。
+fn same_tree(cur: &Path, dir: &Path) -> bool {
+    let mut stack = vec![PathBuf::new()];
+    while let Some(rel) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(cur.join(&rel)) else { return false };
+        for ent in rd.flatten() {
+            let r = rel.join(ent.file_name());
+            if ent.path().is_dir() {
+                stack.push(r);
+            } else if !same_file(&ent.path(), &dir.join(&r)) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// dir の、curとは違う版のDLLを、まだアプリが使っているか。
+/// 今の版のDLLはcurとハードリンクでつながり、ほぼいつも使用中に見えるので数えない。
+fn old_dll_in_use(cur: &Path, dir: &Path) -> bool {
+    let left = |d: PathBuf| std::fs::read_dir(d).map(|r| r.flatten().any(|e| e.file_name().to_string_lossy().contains(".dll.old-"))).unwrap_or(false);
+    APP_DLLS.iter().any(|n| locked(&dir.join(n)) && !same_file(&cur.join(n), &dir.join(n))) || left(dir.to_path_buf()) || left(dir.join("x86"))
+}
+
+/// アプリに読み込まれるDLL (64bit・32bit・ARM)。
+const APP_DLLS: [&str; 4] = ["tuinazookey.dll", "x86/tuinazookey.dll", "tuinazookey_arm64.dll", DLL_ARM64X];
+
+/// dirのDLLだけをcurの物に替える。使用中のDLLは名前を変えて退ける (読み込み済みのアプリはそのまま動く)。
+/// 替えた物があればtrue。
+fn refresh_dlls(cur: &Path, dir: &Path) -> bool {
+    let mut any = false;
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    for n in APP_DLLS {
+        let (from, to) = (cur.join(n), dir.join(n));
+        if !from.exists() || same_file(&from, &to) {
+            continue;
+        }
+        any = true;
+        if let Some(d) = to.parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        let old = to.with_extension(format!("dll.old-{stamp}"));
+        let moved = to.exists() && std::fs::rename(&to, &old).is_ok();
+        if std::fs::hard_link(&from, &to).is_err() && std::fs::copy(&from, &to).is_err() && moved {
+            // 置けなければ元に戻す。DLLが無いと、そこから読むアプリで入力できなくなる
+            let _ = std::fs::rename(&old, &to);
+        }
+        let _ = std::fs::remove_file(&old);
+    }
+    any
+}
+
 /// この版のDLLを読み込んでいるアプリがあるか (読み込まれているDLLは書き込み用に開けない)。
 fn dll_in_use(dir: &Path) -> bool {
-    ["tuinazookey.dll", "x86/tuinazookey.dll", "tuinazookey_arm64.dll", DLL_ARM64X].iter().any(|n| {
-        let f = dir.join(n);
-        f.exists() && std::fs::OpenOptions::new().write(true).open(&f).is_err()
-    })
+    APP_DLLS.iter().any(|n| locked(&dir.join(n)))
+}
+
+fn locked(f: &Path) -> bool {
+    f.exists() && std::fs::OpenOptions::new().write(true).open(f).is_err()
 }
 
 // ------------------------------------------------------------------ 版の比較
@@ -635,6 +750,68 @@ mod update_tests {
         // 登録先が1つ前の版の時も、今の版の中身になる
         cleanup_versions_in(&d, "0.2.4", &[d.join("0.2.3\\x86\\tuinazookey.dll")]);
         assert_eq!(read("0.2.3/x86/tuinazookey.dll"), "0.2.4");
+        remove_tree(&d);
+    }
+
+    /// 登録が指すフォルダのDLLを使っているアプリがあっても、DLLは今の版になる。前の版の本体は残る。
+    #[test]
+    fn registered_version_in_use_gets_current_dlls() {
+        use windows::Win32::System::LibraryLoader::{LoadLibraryExW, DONT_RESOLVE_DLL_REFERENCES};
+        let d = temp("registered-use");
+        for v in ["0.2.4", "0.2.5"] {
+            std::fs::create_dir_all(d.join(v).join("x86")).unwrap();
+            for f in ["tuinazookey.dll", "x86/tuinazookey.dll", "tuinazookey-host.exe"] {
+                std::fs::write(d.join(v).join(f), v).unwrap();
+            }
+        }
+        let read = |v: &str| std::fs::read_to_string(d.join(v)).unwrap_or_default();
+        let load = |p: PathBuf| unsafe { LoadLibraryExW(&HSTRING::from(p.as_os_str()), None, DONT_RESOLVE_DLL_REFERENCES) }.unwrap();
+        // アプリが読み込んでいるDLL。普段の更新と同じく、別のフォルダとハードリンクでつながった物にする
+        let real = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32\\version.dll");
+        let used = d.join("0.2.4/x86/tuinazookey.dll");
+        std::fs::copy(&real, d.join("app.dll")).unwrap();
+        // 今の版のDLLも、ほかのアプリが使っている
+        let (new, new_reg) = (d.join("0.2.5").join(DLL_ARM64X), d.join("0.2.4").join(DLL_ARM64X));
+        std::fs::copy(d.join("app.dll"), &new).unwrap();
+        let held_new = load(new.clone());
+        std::fs::remove_file(&used).unwrap();
+        std::fs::hard_link(d.join("app.dll"), &used).unwrap();
+        let held = load(d.join("app.dll"));
+        assert!(dll_in_use(&d.join("0.2.4")));
+        cleanup_versions_in(&d, "0.2.5", &[d.join("0.2.4\\tuinazookey.dll")]);
+        assert_eq!((read("0.2.4/tuinazookey.dll").as_str(), read("0.2.4/x86/tuinazookey.dll").as_str()), ("0.2.5", "0.2.5"));
+        assert!(same_file(&new, &new_reg) && locked(&new_reg));
+        assert_eq!(read("0.2.4/tuinazookey-host.exe"), "0.2.4");
+        assert_eq!(read("0.2.5/tuinazookey.dll"), "0.2.5");
+        unsafe { windows::Win32::Foundation::FreeLibrary(held) }.unwrap();
+        // 使うアプリが無くなれば、次の回で全部が今の版になり、退けた物も残らない
+        cleanup_versions_in(&d, "0.2.5", &[d.join("0.2.4\\tuinazookey.dll")]);
+        assert_eq!(read("0.2.4/tuinazookey-host.exe"), "0.2.5");
+        let left = |p: &str| std::fs::read_dir(d.join(p)).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().contains(".old-")).count();
+        assert_eq!((left("0.2.4"), left("0.2.4/x86")), (0, 0));
+        unsafe { windows::Win32::Foundation::FreeLibrary(held_new) }.unwrap();
+        remove_tree(&d);
+    }
+
+    /// 0.2.4までの更新プログラムで上げた後。登録が指すフォルダは、消えているか前の版のまま残っている。
+    #[test]
+    fn registered_version_is_repaired_after_old_updater() {
+        let d = temp("registered-repair");
+        for v in ["0.2.4", "0.2.5"] {
+            std::fs::create_dir_all(d.join(v).join("x86")).unwrap();
+            for f in ["tuinazookey.dll", "x86/tuinazookey.dll", "tuinazookey-host.exe"] {
+                std::fs::write(d.join(v).join(f), v).unwrap();
+            }
+        }
+        let names = ["0.2.1".to_string(), "0.2.4".to_string(), "0.2.5".to_string()];
+        assert_eq!(refresh_registered(&d, "0.2.5", &names), ["0.2.1", "0.2.4"]);
+        for v in ["0.2.1", "0.2.4"] {
+            assert!(same_tree(&d.join("0.2.5"), &d.join(v)));
+        }
+        // そろっていれば何もしない。今の版のフォルダが無い時も触らない
+        assert!(refresh_registered(&d, "0.2.5", &names).is_empty());
+        assert!(refresh_registered(&d, "0.2.6", &names).is_empty());
+        assert_eq!(std::fs::read_to_string(d.join("0.2.1/tuinazookey.dll")).unwrap(), "0.2.5");
         remove_tree(&d);
     }
 
