@@ -1,6 +1,6 @@
 ﻿[package]
 name = "tzk-kkc"
-version = "0.2.5"
+version = "0.2.6"
 edition = "2021"
 description = "shuntelligence Open v2 engine, built in and wrapped for Rust"
 

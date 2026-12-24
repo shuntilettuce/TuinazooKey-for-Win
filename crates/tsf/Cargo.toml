@@ -1,6 +1,6 @@
 ﻿[package]
 name = "tzk-tsf"
-version = "0.2.5"
+version = "0.2.6"
 edition = "2021"
 description = "Tuinazookey for Windows: TSF text service (Japanese input)"
 

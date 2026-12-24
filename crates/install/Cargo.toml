@@ -1,6 +1,6 @@
 ﻿[package]
 name = "tzk-install"
-version = "0.2.5"
+version = "0.2.6"
 edition = "2021"
 publish = false
 description = "TuinazooKey for Windows の配置・更新・ダイアログ"

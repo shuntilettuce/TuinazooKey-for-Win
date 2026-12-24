@@ -49,7 +49,7 @@ fn pipe_head() -> String {
 
 /// 本体がこの版のほかに答える、前の版。版を上げる時は、上げる前の版を足す (形が違えばwire.rsのSPOKENにも残す)。
 /// 0.2.1までは形が違うので、前の版の本体を使い続ける。
-pub const OLD_VERSIONS: [&str; 3] = ["0.2.2", "0.2.3", "0.2.4"];
+pub const OLD_VERSIONS: [&str; 4] = ["0.2.2", "0.2.3", "0.2.4", "0.2.5"];
 
 pub fn pipe_name() -> String {
     pipe_name_of(env!("CARGO_PKG_VERSION"))
