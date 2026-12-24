@@ -99,7 +99,7 @@ fn install(quiet: bool) -> Result<(), String> {
     }
     let prev = tzk_install::apply::running_bundle();
     log(&format!("install {VERSION} → {} (prev: {prev:?}, arm64: {})", dst.display(), tzk_install::native_arm64()));
-    // 前の版の本体を止める (次の打鍵で新しい本体が起きる)
+    // 動いている変換プロセスを止める (置き換えるファイルをつかんでいる)。入れ終わったら新しい版を起動する
     stop_hosts();
     tzk_install::remove_tree(&dst);
     tzk_install::cleanup_old_files(&dst);
@@ -120,6 +120,7 @@ fn install(quiet: bool) -> Result<(), String> {
     tzk_install::write_uninstall(VERSION, &dst.join("tuinazookey-setup.exe"));
     tzk_install::cleanup_versions(VERSION);
     let _ = std::fs::create_dir_all(tzk_install::user_dir());
+    tzk_install::switch_host(&dst);
 
     if !quiet {
         let mut m = format!(

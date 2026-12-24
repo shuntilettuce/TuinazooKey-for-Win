@@ -47,9 +47,18 @@ fn pipe_head() -> String {
     format!("tuinazookey-{}-{:08x}-", user_sid().unwrap_or_default(), fnv(&dir))
 }
 
+/// 本体がこの版のほかに答える、前の版。版を上げる時は、上げる前の版を足す (形が違えばwire.rsのSPOKENにも残す)。
+/// 0.2.1までは形が違うので、前の版の本体を使い続ける。
+pub const OLD_VERSIONS: [&str; 3] = ["0.2.2", "0.2.3", "0.2.4"];
+
 pub fn pipe_name() -> String {
-    // 版ごとに別の本体を使う。更新の後も、前の版のDLLは前の版の本体と話し続けられる。
-    format!("{PIPES}{}{}", pipe_head(), env!("CARGO_PKG_VERSION"))
+    pipe_name_of(env!("CARGO_PKG_VERSION"))
+}
+
+/// 版ごとに名前を分け、新しい本体が前の版の名前でも待つ。名前を1つにすると、更新の後も動いている
+/// 前の版の本体に、新しいDLLまでつながってしまう。
+pub fn pipe_name_of(version: &str) -> String {
+    format!("{PIPES}{}{version}", pipe_head())
 }
 
 /// 同じ利用者の、ほかの版の本体のパイプ (名前の終わりが tail の物)。
@@ -226,9 +235,32 @@ impl Client {
     }
 }
 
-/// 本体 (DLLと同じ所のtuinazookey-host.exe) を起こす。起こせたらtrue。
-pub fn spawn_host() -> bool {
-    spawn_host_with("")
+/// 本体につなぐ。いなければ起こす。
+pub fn connect_or_spawn(name: &str) -> Option<Client> {
+    if let Some(c) = Client::connect(name) {
+        return Some(c);
+    }
+    let own = crate::shared::dll_dir();
+    // 更新の後も開いたままのアプリは、いま入っている版の本体を起こす (前の版の名前でも待っている)。
+    // 前の版に戻した時などで答えが無ければ、自分の版の本体を起こす
+    let newer = installed_dll_dir().filter(|d| is_sibling_version(d, &own));
+    for dir in newer.iter().chain([&own]) {
+        if spawn_exe_in(dir, "") && wait_pipe(name, 1500) {
+            if let Some(c) = Client::connect(name) {
+                return Some(c);
+            }
+        }
+    }
+    None
+}
+
+/// 同じ app の下の、別の版のフォルダか。開発中のビルドや試験は、入っている版の本体を起こさない。
+fn is_sibling_version(installed: &std::path::Path, own: &std::path::Path) -> bool {
+    let low = |p: &std::path::Path| p.to_string_lossy().to_lowercase();
+    match (installed.parent(), own.parent()) {
+        (Some(a), Some(b)) => low(a) == low(b) && low(installed) != low(own) && a.file_name().is_some_and(|n| n.eq_ignore_ascii_case("app")),
+        _ => false,
+    }
 }
 
 /// 設定だけを出す本体 (`--prefs`) を起こす。設定は、どのアプリが古いDLLを読み込んでいても、いま入っている版で開く
@@ -262,10 +294,6 @@ fn installed_dll_dir() -> Option<std::path::PathBuf> {
         }
     }
     None
-}
-
-fn spawn_host_with(args: &str) -> bool {
-    spawn_exe_in(&crate::shared::dll_dir(), args)
 }
 
 fn spawn_exe_in(dir: &std::path::Path, args: &str) -> bool {
@@ -308,6 +336,13 @@ pub fn wait_pipe(name: &str, ms: u32) -> bool {
 }
 
 impl Client {
+    /// パイプの向こうの本体の番号。分からなければ0。
+    pub fn server_pid(&self) -> u32 {
+        let mut pid = 0u32;
+        let _ = unsafe { GetNamedPipeServerProcessId(self.h, &mut pid) };
+        pid
+    }
+
     /// 試験用: パイプの向こうの本体を落とす。
     pub fn kill_server(&self) {
         unsafe {
@@ -345,5 +380,28 @@ impl Client {
         }
         let mut buf = vec![0u8; n];
         self.exact(false, &mut buf, deadline).then_some(buf)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    /// 版を上げた時に、1つ前の版をOLD_VERSIONSに足し忘れない。
+    #[test]
+    fn previous_version_is_listed() {
+        let v: Vec<u32> = env!("CARGO_PKG_VERSION").split('.').map(|n| n.parse().unwrap()).collect();
+        assert!(!OLD_VERSIONS.contains(&env!("CARGO_PKG_VERSION")));
+        assert!(v[2] == 0 || OLD_VERSIONS.contains(&format!("{}.{}.{}", v[0], v[1], v[2] - 1).as_str()));
+    }
+
+    #[test]
+    fn only_installed_versions_use_the_newest_host() {
+        let app = Path::new(r"C:\u\TuinazooKey\app");
+        assert!(is_sibling_version(&app.join("0.2.6"), &app.join("0.2.5")));
+        assert!(!is_sibling_version(&app.join("0.2.5"), &app.join("0.2.5")));
+        assert!(!is_sibling_version(&app.join("0.2.5"), Path::new(r"C:\dev\dist")));
+        assert!(!is_sibling_version(Path::new(r"C:\dev\a"), Path::new(r"C:\dev\b")));
     }
 }

@@ -6,7 +6,17 @@
 use crate::compose::{Cand, CandKind, CandView, Key, ListKind, Mods, Span, SpanKind, View};
 
 /// やりとりの版。DLLと本体で違えば、DLLは自分の中で変換する (古い本体が残っていても壊れない)。
+///
+/// 形を変える時はPROTOを上げ、本体は配布した版の形でも返せるままにする (SPOKENに残し、書く側をprotoで分ける)。
+/// 更新の後も開いたままのアプリは、前の版のDLLで話し続ける。shunti IMEの3ea5254と同じ考え方。
 pub const PROTO: u32 = 7;
+/// 本体が話せる版。4は0.2.2〜0.2.4 (5と6は配布していない)。
+pub const SPOKEN: [u32; 2] = [4, PROTO];
+
+/// DLLの版に合わせて本体が話す版。話せなければ本体の版を返し、DLLはそれを見てあきらめる。
+pub fn agree(dll: u32) -> u32 {
+    SPOKEN.iter().rev().copied().find(|v| *v <= dll).unwrap_or(PROTO)
+}
 
 #[derive(Default)]
 pub struct Writer(pub Vec<u8>);
@@ -62,22 +72,28 @@ impl Writer {
     pub fn mods(&mut self, m: Mods) -> &mut Self {
         self.u8(m.shift as u8 | (m.ctrl as u8) << 1)
     }
-    fn cand(&mut self, c: &Cand) -> &mut Self {
+    fn cand(&mut self, c: &Cand, proto: u32) -> &mut Self {
         self.str(&c.text).str(&c.note).bool(c.learned).i32(c.rank);
         let kind = match c.kind {
             CandKind::Normal => 0,
             CandKind::Header => 1,
             CandKind::Folder => 2,
             CandKind::CloseFolder => 3,
+            // 4までのDLLはこの種類を知らないので、普通の候補として渡す
+            CandKind::Rewrite if proto < 7 => 0,
             CandKind::Rewrite => 4,
         };
-        self.u8(kind).str(&c.fixed).u32(c.children.len() as u32);
+        self.u8(kind);
+        if proto >= 7 {
+            self.str(&c.fixed);
+        }
+        self.u32(c.children.len() as u32);
         for ch in &c.children {
-            self.cand(ch);
+            self.cand(ch, proto);
         }
         self
     }
-    pub fn view(&mut self, v: &View) -> &mut Self {
+    pub fn view(&mut self, v: &View, proto: u32) -> &mut Self {
         self.str(&v.text).u32(v.spans.len() as u32);
         for s in &v.spans {
             let k = match s.kind {
@@ -92,23 +108,27 @@ impl Writer {
             Some(c) => {
                 self.u8(1).u32(c.items.len() as u32);
                 for it in &c.items {
-                    self.cand(it);
+                    self.cand(it, proto);
                 }
                 self.u32(c.sel as u32).u32(c.top as u32).u32(c.page_size as u32).str(&c.title).str(&c.foot).bool(c.grouped);
-                self.u8(match c.kind {
-                    ListKind::Convert => 0,
-                    ListKind::Predict => 1,
-                    ListKind::Tools => 2,
-                });
+                if proto >= 7 {
+                    self.u8(match c.kind {
+                        ListKind::Convert => 0,
+                        ListKind::Predict => 1,
+                        ListKind::Tools => 2,
+                    });
+                }
             }
             None => {
                 self.u8(0);
             }
         }
         self.u32(v.anchor as u32).str(&v.reading).str(&v.romaji).u32(v.strokes as u32);
-        self.u32(v.pred.len() as u32);
-        for p in &v.pred {
-            self.str(p);
+        if proto >= 7 {
+            self.u32(v.pred.len() as u32);
+            for p in &v.pred {
+                self.str(p);
+            }
         }
         match &v.fix {
             None => self.u8(0),
@@ -304,8 +324,13 @@ pub struct State {
 }
 
 impl State {
-    pub fn write(&self, w: &mut Writer) {
-        w.bool(self.ret).opt_str(self.commit.as_deref()).str(&self.last_reading).bool(self.empty).bool(self.converting).u8(self.refine).view(&self.view);
+    /// 版protoの形で書く (protoはagreeで決めた物)。
+    pub fn write(&self, w: &mut Writer, proto: u32) {
+        w.bool(self.ret).opt_str(self.commit.as_deref()).str(&self.last_reading).bool(self.empty).bool(self.converting);
+        if proto >= 7 {
+            w.u8(self.refine);
+        }
+        w.view(&self.view, proto);
     }
     pub fn read(r: &mut Reader) -> Option<State> {
         Some(State { ret: r.bool()?, commit: r.opt_str()?, last_reading: r.str()?, empty: r.bool()?, converting: r.bool()?, refine: r.u8()?, view: r.view()? })
@@ -332,7 +357,7 @@ mod tests {
         };
         let s = State { ret: true, commit: Some("確定".into()), last_reading: "かくてい".into(), empty: false, converting: true, refine: 2, view: v };
         let mut w = Writer::default();
-        s.write(&mut w);
+        s.write(&mut w, PROTO);
         w.key(Key::F(7)).key(Key::Row(2)).key(Key::Char('あ')).mods(Mods { shift: true, ctrl: false });
         let mut r = Reader::new(&w.0);
         assert_eq!(State::read(&mut r), Some(s));
@@ -341,5 +366,40 @@ mod tests {
         assert_eq!(r.key(), Some(Key::Char('あ')));
         assert_eq!(r.mods(), Some(Mods { shift: true, ctrl: false }));
         assert_eq!(r.u8(), None);
+    }
+
+    #[test]
+    fn agrees_on_a_released_proto() {
+        assert_eq!([4, 7, 9].map(agree), [4, 7, 7]);
+        // 配布していない5・6と、古すぎる2は、DLLの版と違う番号が返るのでDLLがあきらめる
+        assert_eq!([2, 5, 6].map(agree), [7, 4, 4]);
+    }
+
+    /// 0.2.4の読み方 (v0.2.4-winのwire.rsと同じ順) で、版4の返事が最後まで読める。
+    #[test]
+    fn proto4_is_what_0_2_4_reads() {
+        fn cand(r: &mut Reader) -> Option<(String, u8, usize)> {
+            let text = r.str()?;
+            let (_note, _learned, _rank, kind) = (r.str()?, r.bool()?, r.i32()?, r.u8()?);
+            let n = r.u32()? as usize;
+            for _ in 0..n {
+                cand(r)?;
+            }
+            Some((text, kind, n))
+        }
+        let child = Cand { text: "子".into(), fixed: "こ".into(), ..Cand::default() };
+        let items = vec![Cand { text: "今日".into(), fixed: "きょう".into(), children: vec![child], ..Cand::default() }, Cand { text: "書き換え".into(), kind: CandKind::Rewrite, ..Cand::default() }];
+        let v = View { text: "今日は".into(), cands: Some(CandView { items, sel: 1, top: 0, page_size: 9, title: "t".into(), foot: "f".into(), grouped: true, kind: ListKind::Predict }), anchor: 1, reading: "きょうは".into(), romaji: "kyouha".into(), strokes: 6, pred: vec!["今日の".into()], ..View::default() };
+        let s = State { ret: true, commit: Some("確定".into()), last_reading: "かくてい".into(), empty: false, converting: true, refine: 1, view: v };
+        let mut w = Writer::default();
+        s.write(&mut w, 4);
+        let mut r = Reader::new(&w.0);
+        assert_eq!((r.bool(), r.opt_str(), r.str(), r.bool(), r.bool()), (Some(true), Some(Some("確定".into())), Some("かくてい".into()), Some(false), Some(true)));
+        assert_eq!((r.str(), r.u32(), r.u32(), r.u8(), r.u32()), (Some("今日は".into()), Some(0), Some(0), Some(1), Some(2)));
+        assert_eq!(cand(&mut r), Some(("今日".into(), 0, 1)));
+        assert_eq!(cand(&mut r), Some(("書き換え".into(), 0, 0)));
+        assert_eq!((r.u32(), r.u32(), r.u32(), r.str(), r.str(), r.bool()), (Some(1), Some(0), Some(9), Some("t".into()), Some("f".into()), Some(true)));
+        assert_eq!((r.u32(), r.str(), r.str(), r.u32()), (Some(1), Some("きょうは".into()), Some("kyouha".into()), Some(6)));
+        assert_eq!((r.u8(), r.u8()), (Some(0), None));
     }
 }

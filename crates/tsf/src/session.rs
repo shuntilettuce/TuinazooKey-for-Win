@@ -49,17 +49,7 @@ impl Session {
             return;
         }
         self.last_try = Some(std::time::Instant::now());
-        let name = crate::ipc::pipe_name();
-        let mut c = Client::connect(&name);
-        if c.is_none() {
-            if crate::ipc::spawn_host() {
-                crate::ipc::wait_pipe(&name, 1500);
-                c = Client::connect(&name);
-            } else {
-                shared::log("session: host not found, local engine");
-            }
-        }
-        let Some(c) = c else {
+        let Some(c) = crate::ipc::connect_or_spawn(&crate::ipc::pipe_name()) else {
             shared::log("session: host did not answer, local engine");
             self.fall_back();
             return;

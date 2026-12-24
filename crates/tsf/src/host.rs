@@ -46,6 +46,9 @@ pub fn run() -> ! {
         let _ = windows::Win32::UI::HiDpi::SetProcessDpiAwarenessContext(windows::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
     crate::makiremote::host_init();
+    for v in ipc::OLD_VERSIONS {
+        std::thread::spawn(move || listen_old(v));
+    }
     tzk_install::cleanup_download();
     std::thread::spawn(|| {
         // 更新プログラムの後片付けと重ならないよう、少し待つ
@@ -67,6 +70,22 @@ pub fn run() -> ! {
         }
     }
     std::process::exit(0);
+}
+
+/// 前の版のDLLにも答える。更新の後も開いたままのアプリが、前の版の本体を別に起こさずに済む。
+/// 前の版の本体が動いている間は名前を取れないので、終わるのを待つ。
+fn listen_old(version: &str) {
+    let name = ipc::pipe_name_of(version);
+    let first = loop {
+        if let Some(h) = ipc::create_server(&name, true) {
+            break h;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    };
+    shared::log(&format!("host: {version} のDLLにも答える"));
+    let maki = crate::makiremote::pipe_of(&name);
+    std::thread::spawn(move || crate::makiremote::host_listen(maki));
+    listen(name, first);
 }
 
 fn listen(name: String, first: windows::Win32::Foundation::HANDLE) {
@@ -190,10 +209,17 @@ fn refine_step<J, T: Clone>(run: &mut Option<RefineRun<J, T>>, generation: u64) 
     }
 }
 
-#[derive(Default)]
 struct Conn {
+    /// このつなぎで話す版 (HELLOで決める)
+    proto: u32,
     comp: Composer,
     refine: Option<RefineRun<ZenzJob, Selected>>,
+}
+
+impl Default for Conn {
+    fn default() -> Conn {
+        Conn { proto: wire::PROTO, comp: Composer::default(), refine: None }
+    }
 }
 
 impl Conn {
@@ -243,7 +269,9 @@ fn handle(conn: &mut Conn, msg: &[u8]) -> Option<Vec<u8>> {
         conn.cancel_refine();
     }
     if kind == req::HELLO {
-        w.u32(wire::PROTO);
+        conn.proto = wire::agree(r.u32()?);
+        shared::log(&format!("host: connected proto={}", conn.proto));
+        w.u32(conn.proto);
         return Some(w.0);
     }
     crate::settings::refresh_now();
@@ -252,8 +280,10 @@ fn handle(conn: &mut Conn, msg: &[u8]) -> Option<Vec<u8>> {
         req::KEY => {
             let (key, m, left, right) = (r.key()?, r.mods()?, r.str()?, r.str()?);
             let cfg = shared::config();
-            let use_zenz = key_needs_zenz(&conn.comp, key, m);
-            let zenz_defer = cfg.zenz && cfg.live;
+            // 前の版のDLLはREFINEを頼まないので、前の版と同じく打鍵の中で選ばせる
+            let can_refine = conn.proto >= 7;
+            let use_zenz = if can_refine { key_needs_zenz(&conn.comp, key, m) } else { cfg.zenz };
+            let zenz_defer = can_refine && cfg.zenz && cfg.live;
             let ret = with_svc(&mut conn.comp, &left, &right, use_zenz, zenz_defer, |c, svc| c.key(key, m, svc));
             if conn.comp.take_refine_wanted() {
                 refine = 1;
@@ -298,7 +328,7 @@ fn handle(conn: &mut Conn, msg: &[u8]) -> Option<Vec<u8>> {
         refine,
         view: conn.comp.view(&cfg),
     };
-    st.write(&mut w);
+    st.write(&mut w, conn.proto);
     Some(w.0)
 }
 

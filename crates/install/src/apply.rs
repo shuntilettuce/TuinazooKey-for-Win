@@ -55,6 +55,7 @@ pub fn apply(m: &Manifest, current: &Path, p: &Progress) -> Result<(), String> {
     let setup = target.join("tuinazookey-setup.exe");
     crate::write_uninstall(&m.version, &setup);
     crate::cleanup_versions(&m.version);
+    crate::switch_host(&target);
     p.set(m.zip_size, m.zip_size);
     Ok(())
 }

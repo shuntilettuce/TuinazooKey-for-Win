@@ -469,6 +469,41 @@ fn cleanup_versions_in(app: &Path, keep: &str, registered: &[PathBuf]) {
     }
 }
 
+/// 変換プロセスを、いま入れた版 (dir) に入れ替える。
+/// 前の版のものを先に止めると、開いたままのアプリがすぐ前の版のものを起こす。新しい版を先に起動しておけば、
+/// 前の版が終わった時に前の版のパイプの名前も引き継ぐので、変換プロセスは1つで済む。
+pub fn switch_host(dir: &Path) {
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const DETACHED_PROCESS: u32 = 0x0000_0008;
+    const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
+    // 呼んだ側が子プロセスの終わりまで待つことがあるので、できればジョブから外して起動する
+    let start = || [DETACHED_PROCESS | CREATE_BREAKAWAY_FROM_JOB, DETACHED_PROCESS].into_iter().find_map(|flags| {
+        Command::new(dir.join("tuinazookey-host.exe"))
+            // 版のフォルダをつかんだままにしない
+            .current_dir(app_dir())
+            .creation_flags(flags)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .ok()
+    });
+    let Some(mut new) = start() else { return };
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let _ = Command::new("taskkill")
+        .args(["/F", "/IM", "tuinazookey-host.exe", "/FI", &format!("PID ne {}", new.id())])
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    // 同じ版の古いものが動いていると、新しいものは何もせずに終わっている
+    if !matches!(new.try_wait(), Ok(None)) {
+        let _ = start();
+    }
+}
+
 /// Windowsの登録が指すフォルダを、いまの版の中身にそろえる。変換プロセスが起動した後に呼ぶ。直したフォルダの名前を返す。
 /// 0.2.4までの更新プログラムは登録を見ずに古い版を消すので、そこから更新した人は、ここで直さないと
 /// Windowsの「設定」などが前の版で動くか、入力できなくなる。

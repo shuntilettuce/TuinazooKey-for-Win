@@ -21,7 +21,11 @@ const WM_CMD: u32 = WM_APP + 0x31;
 const WM_ACTION: u32 = WM_APP + 0x32;
 
 fn pipe() -> String {
-    format!("{}-maki", ipc::pipe_name())
+    pipe_of(&ipc::pipe_name())
+}
+
+pub fn pipe_of(name: &str) -> String {
+    format!("{name}-maki")
 }
 
 // ------------------------------------------------------------------ 様子 (本体から返る)
@@ -108,15 +112,10 @@ thread_local! {
 
 fn connect() -> Option<Client> {
     let name = pipe();
-    if let Some(c) = Client::connect(&name) {
-        return Some(c);
-    }
-    if crate::ipc::spawn_host() {
-        crate::ipc::wait_pipe(&name, 1500);
-    } else {
+    ipc::connect_or_spawn(&name).or_else(|| {
         crate::ipc::wait_pipe(&name, 300);
-    }
-    Client::connect(&name)
+        Client::connect(&name)
+    })
 }
 
 /// このスレッドの、知らせを受ける窓 (メッセージだけの窓)。
@@ -233,8 +232,10 @@ pub fn hide_others() {
         for name in ipc::other_versions("-maki") {
             // 送り主の番号を空にして、相手のボタンの送り先を変えない
             // 「消す」だけだと利用者が閉じた扱いになり、次の1語で出ない。空の文を送って解く
+            // 前の版の名前のパイプは、この本体が持っていることもある (自分には送らない)
+            let Some(c) = Client::connect(&name).filter(|c| c.server_pid() != std::process::id()) else { continue };
             for cmd in ["hide", "monitor"] {
-                let ok = Client::connect(&name).and_then(|c| c.call(format!("{cmd}{SEP}{SEP}{SEP}0").as_bytes(), 500)).is_some();
+                let ok = c.call(format!("{cmd}{SEP}{SEP}{SEP}0").as_bytes(), 500).is_some();
                 crate::diag(&format!("maki other {cmd} ok={ok}"));
             }
         }
@@ -320,7 +321,7 @@ pub fn host_init() {
     std::thread::spawn(move || host_listen(name));
 }
 
-fn host_listen(name: String) {
+pub fn host_listen(name: String) {
     loop {
         let Some(h) = ipc::create_server(&name, false) else {
             std::thread::sleep(std::time::Duration::from_millis(200));

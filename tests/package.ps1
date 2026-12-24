@@ -59,10 +59,17 @@ if (-not $App) {
 
 $g = '{B3B0E2B4-6C2A-4B2E-9C6E-2B0F2E4D7A11}'
 $installed = $false
+# setupは変換プロセスを起動して終わる。Start-Processの-Waitは子の終わりまで待つので使わない
+function Setup($Arguments) {
+    $p = Start-Process "$Package\tuinazookey-setup.exe" -ArgumentList $Arguments -PassThru
+    $null = $p.Handle
+    $p.WaitForExit()
+    $p
+}
 if (-not $App) {
     # ---- 入れる
     $t = Get-Date
-    $p = Start-Process "$Package\tuinazookey-setup.exe" -ArgumentList '--quiet' -Wait -PassThru
+    $p = Setup '--quiet'
     Say "setup: 終了コード $($p.ExitCode) / $([int]((Get-Date) - $t).TotalSeconds)秒"
     Get-Content ("$tmp\tuinazookey-setup.log") -Encoding utf8 -ErrorAction SilentlyContinue | ForEach-Object { Say "  $_" }
     Check 'setupが終わる' ($p.ExitCode -eq 0)
@@ -166,9 +173,9 @@ foreach ($r in $res | Sort-Object Name) {
 
 if ($installed) {
     # ---- 上から入れ直す (本体が動いている時の更新と同じ形)、その後に削除
-    $p = Start-Process "$Package\tuinazookey-setup.exe" -ArgumentList '--quiet' -Wait -PassThru
+    $p = Setup '--quiet'
     Check '上から入れ直せる' ($p.ExitCode -eq 0)
-    $p = Start-Process "$Package\tuinazookey-setup.exe" -ArgumentList '--uninstall --quiet' -Wait -PassThru
+    $p = Setup '--uninstall --quiet'
     Check '削除が終わる' ($p.ExitCode -eq 0)
     Check '削除の後に利用者の登録が残らない' (-not (Test-Path "HKCU:\SOFTWARE\Classes\CLSID\$g"))
 }
