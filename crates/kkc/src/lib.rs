@@ -226,6 +226,8 @@ pub struct Engine {
     // user_add で足した語 (読み -> 表記)。zenz をユーザー辞書の語に当てないための判定に使う
     user_words: HashMap<String, Vec<String>>,
     user_max_len: usize,
+    // 直前の変換の読みに、置き換えた字 (`reading16`) があるか
+    hidden: bool,
 }
 
 unsafe impl Send for Engine {}
@@ -233,6 +235,32 @@ unsafe impl Send for Engine {}
 pub fn utf16(s: &str) -> Vec<u16> {
     s.encode_utf16().collect()
 }
+
+/// 読みを渡す形にする。結合文字の濁点・半濁点が付いた字 (あ゙・か゚) は、2字とも辞書に無い字に置き換える。
+/// そのまま渡すと、付いている字だけが変換されて「子゚」「カ゚」になる。長さは変わらないので、切れ目の位置はそのまま使える。
+fn reading16(s: &str) -> (Vec<u16>, bool) {
+    let mut w = utf16(s);
+    let mut hidden = false;
+    for i in 1..w.len() {
+        if matches!(w[i], 0x3099 | 0x309a) && matches!(w[i - 1], 0x3041..=0x3096 | 0x309d..=0x30ff) {
+            for u in &mut w[i - 1..=i] {
+                *u = HIDE + (*u & 0xff);
+            }
+            hidden = true;
+        }
+    }
+    (w, hidden)
+}
+
+/// `reading16` で置き換えた字を元に戻す。
+fn show16(w: &mut [u16]) {
+    for u in w.iter_mut().filter(|u| (HIDE..HIDE + 0x100).contains(u)) {
+        *u = 0x3000 + (*u & 0xff);
+    }
+}
+
+/// 置き換えに使う、私用領域の字の始まり (外字はもっと前の番号を使う)。
+const HIDE: u16 = 0xf300;
 
 fn split0(buf: &[u16], n: usize) -> Vec<String> {
     buf.split(|&u| u == 0).take(n).map(String::from_utf16_lossy).collect()
@@ -264,7 +292,7 @@ impl Engine {
         if e.is_null() {
             return Err("エンジンを開けない (辞書かモデルの形式が違う)".into());
         }
-        let mut eng = Engine { e, _lex: lexm, _model: modelm, _idx: idx, right_ctx: false, user_words: HashMap::new(), user_max_len: 0 };
+        let mut eng = Engine { e, _lex: lexm, _model: modelm, _idx: idx, right_ctx: false, user_words: HashMap::new(), user_max_len: 0, hidden: false };
         unsafe {
             // 索引が無かった・古かった時は書き直す (次に開くアプリから速くなる)
             if let Some(p) = index_cache {
@@ -311,6 +339,9 @@ impl Engine {
         if n <= 0 {
             return Vec::new();
         }
+        if self.hidden {
+            show16(&mut out);
+        }
         let texts = split0(&out, n as usize);
         texts.into_iter().zip(kinds).map(|(t, k)| (Suggest::from(k), t)).collect()
     }
@@ -343,7 +374,7 @@ impl Engine {
 
     /// 読み・表記の語が辞書にあるか。
     pub fn has_word(&mut self, reading: &str, surface: &str) -> bool {
-        let (r, s) = (utf16(reading), utf16(surface));
+        let (r, s) = (reading16(reading).0, utf16(surface));
         if r.is_empty() || s.is_empty() {
             return false;
         }
@@ -388,10 +419,17 @@ impl Engine {
     /// 変換。ctx = 左の文脈、kana = 読み。上位max個の表記。
     pub fn convert(&mut self, ctx: &str, kana: &str, max: usize) -> Vec<String> {
         let c = utf16(ctx);
-        let k = utf16(kana);
+        let (k, hidden) = reading16(kana);
+        self.hidden = hidden;
         if k.is_empty() {
             return Vec::new();
         }
+        let split0 = |out: &mut [u16], n: usize| {
+            if hidden {
+                show16(out);
+            }
+            split0(out, n)
+        };
         let mut cap = 4096usize.max(k.len() * max * 4);
         for _ in 0..3 {
             let mut out = vec![0u16; cap];
@@ -427,9 +465,9 @@ impl Engine {
                         cap as c_int,
                     )
                 };
-                return if n > 0 { split0(&out, n as usize) } else { Vec::new() };
+                return if n > 0 { split0(&mut out, n as usize) } else { Vec::new() };
             }
-            return if n > 0 { split0(&out, n as usize) } else { Vec::new() };
+            return if n > 0 { split0(&mut out, n as usize) } else { Vec::new() };
         }
         Vec::new()
     }
@@ -474,6 +512,9 @@ impl Engine {
                 tcap as c_int,
             )
         };
+        if self.hidden {
+            show16(&mut text);
+        }
         let mut lids = vec![0i32; wcap];
         let mut rids = vec![0i32; wcap];
         unsafe { kkc_last_paths_pos(self.e, pmax as c_int, lids.as_mut_ptr(), rids.as_mut_ptr(), wcap as c_int) };
@@ -539,7 +580,7 @@ impl Engine {
 
     /// 語を足す。品詞とコストは辞書にある代表語 (like_r, like_s) から写す。足せたらtrue。
     pub fn user_add(&mut self, reading: &str, surface: &str, like_r: &str, like_s: &str, bonus: i32, whole_only: bool) -> bool {
-        let r = utf16(reading);
+        let r = reading16(reading).0;
         let s = utf16(surface);
         let tr = utf16(like_r);
         let ts = utf16(like_s);
@@ -679,6 +720,33 @@ mod tests {
                 });
             }
         });
+    }
+
+    /// 濁点・半濁点を付けた字は、そのままの字で出る。切れ目の長さも合う。
+    #[test]
+    fn keeps_combining_marks() {
+        let mut e = open();
+        for (kana, want) in [
+            ("こ\u{309a}", "こ\u{309a}"),
+            ("あ\u{3099}", "あ\u{3099}"),
+            ("きょうはか\u{309a}きく", "か\u{309a}"),
+            ("ん\u{3099}あ\u{3099}あ\u{3099}", "ん\u{3099}あ\u{3099}あ\u{3099}"),
+        ] {
+            for s in e.convert("", kana, 8) {
+                assert!(s.contains(want), "{kana}: {s}");
+            }
+            let c = e.convert("", kana, 8);
+            let segs = e.last_segments();
+            assert_eq!(segs.last().unwrap().reading_end, utf16(kana).len());
+            assert_eq!(segs.iter().map(|s| s.surface_len).sum::<usize>(), utf16(&c[0]).len());
+            for p in e.last_paths(8) {
+                let s: Vec<u16> = p.words.iter().flat_map(|w| w.1.clone()).collect();
+                assert!(String::from_utf16_lossy(&s).contains(want));
+            }
+        }
+        assert!(e.user_add("こ\u{309a}ん", "語", "はしら", "柱", 2000, false));
+        assert!(e.convert("", "こ\u{309a}ん", 8).iter().any(|s| s == "語"));
+        assert_eq!(e.convert("", "きょうは", 1), ["今日は"]);
     }
 
     #[test]
