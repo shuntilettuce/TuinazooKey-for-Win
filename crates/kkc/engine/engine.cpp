@@ -425,8 +425,7 @@ std::vector<Piece> PIECES;
 std::vector<Sok> SOKUON;
 const char32_t* KANJI = U"〇一二三四五六七八九";
 
-void init_numbers() {
-    if (!PIECES.empty()) return;
+void build_numbers() {
     std::vector<Piece> p = {
         {U"いち", 'd', 1}, {U"に", 'd', 2}, {U"さん", 'd', 3}, {U"よん", 'd', 4}, {U"し", 'd', 4}, {U"ご", 'd', 5},
         {U"ろく", 'd', 6}, {U"なな", 'd', 7}, {U"しち", 'd', 7}, {U"はち", 'd', 8}, {U"きゅう", 'd', 9}, {U"く", 'd', 9},
@@ -437,6 +436,11 @@ void init_numbers() {
     PIECES = p;
     SOKUON = {{U"いっ", 1, 1}, {U"ろっ", 6, 1}, {U"はっ", 8, 1}, {U"じゅっ", 10, 10}, {U"じっ", 10, 10},
               {U"ひゃっ", 100, 100}, {U"せっ", 1000, 1000}};
+}
+// 同じプロセスで同時に開かれても、表は 1 回だけ作る (空かどうかで見ると、作りかけを読んで落ちる。2026-12-24)
+void init_numbers() {
+    static std::once_flag once;
+    std::call_once(once, build_numbers);
 }
 
 inline bool starts_with(const ustr& s, size_t i, const ustr& k) { return i + k.size() <= s.size() && s.compare(i, k.size(), k) == 0; }
@@ -774,8 +778,7 @@ std::unordered_map<char32_t, std::string> K2R;          // かな 1 字 -> ロ�
 std::unordered_map<ustr, std::string> K2R2;             // かな 2 字 (きゃ) -> ローマ字
 const char* ROWS[3] = {"qwertyuiop", "asdfghjkl", "zxcvbnm"};
 
-void init() {
-    if (!R2K.empty()) return;
+void build() {
     const char* V = "aiueo";
     const std::pair<const char32_t*, const char*> rows[] = {
         {U"あいうえお", ""}, {U"かきくけこ", "k"}, {U"さしすせそ", "s"}, {U"たちつてと", "t"}, {U"なにぬねの", "n"},
@@ -819,6 +822,10 @@ void init() {
         R2K[x.first] = x.second;
         if (ustr(x.second).size() == 2 && !K2R2.count(x.second)) K2R2[x.second] = x.first;   // つぉ -> tso (tsuxo でなく)
     }
+}
+void init() {   // init_numbers と同じ理由で 1 回だけ
+    static std::once_flag once;
+    std::call_once(once, build);
 }
 
 bool is_vowel(char c) { return c == 'a' || c == 'i' || c == 'u' || c == 'e' || c == 'o'; }

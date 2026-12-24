@@ -244,6 +244,10 @@ impl Engine {
         let lexm = Mapped::open(lex).map_err(|e| format!("辞書を開けない: {e}"))?;
         let modelm = Mapped::open(model).map_err(|e| format!("モデルを開けない: {e}"))?;
         let idx = index_cache.and_then(|p| Mapped::open(p).ok());
+        Self::from_maps(lexm, modelm, idx, index_cache)
+    }
+
+    fn from_maps(lexm: Mapped, modelm: Mapped, idx: Option<Mapped>, index_cache: Option<&Path>) -> Result<Engine, String> {
         let e = unsafe {
             match &idx {
                 Some(i) => kkc_open_index(
@@ -653,6 +657,28 @@ mod tests {
             eprintln!("{m}: {:?} {:?}", c.first(), t.elapsed());
             assert_eq!(c[0], "今日はいい天気です", "{m}");
         }
+    }
+
+    /// 同じプロセスで同時に開いても壊れない (エンジンの共有の表は、最初に使った時に作られる)。
+    /// ファイルは先に開いておき、初期化と最初の変換が重なるようにする。
+    #[test]
+    fn opens_from_many_threads() {
+        const N: usize = 6;
+        let a = assets();
+        let go = std::sync::Barrier::new(N);
+        std::thread::scope(|s| {
+            for _ in 0..N {
+                s.spawn(|| {
+                    let maps = (Mapped::open(&a.join("kkc_lex_clean.bin")).unwrap(), Mapped::open(&a.join("shuntelligence-open-XS6.bin")).unwrap());
+                    let idx = Mapped::open(&std::env::temp_dir().join("tzk_test_lex.idx")).ok();
+                    go.wait();
+                    let mut e = Engine::from_maps(maps.0, maps.1, idx, None).unwrap();
+                    go.wait();
+                    e.set_typo(true, 0.0);
+                    assert!(!e.convert("", "ひゃくえんとkyou", 5).is_empty());
+                });
+            }
+        });
     }
 
     #[test]
