@@ -386,6 +386,10 @@ impl TextService {
             if ctrl && shift && vk == b'5' as u32 && self.is_open() {
                 return if repeat { Action::Eat } else { Action::Cmd("続きを書く") };
             }
+            // 打っている途中のCtrl+Alt+Shift+Space: 文の途中に半角の空白を入れる (Altが無ければ全角)
+            if ctrl && shift && vkk == VK_SPACE && self.is_open() && !self.st.borrow().composer.is_empty() {
+                return if repeat { Action::Eat } else { Action::Compose(Key::Char(' '), Mods { shift, ctrl }) };
+            }
             // Mac版の「Optionキーで直接全角英数を入力」に当たる: Alt+キーで全角英数を確定
             if !ctrl && self.is_open() && crate::settings::bool_of("alt_fullwidth", false) {
                 if let Some(c) = char_of(vk, lp).filter(|c| c.is_ascii_graphic()) {
@@ -513,7 +517,7 @@ impl TextService {
             VK_NEXT => Some(Key::PageDown),
             VK_DELETE => Some(Key::Delete),
             VK_F6 | VK_F7 | VK_F8 | VK_F9 | VK_F10 => Some(Key::F((vk - VK_F1.0 as u32 + 1) as u8)),
-            VK_CONVERT if !empty => Some(Key::Space),
+            VK_CONVERT if !empty && !(ctrl && shift) => Some(Key::Space),
             _ => None,
         };
         if empty {

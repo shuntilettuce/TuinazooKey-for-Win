@@ -433,6 +433,8 @@ pub fn config() -> Config {
     c.show_english = bool_of("show_english", false);
     c.show_synonyms = bool_of("show_synonyms", false);
     c.group_cands = bool_of("group_cands", false);
+    c.voicing = bool_of("voicing", true);
+    c.voicing_all = bool_of("voicing_all", true);
     c.space2 = c.punct_commit && bool_of("space2", false);
     c.zenz = zenz_selected();
     c.zenz_limit = int_of("zenz_limit", 5).clamp(1, 10) as usize;

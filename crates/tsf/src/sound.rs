@@ -1,6 +1,6 @@
 //! 巻物・パネル・ポモドーロの音。Mac版は音のファイルを持たず、その場で波形を作ってWAVにして鳴らす。
 //! 波形の作り方はMac版のプログラム (x86-64の部分) を逆アセンブルして読み、同じ計算をここに写した。
-//! どれも22050 Hz・モノラル・16bit。音量はMac版でNSSoundに渡していた値を波形に掛ける。
+//! どれも22050 Hz・モノラル・16bit。音量はMac版でNSSoundに渡していた値に、設定の音量バーの倍率を掛けて波形に入れる。
 
 use std::sync::OnceLock;
 use windows::core::PCWSTR;
@@ -170,20 +170,35 @@ fn wav(samples: &[f64], volume: f64) -> Vec<u8> {
     w
 }
 
-fn data(c: Cue) -> &'static [u8] {
-    static W: [OnceLock<Vec<u8>>; 8] = [const { OnceLock::new() }; 8];
-    let i = cue_index(c) as usize;
-    let make: fn() -> Vec<u8> = match c {
-        Cue::Unroll => || wav(&unroll(), 0.25),
-        Cue::Rollup => || wav(&rollup(), 0.5),
-        Cue::Poof => || wav(&poof(), 0.3),
-        Cue::Click => || wav(&click(), 1.0),
-        Cue::PomoPing => || wav(&chime(&[(0.0, 659.3, 0.18)]), 1.0),
-        Cue::PomoChange => || wav(&chime(&[(0.0, 1318.5, 0.55), (0.0, 987.8, 0.55)]), 1.0),
-        Cue::PomoComplete => || wav(&chime(&[(0.0, 523.3, 0.35), (0.16, 659.3, 0.35), (0.32, 784.0, 0.6)]), 1.0),
-        Cue::PanelClose => || wav(&panel_close(), 0.5),
-    };
-    W[i].get_or_init(make)
+/// 音の波形 (音量を掛ける前)。
+fn samples(c: Cue) -> &'static [f64] {
+    static W: [OnceLock<Vec<f64>>; 8] = [const { OnceLock::new() }; 8];
+    W[cue_index(c) as usize].get_or_init(|| match c {
+        Cue::Unroll => unroll(),
+        Cue::Rollup => rollup(),
+        Cue::Poof => poof(),
+        Cue::Click => click(),
+        Cue::PomoPing => chime(&[(0.0, 659.3, 0.18)]),
+        Cue::PomoChange => chime(&[(0.0, 1318.5, 0.55), (0.0, 987.8, 0.55)]),
+        Cue::PomoComplete => chime(&[(0.0, 523.3, 0.35), (0.16, 659.3, 0.35), (0.32, 784.0, 0.6)]),
+        Cue::PanelClose => panel_close(),
+    })
+}
+
+/// Mac版の元の音量。
+fn base(c: Cue) -> f64 {
+    match c {
+        Cue::Unroll => 0.25,
+        Cue::Rollup | Cue::PanelClose => 0.5,
+        Cue::Poof => 0.3,
+        Cue::Click => 1.0,
+        Cue::PomoPing | Cue::PomoChange | Cue::PomoComplete => 0.9,
+    }
+}
+
+/// 音量バーの値 (0〜100、真ん中の50が元の音量) を掛けた音量。1.0より大きくはしない。
+fn gain(c: Cue, bar: u32) -> f64 {
+    (base(c) * bar.min(100) as f64 / 50.0).min(1.0)
 }
 
 fn cue_index(c: Cue) -> u8 {
@@ -199,48 +214,40 @@ fn cue_index(c: Cue) -> u8 {
     }
 }
 
-/// 標本 (16bit) をvol% に小さくしたWAV。
-fn scaled(c: Cue, vol: u32) -> Vec<u8> {
-    let mut w = data(c).to_vec();
-    let start = w.windows(4).take(200).position(|x| x == b"data").map(|i| i + 8).unwrap_or(44);
-    let mut i = start;
-    while i + 1 < w.len() {
-        let s = i16::from_le_bytes([w[i], w[i + 1]]) as i32;
-        let v = (s * vol as i32 / 100).clamp(i16::MIN as i32, i16::MAX as i32) as i16;
-        w[i..i + 2].copy_from_slice(&v.to_le_bytes());
-        i += 2;
-    }
-    w
-}
-
-/// 大きさごとのWAVを1度だけ作って残す (PlaySoundは鳴っている間バッファを読むため、捨てない)。
-fn scaled_static(c: Cue, vol: u32) -> &'static [u8] {
+/// 音量ごとのWAVを1度だけ作って残す (PlaySoundは鳴っている間バッファを読むため、捨てない)。
+fn data(c: Cue, bar: u32) -> &'static [u8] {
     use std::collections::HashMap;
     use std::sync::Mutex;
     static M: Mutex<Option<HashMap<(u8, u32), &'static [u8]>>> = Mutex::new(None);
-    let key = (cue_index(c), vol);
     let mut g = M.lock().unwrap_or_else(|p| p.into_inner());
-    let m = g.get_or_insert_with(HashMap::new);
-    if let Some(d) = m.get(&key) {
-        return d;
+    g.get_or_insert_with(HashMap::new).entry((cue_index(c), bar)).or_insert_with(|| Box::leak(wav(samples(c), gain(c, bar)).into_boxed_slice()))
+}
+
+/// 音量バーの設定の名前。巻物とポモドーロで分かれる (本家2.873)。
+fn volume_key(c: Cue) -> &'static str {
+    match c {
+        Cue::PomoPing | Cue::PomoChange | Cue::PomoComplete => "pomo_volume",
+        _ => "maki_volume",
     }
-    let d: &'static [u8] = Box::leak(scaled(c, vol).into_boxed_slice());
-    m.insert(key, d);
-    d
+}
+
+/// 音量バーの値。まだ動かしていない時は、0.2.5までの設定 (`sound_volume`。100が元の音量) から同じ大きさになる値を出す。
+pub fn volume(key: &str) -> i64 {
+    use crate::settings::int_of;
+    int_of(key, int_of("sound_volume", 100).clamp(0, 100) / 2).clamp(0, 100)
 }
 
 /// 鳴らす (待たない)。前の音が鳴っていれば止めて鳴らす。試験の間は鳴らさない。
-/// 大きさは設定の `sound_volume` (0〜100)。0は無音、100が元の大きさ。
 pub fn play(c: Cue) {
+    let bar = volume(volume_key(c)) as u32;
     if crate::ui::test_mode() {
-        crate::diag(&format!("sound {c:?}"));
+        crate::diag(&format!("sound {c:?} {bar}"));
         return;
     }
-    let vol = crate::settings::int_of("sound_volume", 100).clamp(0, 100) as u32;
-    if vol == 0 {
+    if bar == 0 {
         return;
     }
-    let d: &'static [u8] = if vol >= 100 { data(c) } else { scaled_static(c, vol) };
+    let d = data(c, bar);
     unsafe {
         let _ = PlaySoundW(PCWSTR(d.as_ptr() as *const u16), None, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
     }
@@ -257,7 +264,7 @@ mod tests {
         assert_eq!(poof().len(), 4851);
         assert_eq!(click().len(), 2425);
         for c in [Cue::Unroll, Cue::Rollup, Cue::Poof, Cue::Click, Cue::PanelClose, Cue::PomoPing, Cue::PomoChange, Cue::PomoComplete] {
-            let w = data(c);
+            let w = data(c, 50);
             assert_eq!(&w[..4], b"RIFF");
             // 無音ではない
             assert!(w[44..].chunks(2).any(|s| i16::from_le_bytes([s[0], s[1]]).unsigned_abs() > 1000), "{c:?}");
@@ -269,16 +276,19 @@ mod tests {
     }
 
     #[test]
-    fn scaled_volume() {
-        let d = data(Cue::Click);
-        let s = scaled(Cue::Click, 50);
-        assert_eq!(d.len(), s.len());
-        let at = 44 + 2 * 100;
-        let a = i16::from_le_bytes([d[at], d[at + 1]]) as i32;
-        let b = i16::from_le_bytes([s[at], s[at + 1]]) as i32;
-        assert!((b - a / 2).abs() <= 1, "{a} {b}");
-        // 0% は全部0
-        let z = scaled(Cue::Click, 0);
-        assert!(z[44..].chunks(2).all(|x| x[0] == 0 && x[1] == 0));
+    fn volume_bar() {
+        let at = |c: Cue, bar: u32| {
+            let w = data(c, bar);
+            w[44..].chunks(2).map(|s| i16::from_le_bytes([s[0], s[1]]).unsigned_abs()).max().unwrap() as f64
+        };
+        // 真ん中が元の音量、右端が2倍、左端が無音
+        let mid = at(Cue::Unroll, 50);
+        assert!((at(Cue::Unroll, 100) - mid * 2.0).abs() <= 2.0);
+        assert!((at(Cue::Unroll, 25) - mid / 2.0).abs() <= 1.0);
+        assert_eq!(at(Cue::Unroll, 0), 0.0);
+        // 元の音量が大きい音は、1.0で止まる
+        assert_eq!(gain(Cue::Click, 100), 1.0);
+        assert_eq!(gain(Cue::PomoPing, 50), 0.9);
+        assert_eq!(gain(Cue::PomoPing, 100), 1.0);
     }
 }

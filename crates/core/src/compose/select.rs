@@ -73,6 +73,8 @@ pub(super) enum Op {
     Row(usize),
     Home,
     End,
+    /// 打ちかけの文の途中に空白を入れる (確定しない)
+    Insert(char),
     Other,
 }
 
@@ -82,6 +84,8 @@ pub(super) fn op(key: Key, m: Mods, cfg: &Config) -> Op {
             Key::Up if m.shift => Op::Rank(1),
             Key::Down if m.shift => Op::Rank(-1),
             Key::Backspace | Key::Delete => Op::Forget,
+            Key::Space if m.shift => Op::Insert('\u{3000}'),
+            Key::Char(' ') if m.shift => Op::Insert(' '),
             Key::Char(c) if !m.shift || !c.is_ascii_alphabetic() => match c.to_ascii_lowercase() {
                 'h' => Op::Backspace,
                 'd' => Op::Delete,
@@ -167,8 +171,10 @@ pub(super) struct Conv {
     /// 区切りの位置 (動かした時・←で戻った時・打っている途中のカーソル)。無ければ読みの終わり
     cursor: Option<usize>,
     pub list: List,
-    /// 一覧の上に出した文字種の形の数
+    /// 一覧の上に出した、歴史的仮名遣いと文字種の形の数
     raised: usize,
+    /// 文字種の形より先に出す歴史的仮名遣い
+    old: &'static [&'static str],
     /// 選んでいる候補の表記・読みの字数・注釈 (見出しやフォルダの行に乗った時は前のまま)
     pub text: String,
     pub used: usize,
@@ -202,7 +208,7 @@ impl Conv {
 
     /// 選んでいる文字種の形の番号 (下から数える)。形の行でなければ0
     fn form(&self) -> usize {
-        self.raised.saturating_sub(self.list.sel)
+        self.raised.saturating_sub(self.list.sel + self.old.len())
     }
 
     /// clauses の切れ目が used に合えば、その後ろの文節の番号。
@@ -221,13 +227,21 @@ impl Conv {
     }
 
     /// 一覧の先頭の側に、文字種の形を k 番目 (下から数える) まで出して選ぶ。
+    fn raise_form(&mut self, k: usize, units: &[Uc]) {
+        self.raise_to(self.old.len() + k, units);
+    }
+
+    /// 一覧の先頭の側に、歴史的仮名遣いと文字種の形を合わせて k 行目 (下から数える) まで出して選ぶ。
     fn raise_to(&mut self, k: usize, units: &[Uc]) {
-        let k = k.clamp(1, FORMS);
+        let k = k.clamp(1, self.old.len() + FORMS);
         let kana = self.used.min(units.len());
         let roman = self.cursor.unwrap_or(self.n).min(units.len());
         while self.raised < k {
             self.raised += 1;
-            let c = form_cand(self.raised, &units[..kana], &units[..roman]);
+            let c = match self.old.get(self.raised - 1) {
+                Some(s) => Cand::with(*s, "歴史的仮名遣い").used(self.n),
+                None => form_cand(self.raised - self.old.len(), &units[..kana], &units[..roman]),
+            };
             self.list.items.insert(0, c);
         }
         self.list.sel = self.raised - k;
@@ -282,6 +296,18 @@ fn form_cand(k: usize, kana: &[Uc], roman: &[Uc]) -> Cand {
     Cand::with(t, note).used(used)
 }
 
+/// 歴史的仮名遣いの候補 (本家2.873と同じ)。1番目の候補から↑を押すと、文字種の形より先に出る。下から数えた順に並べる。
+fn old_kana(units: &[Uc]) -> &'static [&'static str] {
+    let r: String = units.iter().map(|u| u.ch).collect();
+    match r.as_str() {
+        "うぃ" | "うい" => &["ゐ", "ヰ"],
+        "うぇ" | "うえ" => &["ゑ", "ヱ"],
+        "ゐ" => &["ヰ"],
+        "ゑ" => &["ヱ"],
+        _ => &[],
+    }
+}
+
 /// 日付・顔文字などの後ろに並べる、文字種の形の全部。
 pub(super) fn forms(units: &[Uc]) -> Vec<Cand> {
     (1..=FORMS).rev().map(|k| form_cand(k, units, units)).collect()
@@ -326,6 +352,51 @@ impl Composer {
         out
     }
 
+    /// カーソルが文の終わりか、終わりの「。」の前にあるか (「。」の後ろの閉じ括弧は数えない。本家2.873と同じ)。
+    pub(super) fn at_sentence_end(&self) -> bool {
+        let units = self.units();
+        let at = match &self.conv {
+            Some(c) => c.cursor.unwrap_or(c.n),
+            None => self.head.units.len(),
+        };
+        let rest: String = units.iter().skip(at).map(|u| u.ch).collect();
+        rest.is_empty() || rest.strip_prefix(['。', '．', '.']).is_some_and(|r| r.chars().all(|c| "」』）)】〕〉》".contains(c)))
+    }
+
+    /// 未確定の文に、かなでない表記 (再変換した文の漢字など) が入っているか。
+    pub(super) fn has_surface(&self) -> bool {
+        self.units().iter().any(|u| u.keys.is_empty() && matches!(u.ch, '\u{3400}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '々'))
+    }
+
+    /// 見えている表記のまま直す状態にする。after_chosen なら、選んでいる文節の後ろにカーソルを置く。
+    /// 違えば、一覧を開く前のカーソルの所に置く。
+    pub(super) fn edit_shown(&mut self, after_chosen: bool) {
+        let fixed = self.fixed_text();
+        let (text, at) = match self.conv.take() {
+            Some(c) => {
+                let text = format!("{fixed}{}{}", c.text, c.rest_text());
+                let n = text.chars().count();
+                let tail: String = self.units().iter().skip(c.cursor.unwrap_or(c.n)).map(|u| u.ch).collect();
+                let at = if after_chosen {
+                    fixed.chars().count() + c.text.chars().count()
+                } else if text.ends_with(&tail) {
+                    n - tail.chars().count()
+                } else {
+                    n
+                };
+                (text, at)
+            }
+            None => {
+                let text = fixed + &self.body_text();
+                let n = text.chars().count();
+                (text, n)
+            }
+        };
+        self.fixed.clear();
+        self.preview = None;
+        self.put_units(text.chars().map(|ch| Uc { ch, keys: String::new() }).collect(), Some(at));
+    }
+
     /// 読みを入れ直す。cursor より後ろはカーソルの後ろに置く。
     pub(super) fn put_units(&mut self, v: Vec<Uc>, cursor: Option<usize>) {
         let at = cursor.unwrap_or(v.len()).min(v.len());
@@ -346,6 +417,65 @@ impl Composer {
         self.preview = None;
         let u = self.units();
         self.put_units(u, Some(i));
+        self.update_live(svc);
+    }
+
+    /// 結合文字の濁点と、付いている字の間には止まらないようにする。
+    pub(super) fn off_mark(&self, to: usize, back: bool) -> usize {
+        let units = self.units();
+        let mut to = to;
+        while to > 0 && units.get(to).is_some_and(|u| voicing::is_mark(u.ch)) {
+            to = if back { to - 1 } else { to + 1 };
+        }
+        to
+    }
+
+    /// 濁点サイクル: カーソルの前の字の濁点・半濁点を1つ進める。かなでなければ何もせずfalse。
+    pub(super) fn turn_voicing(&mut self, svc: &mut Services) -> bool {
+        if self.reconv.is_some() || (self.conv.is_none() && !self.head.shown_pending().is_empty()) {
+            return false;
+        }
+        let mut units = self.units();
+        let n = units.len();
+        let mut at = match &self.conv {
+            Some(c) => c.cursor.filter(|c| *c < n).unwrap_or(n),
+            None => self.head.units.len().min(n),
+        };
+        // 候補で選んだ直後のヰ・ゝなどは、読みではなくその字に付ける (おどりじ → ゝ → ゞ)
+        if let Some(c) = self.conv.as_ref().filter(|c| !c.predict && at == n && c.used >= n).and_then(|c| voicing::chosen(&c.text)) {
+            let keys = units.iter().map(|u| u.keys.as_str()).collect();
+            units = vec![Uc { ch: c, keys }];
+            at = 1;
+        }
+        let text: Vec<char> = units[..at].iter().map(|u| u.ch).collect();
+        let Some((cut, put)) = voicing::next(&text, svc.cfg.voicing_all) else { return false };
+        // 打ったキーは、かなを打った時のまま残す
+        let mut keys = units[at - cut].keys.clone();
+        let put: Vec<Uc> = put.into_iter().map(|ch| Uc { ch, keys: std::mem::take(&mut keys) }).collect();
+        let to = at - cut + put.len();
+        units.splice(at - cut..at, put);
+        self.conv = None;
+        self.preview = None;
+        self.put_units(units, Some(to));
+        self.update_live(svc);
+        true
+    }
+
+    /// 打ちかけの文のカーソルの所に空白を入れる。候補を選んでいる時は、選んだ文節に決めて、そのすぐ後ろに入れる。
+    pub(super) fn insert_space(&mut self, c: char, svc: &mut Services) {
+        let mut at = 0;
+        if self.is_converting() {
+            self.pick(svc);
+            self.conv = None;
+        } else {
+            self.conv = None;
+            self.preview = None;
+            self.head.freeze_pending(svc.table);
+            at = self.head.units.len();
+        }
+        let mut units = self.units();
+        units.insert(at.min(units.len()), Uc { ch: c, keys: " ".into() });
+        self.put_units(units, Some(at + 1));
         self.update_live(svc);
     }
 
@@ -482,6 +612,7 @@ impl Composer {
         // 見出しとフォルダは飛ばして、普通の候補から始める
         let sel = items.iter().position(|c| c.kind == CandKind::Normal).unwrap_or_else(|| snap_sel(&items, 0));
         let first = items.iter().find(|c| c.kind == CandKind::Normal).cloned().unwrap_or_else(|| Cand::plain("").used(t));
+        let old = old_kana(&self.units());
         self.conv = Some(Conv {
             clauses,
             aligned,
@@ -489,6 +620,7 @@ impl Composer {
             cursor,
             list: List { items, sel, top: 0 },
             raised: 0,
+            old,
             text: first.text,
             used: first.used,
             note: first.note,
@@ -606,7 +738,10 @@ impl Composer {
         } else {
             (conv.used as i32 + d).clamp(1, n as i32) as usize
         };
-        if conv.cursor == Some(to) && conv.used == to {
+        let from = conv.used;
+        let to = self.off_mark(to, d < 0).max(1);
+        let conv = self.conv.as_ref().unwrap();
+        if conv.cursor == Some(to) && from == to {
             return;
         }
         self.conv = None;
@@ -648,7 +783,13 @@ impl Composer {
     }
 
     /// いまの文を確定してから、打った字で新しい入力を始める。
+    /// 「ー」は確定せず、いまの語の続きとして読みに足す (本家2.873と同じ。「'」はAZIKの長音)。
     pub(super) fn commit_then_type(&mut self, c: char, shift: bool, svc: &mut Services) {
+        if matches!(c, 'ー' | '-' | '\'' | '’' | '‘') {
+            self.leave();
+            self.type_char(c, shift, svc);
+            return;
+        }
         if self.conv.is_some() {
             self.finish(svc);
         } else {
@@ -721,7 +862,7 @@ impl Composer {
         self.open(clauses, cursor, cursor.is_none(), false, svc);
         let units = self.units();
         if let Some(conv) = self.conv.as_mut() {
-            conv.raise_to(k, &units);
+            conv.raise_form(k, &units);
         }
         self.settle(svc);
     }
@@ -740,7 +881,7 @@ impl Composer {
         while self.conv.is_some() {
             let units = self.units();
             let conv = self.conv.as_mut().unwrap();
-            conv.raise_to(k, &units);
+            conv.raise_form(k, &units);
             self.settle(svc);
             self.pick(svc);
             if !one {
@@ -785,11 +926,11 @@ impl Composer {
         };
         conv.folder = None;
         // いま選んでいる長さで作り直す (全角英数で全体を選んだ後のひらがなは、全体のひらがな)
-        let raised = conv.raised.max(k);
+        let raised = conv.raised.max(conv.old.len() + k);
         conv.list.items.drain(..conv.raised);
         conv.raised = 0;
         conv.raise_to(raised, &units);
-        conv.raise_to(k, &units);
+        conv.raise_form(k, &units);
     }
 
     /// F9: 選び終えた文節の後ろを全角英数にして確定する。
@@ -877,6 +1018,7 @@ impl Composer {
             note: String::new(),
             list: List { items, sel: at, top: 0 },
             raised: 0,
+            old: &[],
             rests: Vec::new(),
             folder: None,
             dive: Vec::new(),
@@ -1058,11 +1200,11 @@ impl Composer {
                 let back = matches!(o, Op::Space(true) | Op::Prev);
                 let turns = conv.folder.is_some();
                 if back {
-                    // 1番目より上は、文字種の形を1つずつ出す
+                    // 1番目より上は、歴史的仮名遣いと文字種の形を1つずつ出す
                     let above = conv.list.items[..conv.list.sel.min(last + 1)].iter().any(selectable);
                     if above || turns {
                         conv.list.sel = move_sel(&conv.list.items, conv.list.sel, -1);
-                    } else if conv.raised < FORMS && conv.dive.is_empty() {
+                    } else if conv.raised < conv.old.len() + FORMS && conv.dive.is_empty() {
                         let k = conv.raised + 1;
                         conv.raise_to(k, &units);
                     }
@@ -1083,7 +1225,7 @@ impl Composer {
                     conv.list.top = conv.list.top.saturating_sub(page).min(conv.list.sel);
                     conv.list.sel = snap_sel(&conv.list.items, conv.list.sel);
                 } else if conv.folder.is_none() && conv.dive.is_empty() {
-                    conv.raise_to(FORMS, &units);
+                    conv.raise_form(FORMS, &units);
                 } else {
                     conv.list.sel = snap_sel(&conv.list.items, 0);
                 }
@@ -1192,7 +1334,7 @@ impl Composer {
                     self.foot = "学習語ではありません".into();
                 }
             }
-            Op::Tab(_) | Op::Row(_) | Op::Home | Op::End | Op::Other => {}
+            Op::Tab(_) | Op::Row(_) | Op::Home | Op::End | Op::Insert(_) | Op::Other => {}
         }
     }
 

@@ -1,0 +1,10 @@
+# 音量バー: 巻物の音とポモドーロの音を別々に変えられる。離した時に、変えた音量で鳴る
+wait 1200
+set prefs! 9,2,80
+wait 400
+set prefs! scroll 2150
+wait 500
+set prefs! 13,6,0
+wait 400
+set prefs! 13
+wait 500

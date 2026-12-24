@@ -11,7 +11,7 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_ALIASED;
 use windows::Win32::Graphics::DirectWrite::*;
 use windows::Win32::Graphics::Gdi::{ClientToScreen, InvalidateRect};
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_NEXT, VK_PRIOR, VK_SHIFT, VK_TAB, VK_UP};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, ReleaseCapture, SetCapture, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_NEXT, VK_PRIOR, VK_SHIFT, VK_TAB, VK_UP};
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -21,6 +21,9 @@ use crate::ui::{self, rect, rgba, Hits, Pen, Surface};
 // ---- 寸法 (Mac版の画面、1pt = 1px)
 const W: f32 = 600.0;
 const H: f32 = 500.0;
+/// 音量バーの幅と、つまみの半径
+const VOL_W: f32 = 170.0;
+const VOL_KNOB: f32 = 8.0;
 /// 上のタブの帯の高さ (下に1の線)
 const BAR: f32 = 66.0;
 /// 枠の左右の余白、枠の中の字の余白
@@ -57,6 +60,8 @@ enum Ctl {
     /// 入力方式 (ローマ字テーブル・かな入力)
     Table,
     Stepper { key: &'static str, def: i64, min: i64, max: i64, step: i64, unit: &'static str, scale: i64 },
+    /// 音量バー (0〜100、真ん中が元の音量)。離すと、その音量で鳴らす
+    Volume { key: &'static str, cue: crate::sound::Cue },
     /// 右端のボタン
     Button { label: &'static str, id: u32 },
     /// 左に並ぶボタン (名前の字は出さない)
@@ -219,6 +224,8 @@ const TABS: &[Tab] = &[
                     td("「、」でも区切る", "punct_commit_comma", true, "punct_commit"),
                     td("「！」「？」でも区切る", "punct_commit_marks", true, "punct_commit"),
                     td("「‥」「…」でも区切る", "punct_commit_leaders", false, "punct_commit"),
+                    t("かなの直後の「\"」で濁点→半濁点→外すを切り替える（濁点循環。JIS配列はShift+2、US配列はShift+'）", "voicing", true),
+                    td("濁点循環で、通常入力で出る文字も表示する（オフにすると、かの次はか゚になり、がを飛ばす）", "voicing_all", true, "voicing"),
                     t("縦書きのとき、候補ウィンドウを本文の右側に出す", "vertical_cands_right", true),
                     t("ライブ変換で、続きを打っても変換結果がかなに戻らないようにする", "live_stable", true),
                     t("候補の選択色をTuinazooKeyの朱色にする", "cand_accent", true),
@@ -263,7 +270,7 @@ const TABS: &[Tab] = &[
                 icon: '\u{E890}',
                 name: "候補の見せ方",
                 rows: &[
-                    t("変換中、ジャンル辞書の候補を辞書名の見出しつきにまとめ、絵文字・顔文字をフォルダにまとめる", "group_cands", false),
+                    t("変換中、ジャンル辞書の候補を辞書名の見出しつきにまとめ、絵文字・顔文字・罫線をフォルダにまとめる", "group_cands", false),
                     t("候補の意味を辞書で表示する（TuinazooKeyの辞書と連携）", "show_meaning", true),
                     note("変換中に候補を選んで少し止まると、候補ウィンドウの横に意味を表示します。引く辞書は同梱の辞書で、端末の外へは送りません。"),
                     t("意味パネル表示中、→キーでもパネルへ移動する（オフにすると→は文節操作のまま）", "dict_arrow", true),
@@ -287,7 +294,8 @@ const TABS: &[Tab] = &[
                 rows: &[
                     t("巻物モニターを表示する（実験的）", "maki_monitor", true),
                     t("巻物モニター：効果音を鳴らす（広げる音・消える音・ボタンの音・パネルを閉じる音）", "maki_sound", true),
-                    r("音の大きさ（0は無音、100が元の大きさ）", Ctl::Stepper { key: "sound_volume", def: 100, min: 0, max: 100, step: 5, unit: "", scale: 1 }),
+                    r("巻物の音の音量", Ctl::Volume { key: "maki_volume", cue: crate::sound::Cue::Unroll }),
+                    note("バーの真ん中が元の音量です。左端で無音、右へ行くほど大きくなります。バーを離すと試しに音が鳴ります。"),
                     t("巻物モニター：パスワード入力中は隠す", "maki_secure", false),
                     t("巻物を画面の中央に表示する（カーソルの位置によらない）", "maki_center", false),
                     t("巻物モニター：巻物を消さない（自分で消すまで表示し続ける）", "maki_keep", false),
@@ -349,6 +357,8 @@ const TABS: &[Tab] = &[
                     r("長休憩までのセット数", Ctl::Stepper { key: "pomo_sets", def: 4, min: 1, max: 12, step: 1, unit: "セット", scale: 1 }),
                     t("休憩と集中を自動でつなげる（自動継続）", "pomo_auto", false),
                     t("区切りの合図（声・チャイム）を鳴らす", "pomo_sound", true),
+                    r("ポモドーロの音の音量", Ctl::Volume { key: "pomo_volume", cue: crate::sound::Cue::PomoChange }),
+                    note("バーの真ん中が元の音量です。左端で無音、右へ行くほど大きくなります。バーを離すと試しに合図音が鳴ります。"),
                     t("区切りを全画面の告知でも知らせる", "pomo_fullscreen", true),
                     t("開始・区切りの知らせをWindowsの通知にも表示する", "pomo_notify", false),
                     t("巻物モニターにポモドーロを表示する（オフの間は、タイマーが動いている時だけ表示）", "pomo_show", true),
@@ -495,6 +505,8 @@ struct Prefs {
     tab: usize,
     scroll: f32,
     hover: Option<Hit>,
+    /// 動かしている音量バー (見出し, 行, 値)
+    drag: Option<(usize, usize, i32)>,
     hits: Hits<Hit>,
     /// 部品の矩形 (メニューを出す所)
     places: Vec<(Hit, windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F)>,
@@ -550,6 +562,7 @@ fn open() {
             tab: 0,
             scroll: 0.0,
             hover: None,
+            drag: None,
             hits: Hits::default(),
             places: Vec::new(),
             content_h: 0.0,
@@ -790,6 +803,23 @@ fn paint_with(st: &mut Prefs, f: &Fonts, pen: &Pen, vw: f32, vh: f32) {
                     st.hits.add(rect(sx - 2.0, mid - 12.0, sx + 15.0, mid), Hit::Ctl(gsi, ri, 1));
                     st.hits.add(rect(sx - 2.0, mid, sx + 15.0, mid + 12.0), Hit::Ctl(gsi, ri, -1));
                 }
+                Ctl::Volume { key, .. } => {
+                    pen.text(row.label, &f.label, tx, mid - 9.5, rx - tx - VOL_W - 50.0, ink);
+                    let v = st.drag.filter(|d| (d.0, d.1) == (gsi, ri)).map(|d| d.2).unwrap_or_else(|| crate::sound::volume(key) as i32);
+                    let (l, r) = (rx - VOL_W + VOL_KNOB, rx - VOL_KNOB);
+                    let x = l + (r - l) * v as f32 / 100.0;
+                    pen.fill(rect(l - 2.0, mid - 2.0, r + 2.0, mid + 2.0), 2.0, rgba(0x000000, 0.13));
+                    pen.fill(rect(l - 2.0, mid - 2.0, x, mid + 2.0), 2.0, rgba(BLUE, 1.0));
+                    // 真ん中 (元の音量) の印
+                    let c = (l + r) / 2.0;
+                    pen.fill(rect(c - 0.5, mid + 6.0, c + 0.5, mid + 10.0), 0.0, rgba(0x000000, 0.35));
+                    pen.circle(x, mid + 0.5, VOL_KNOB + 0.5, rgba(0x000000, 0.2));
+                    pen.circle(x, mid, VOL_KNOB, rgba(0xffffff, 1.0));
+                    let n = v.to_string();
+                    let (nw, _) = pen.measure(&n, &f.label, 100.0);
+                    pen.text(&n, &f.label, rx - VOL_W - 10.0 - nw, mid - 9.5, 100.0, ink);
+                    st.hits.add(rect(rx - VOL_W, mid - 12.0, rx, mid + 12.0), Hit::Ctl(gsi, ri, 0));
+                }
                 Ctl::Button { label, id } => {
                     pen.text(row.label, &f.label, tx, mid - 9.5, rx - tx - 160.0, ink);
                     let lab = if id == A_CLEAR_LEARN && armed(st) { "もう一度押すと消します" } else { label };
@@ -953,6 +983,23 @@ fn hit_at(x: f32, y: f32) -> Option<Hit> {
     })
 }
 
+/// 音量バーをつかむ (fromが行)、または、つかんでいるバーをxまで動かす。つかんでいなければfalse。
+fn drag_volume(from: Option<(usize, usize)>, x: f32) -> bool {
+    let moved = P.with(|p| {
+        let mut g = p.borrow_mut();
+        let st = g.as_mut()?;
+        let (s, r) = from.or(st.drag.map(|d| (d.0, d.1)))?;
+        let a = st.hits.rect_of(Hit::Ctl(s, r, 0))?;
+        let (l, w) = (a.left + VOL_KNOB, a.right - a.left - VOL_KNOB * 2.0);
+        st.drag = Some((s, r, ((x - l) / w * 100.0).round().clamp(0.0, 100.0) as i32));
+        Some(())
+    });
+    if moved.is_some() {
+        invalidate();
+    }
+    moved.is_some()
+}
+
 fn row_of(gsi: usize, ri: usize) -> Option<Row> {
     let (ti, si) = flat(gsi)?;
     TABS[ti].sections[si].rows.get(ri).copied()
@@ -1044,6 +1091,11 @@ fn act(h: Hit, direct: Option<i32>) {
                 Ctl::Stepper { key, def, min, max, step, .. } => {
                     let v = (int_of(key, def) + step * k as i64).clamp(min, max);
                     set(key, &v.to_string());
+                }
+                Ctl::Volume { key, cue } => {
+                    let Some(v) = direct else { return };
+                    set(key, &v.clamp(0, 100).to_string());
+                    crate::sound::play(cue);
                 }
                 Ctl::Button { id, .. } => action(id),
                 Ctl::Buttons { labels } => {
@@ -1256,7 +1308,7 @@ pub fn test_act(section: usize, row: usize, k: i32) {
     let Some((ti, _)) = flat(section) else { return };
     act(Hit::Tab(ti), None);
     if row != usize::MAX {
-        let direct = row_of(section, row).map(|r| matches!(r.ctl, Ctl::Popup { .. } | Ctl::Preset | Ctl::Table)).unwrap_or(false);
+        let direct = row_of(section, row).map(|r| matches!(r.ctl, Ctl::Popup { .. } | Ctl::Preset | Ctl::Table | Ctl::Volume { .. })).unwrap_or(false);
         act(Hit::Ctl(section, row, if direct { 0 } else { k }), direct.then_some(k));
     }
 }
@@ -1277,8 +1329,29 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
             mm.ptMinTrackSize = POINT { x: (520.0 * dpi) as i32, y: (360.0 * dpi) as i32 };
             LRESULT(0)
         }
+        WM_LBUTTONDOWN => {
+            let (x, y) = ui::mouse_dip(hwnd, lp);
+            if let Some(Hit::Ctl(g, r, _)) = hit_at(x, y) {
+                if matches!(row_of(g, r).map(|r| r.ctl), Some(Ctl::Volume { .. })) {
+                    drag_volume(Some((g, r)), x);
+                    SetCapture(hwnd);
+                }
+            }
+            LRESULT(0)
+        }
+        // 動かしている途中で、ほかのウィンドウにマウスを取られた
+        WM_CAPTURECHANGED => {
+            let dropped = P.with(|p| p.borrow_mut().as_mut().and_then(|st| st.drag.take()));
+            if dropped.is_some() {
+                invalidate();
+            }
+            LRESULT(0)
+        }
         WM_MOUSEMOVE => {
             let (x, y) = ui::mouse_dip(hwnd, lp);
+            if drag_volume(None, x) {
+                return LRESULT(0);
+            }
             let h = hit_at(x, y);
             let changed = P.with(|p| {
                 let mut g = p.borrow_mut();
@@ -1292,7 +1365,12 @@ unsafe extern "system" fn proc_(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) ->
         }
         WM_LBUTTONUP => {
             let (x, y) = ui::mouse_dip(hwnd, lp);
-            if let Some(h) = hit_at(x, y) {
+            drag_volume(None, x);
+            let drag = P.with(|p| p.borrow_mut().as_mut().and_then(|st| st.drag.take()));
+            if let Some((g, r, v)) = drag {
+                let _ = ReleaseCapture();
+                act(Hit::Ctl(g, r, 0), Some(v));
+            } else if let Some(h) = hit_at(x, y) {
                 act(h, None);
             }
             LRESULT(0)

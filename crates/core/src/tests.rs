@@ -1411,13 +1411,26 @@ fn reconvert_has_rewrite_row() {
     assert!(r.view().cands.unwrap().items.iter().all(|c| c.kind != CandKind::Rewrite));
 }
 
-/// 本家2.797の再変換: 候補を選んだ後の普通のキーは全文を確定して次の文へ
+/// 候補を選んだ後の普通のキーは全文を確定して次の文へ。選ばずに待ってから打っても同じ
 #[test]
 fn reconvert_char_commits_whole() {
-    let mut r = reconv_rig(1000);
+    let mut r = reconv_rig(60_000);
+    r.key(Key::Space);
     r.typ("a");
     assert_eq!(r.out, "今日はいい天気です");
     assert_eq!(r.view().text, "あ");
+    let mut r = reconv_rig(0);
+    r.typ("a");
+    assert_eq!(r.out, "今日はいい天気です");
+    assert_eq!(r.view().text, "あ");
+}
+
+/// 変換し直してすぐに打つと、変換し直した表記のまま後ろに足せる
+#[test]
+fn reconvert_type_at_once() {
+    let mut r = reconv_rig(60_000);
+    r.typ("yo");
+    assert_eq!((r.out.as_str(), r.view().text.as_str()), ("", "今日はいい天気ですよ"));
 }
 
 /// 矢印で動いた後は、表記のまま文中に挿入できる
@@ -1448,6 +1461,82 @@ fn reconvert_delete_then_wait() {
     r.typ("a");
     assert_eq!(r.out, "今日はいい天気で");
     assert_eq!(r.view().text, "あ");
+
+    // 文の途中で消した後は、待ってから打っても入る
+    let mut r = reconv_rig(0);
+    r.key(Key::Left);
+    r.key(Key::Left);
+    r.key(Key::Backspace);
+    r.typ("a");
+    assert_eq!((r.out.as_str(), r.view().text.as_str()), ("", "今日はいい天あです"));
+}
+
+/// 文中に打ち足している間は、打つたびに待ち時間を数え直す。過ぎてから打つと、全文を確定して次の文へ
+#[test]
+fn reconvert_typing_wait() {
+    let mut r = reconv_rig(60_000);
+    r.key(Key::Backspace);
+    for _ in 0..4 {
+        r.c.reconv_rest(30_000);
+        r.typ("a");
+    }
+    assert_eq!((r.out.as_str(), r.view().text.as_str()), ("", "今日はいい天気でああああ"));
+    // 待ち時間の内なら、手を止めた後も文に入る
+    r.c.reconv_rest(59_000);
+    r.typ("a");
+    r.key(Key::Backspace);
+    assert_eq!((r.out.as_str(), r.view().text.as_str()), ("", "今日はいい天気でああああ"));
+    // 候補を選んでいる間は数えない。そのまま打つと文の中へ入る
+    r.key(Key::Space);
+    let shown = r.view().text;
+    r.c.reconv_rest(300_000);
+    r.typ("i");
+    assert_eq!((r.out.as_str(), r.view().text), ("", shown.clone() + "い"));
+    // 候補を閉じてから数え直す
+    r.key(Key::Space);
+    r.c.reconv_rest(300_000);
+    while r.view().cands.is_some() {
+        r.key(Key::Escape);
+    }
+    let shown = r.view().text;
+    r.typ("u");
+    assert_eq!((r.out.as_str(), r.view().text), ("", shown.clone() + "う"));
+    r.c.reconv_rest(300_000);
+    r.typ("e");
+    assert_eq!((r.out.as_str(), r.view().text.as_str()), ((shown + "う").as_str(), "え"));
+}
+
+/// 長いカタカナ語は、打っている途中でも英語の表記に変わらない
+#[test]
+fn long_katakana_stays() {
+    let mut r = Rig::new();
+    r.typ("konpyu-ta-sofuto");
+    assert!(r.view().text.starts_with("コンピューター"), "{}", r.view().text);
+    r.typ("wea");
+    assert_eq!(r.view().text, "コンピューターソフトウェア");
+}
+
+/// 文中に打ち足している間の待ち時間は、設定の2倍で3秒まで
+#[test]
+fn reconvert_typing_wait_length() {
+    use std::time::Duration;
+    for (set, want) in [(0, 0), (1000, 2000), (1400, 2800), (2000, 3000), (3000, 3000), (5000, 5000)] {
+        assert_eq!(crate::compose::typing_wait(Duration::from_millis(set)), Duration::from_millis(want));
+    }
+}
+
+/// 文節の区切りを動かした後は、選んだ文節の後ろに打ち足せる。元の表記は残る
+#[test]
+fn reconvert_insert_after_clause() {
+    let mut r = reconv_rig(60_000);
+    r.key(Key::Space);
+    r.key_m(Key::Char('i'), Mods { shift: false, ctrl: true });
+    let v = r.view();
+    r.typ("a");
+    assert_eq!(r.out, "");
+    let got = r.view().text;
+    assert_eq!(got.replacen('あ', "", 1), v.text);
+    assert!(!got.ends_with('あ'), "{got}");
 }
 
 
@@ -2167,5 +2256,272 @@ fn prediction_dump() {
         let a = Instant::now();
         let v = e.complete_words(reading, 8, 8);
         println!("{reading} {:.2}ms: {}", a.elapsed().as_secs_f64() * 1000.0, v.iter().map(|x| x.1.as_str()).collect::<Vec<_>>().join(" "));
+    }
+}
+
+// ---------------------------------------------------------------- 本家2.873の追従
+
+const SHIFT: Mods = Mods { shift: true, ctrl: false };
+const CTRL_SHIFT: Mods = Mods { shift: true, ctrl: true };
+
+/// かなの直後の「"」で、濁点 → 半濁点 → 外す、と回る。
+#[test]
+fn voicing_cycle() {
+    let quote = Key::Char('"');
+    let turns = |r: &mut Rig, n: usize| -> Vec<String> {
+        (0..n)
+            .map(|_| {
+                r.key_m(quote, SHIFT);
+                r.view().reading
+            })
+            .collect()
+    };
+    for (all, typed, want) in [
+        (true, "ka", &["が", "か\u{309a}", "か", "が"][..]),
+        (true, "a", &["あ\u{3099}", "あ\u{309a}", "あ"]),
+        (true, "kyouha", &["きょうば", "きょうぱ", "きょうは"]),
+        (true, "nannde", &["なんて\u{309a}", "なんて", "なんで"]),
+        (false, "ka", &["か\u{309a}", "か"]),
+        (false, "kyouha", &["きょうば", "きょうぱ", "きょうは"]),
+    ] {
+        let mut r = Rig::new();
+        r.cfg.voicing_all = all;
+        r.typ(typed);
+        assert_eq!(turns(&mut r, want.len()), want, "{typed} {all}");
+        assert_eq!(r.out, "");
+    }
+    // ⌫は、濁点と付いている字をまとめて消す
+    let mut r = Rig::new();
+    r.typ("ka");
+    r.key_m(quote, SHIFT);
+    r.key_m(quote, SHIFT);
+    r.typ("i");
+    assert_eq!(r.view().reading, "か\u{309a}い");
+    r.key(Key::Backspace);
+    r.key(Key::Backspace);
+    assert!(r.c.is_empty());
+    // カーソルは、濁点と付いている字の間に止まらない
+    let mut r = Rig::new();
+    r.typ("ika");
+    turns(&mut r, 2);
+    r.key_m(Key::Char('b'), Mods { shift: false, ctrl: true });
+    r.typ("u");
+    assert_eq!(r.view().reading, "いうか\u{309a}");
+}
+
+/// 「"」がそのまま入る時: 打ちかけの文が無い・かなの後ではない・設定がオフ。
+#[test]
+fn voicing_cycle_leaves_plain_quotes() {
+    let quote = Key::Char('"');
+    let mut r = Rig::new();
+    r.key_m(quote, SHIFT);
+    assert_eq!(r.view().text, "”");
+    for (on, typed, want) in [(true, "ka.", "か。”"), (true, "ka-", "かー”"), (true, "k", "k”"), (false, "ka", "か”")] {
+        let mut r = Rig::new();
+        r.cfg.live = false;
+        r.cfg.voicing = on;
+        r.typ(typed);
+        r.key_m(quote, SHIFT);
+        assert_eq!(r.view().text, want, "{typed}");
+    }
+}
+
+/// 候補で選んだ直後のヰ・ゝなどは、その字に濁点が付く。
+#[test]
+fn voicing_cycle_on_chosen() {
+    for (typed, chosen, want) in [
+        ("odoriji", "ゝ", ["ゞ", "ゝ\u{309a}", "ゝ", "ゞ"]),
+        ("i", "ヰ", ["ヸ", "ヰ\u{309a}", "ヰ", "ヸ"]),
+        ("e", "ヱ", ["ヹ", "ヱ\u{309a}", "ヱ", "ヹ"]),
+    ] {
+        let mut r = Rig::new();
+        r.typ(typed);
+        for _ in 0..60 {
+            r.key(Key::Space);
+            if r.view().text == chosen {
+                break;
+            }
+        }
+        assert_eq!(r.view().text, chosen);
+        for w in want {
+            r.key_m(Key::Char('"'), SHIFT);
+            assert_eq!(r.view().text, w, "{chosen}");
+        }
+        r.key(Key::Enter);
+        assert_eq!(r.out, want[3]);
+    }
+}
+
+/// 踊り字は一覧の前に並び、その後ろに普通の候補が続く。
+#[test]
+fn iteration_marks() {
+    let marks = ["ゝ", "ゞ", "ヽ", "ヾ", "々"];
+    for (typed, want) in [("odoriji", &marks[..]), ("kurikaesi", &marks[..]), ("dou", &["〃"]), ("onaji", &["々"])] {
+        let mut r = Rig::new();
+        r.typ(typed);
+        r.key(Key::Space);
+        let c = r.view().cands.unwrap();
+        let got: Vec<&str> = c.items.iter().take_while(|c| c.note == "踊り字").map(|c| c.text.as_str()).collect();
+        assert_eq!(got, want, "{typed}");
+        let n = r.view().reading.chars().count();
+        assert!(c.items.iter().skip(want.len()).all(|c| c.used != n || !want.contains(&c.text.as_str())), "{typed}");
+        assert_eq!(c.sel, 0);
+    }
+}
+
+/// 1番目の候補から↑で、歴史的仮名遣い、文字種の形の順に出る。文字種のキーは今までの形を選ぶ。
+#[test]
+fn old_kana_above_forms() {
+    for (typed, want) in [
+        ("ui", ["ゐ", "ヰ", "うい", "ウイ"]),
+        ("ue", ["ゑ", "ヱ", "うえ", "ウエ"]),
+    ] {
+        let mut r = Rig::new();
+        r.typ(typed);
+        r.key(Key::Space);
+        for w in want {
+            r.key(Key::Up);
+            assert_eq!(r.view().text, w);
+        }
+        for _ in 0..7 {
+            r.key(Key::Up);
+        }
+        assert_eq!(r.view().text, typed);
+        r.key(Key::Up);
+        assert_eq!(r.view().text, typed);
+        r.key(Key::PageDown);
+        r.key(Key::PageUp);
+        assert_eq!(r.view().cands.unwrap().sel, 0);
+        r.key(Key::F(7));
+        assert_eq!(r.view().text, want[3]);
+        r.key(Key::F(8));
+        assert_eq!(r.view().text, crate::text::to_half_katakana(want[3]));
+    }
+    // 選んだヰに濁点が付く
+    let mut r = Rig::new();
+    r.typ("ui");
+    r.key(Key::Space);
+    r.key(Key::Up);
+    r.key(Key::Up);
+    r.key_m(Key::Char('"'), SHIFT);
+    assert_eq!(r.view().text, "ヸ");
+}
+
+/// 候補を選んだ直後の「ー」は、確定せずに語の続きになる。
+#[test]
+fn long_mark_joins_chosen() {
+    for live in [true, false] {
+        for spaces in 1..=3 {
+            let mut r = Rig::new();
+            r.cfg.live = live;
+            r.typ("pasuki");
+            for _ in 0..spaces {
+                r.key(Key::Space);
+            }
+            r.typ("-");
+            assert_eq!(r.out, "", "{live} {spaces}");
+            assert_eq!(r.view().reading, "ぱすきー", "{live} {spaces}");
+            // ほかの字は今までどおり確定してから入る
+            r.key(Key::Space);
+            r.typ("a");
+            assert!(!r.out.is_empty());
+            assert_eq!(r.view().reading, "あ");
+        }
+    }
+}
+
+/// Ctrl+Shift+Spaceで、確定せずに文の途中へ空白が入る。
+#[test]
+fn space_inside_composition() {
+    let mut r = Rig::new();
+    assert!(!r.key_m(Key::Space, CTRL_SHIFT));
+    r.typ("kyouha");
+    r.key_m(Key::Space, CTRL_SHIFT);
+    assert_eq!(r.view().text, "今日は\u{3000}");
+    r.typ("haredesu");
+    assert_eq!(r.view().text, "今日は\u{3000}晴れです");
+    assert_eq!(r.out, "");
+    r.key(Key::Enter);
+    assert_eq!(r.out, "今日は\u{3000}晴れです");
+    // 候補を選んでいる時は、選んだ文節のすぐ後ろに入り、選んだ字は変わらない
+    let mut r = Rig::new();
+    r.typ("kyouhatenkigaiidesune");
+    r.key(Key::Space);
+    r.key(Key::Space);
+    let chosen = {
+        let v = r.view();
+        let c = v.cands.unwrap();
+        c.items[c.sel].text.clone()
+    };
+    r.key_m(Key::Space, CTRL_SHIFT);
+    let v = r.view();
+    assert_eq!(v.text, format!("{chosen}\u{3000}天気がいいですね"));
+    assert_eq!(v.caret, u16len(&chosen) + 1);
+    assert!(v.cands.is_none());
+    r.key_m(Key::Char(' '), CTRL_SHIFT);
+    assert_eq!(r.view().text, format!("{chosen}\u{3000} 天気がいいですね"));
+    r.key(Key::Enter);
+    assert_eq!(r.out, format!("{chosen}\u{3000} 天気がいいですね"));
+}
+
+/// 「けいせん」の候補の8番目から、罫線の128字が並ぶ。まとめる設定なら1つのフォルダになる。
+#[test]
+fn ruled_lines() {
+    let open = |r: &mut Rig| {
+        r.typ("keisen");
+        r.key(Key::Space);
+        r.view().cands.unwrap()
+    };
+    let mut r = Rig::new();
+    let c = open(&mut r);
+    let lines: Vec<&Cand> = c.items.iter().filter(|c| c.note == "罫線").collect();
+    assert_eq!(lines.len(), 128);
+    assert!(c.items[..7].iter().all(|c| c.note != "罫線"));
+    assert!(c.items[7..135].iter().map(|c| c.text.chars().next().unwrap()).eq('\u{2500}'..='\u{257f}'));
+    // 選んだ字は学習して、次は罫線の先頭に出る
+    for _ in 0..9 {
+        r.key(Key::Space);
+    }
+    let v = r.view().text;
+    assert_eq!(v, "│");
+    r.key(Key::Enter);
+    let c = open(&mut r);
+    assert_eq!((c.items[7].text.as_str(), c.items[8].text.as_str(), c.items[9].text.as_str()), ("│", "─", "━"));
+
+    let mut r = Rig::new();
+    r.cfg.group_cands = true;
+    let c = open(&mut r);
+    assert_eq!((c.items[7].text.as_str(), c.items[7].kind, c.items[7].children.len()), ("罫線（128件）", CandKind::Folder, 128));
+}
+
+/// 絵文字は1件でもフォルダに入る。
+#[test]
+fn single_emoji_folder() {
+    let mut r = Rig::new();
+    r.cfg.group_cands = true;
+    r.typ("iine");
+    r.key(Key::Space);
+    let c = r.view().cands.unwrap();
+    assert_eq!((c.items[1].text.as_str(), c.items[1].kind), ("絵文字（1件）", CandKind::Folder));
+}
+
+/// zenzがオンでも、濁点を付けた字は打ったままの字で出る
+#[test]
+fn zenz_keeps_voiced_kana() {
+    let Some(z) = open_zenz() else { return };
+    let mut r = Rig::new();
+    r.cfg.zenz = true;
+    r.zenz = Some(z);
+    for (typed, n, want) in [("ka", 2, "か\u{309a}"), ("a", 1, "あ\u{3099}"), ("ko", 2, "こ\u{309a}"), ("tu", 2, "つ\u{309a}")] {
+        r.reset_state();
+        r.typ(typed);
+        for _ in 0..n {
+            r.key_m(Key::Char('"'), SHIFT);
+        }
+        assert_eq!(r.view().text, want);
+        r.typ("naa");
+        assert!(r.view().text.starts_with(want), "{}", r.view().text);
+        r.key(Key::Space);
+        assert!(r.view().text.starts_with(want), "{}", r.view().text);
     }
 }

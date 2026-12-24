@@ -33,6 +33,9 @@ pub fn to_half_katakana(s: &str) -> String {
     for c in k.chars() {
         match FULL.chars().position(|f| f == c) {
             Some(i) => out.push_str(HALF[i]),
+            // 結合文字の濁点・半濁点
+            None if c == '\u{3099}' => out.push('ﾞ'),
+            None if c == '\u{309a}' => out.push('ﾟ'),
             None => out.push(to_half_ascii(c)),
         }
     }

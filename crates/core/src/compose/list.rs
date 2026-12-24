@@ -13,6 +13,17 @@ use crate::template;
 const WHOLE_LEN: usize = 11;
 /// 先頭の文節の候補の数
 const FIRSTS: usize = 5;
+/// 罫線を出す読み・注釈と、入れる位置 (前に置くほかの候補の数)
+const RULED_READING: &str = "けいせん";
+/// 踊り字の候補 (本家2.873と同じ読みと並び)。
+const ITERATION: [(&str, &[&str]); 4] = [
+    ("おどりじ", &["ゝ", "ゞ", "ヽ", "ヾ", "々"]),
+    ("くりかえし", &["ゝ", "ゞ", "ヽ", "ヾ", "々"]),
+    ("どう", &["〃"]),
+    ("おなじ", &["々"]),
+];
+pub(super) const RULED_NOTE: &str = "罫線";
+const RULED_AT: usize = 7;
 /// 先頭の一部の語を引く長さの上限
 const PREFIX_LEN: usize = 10;
 
@@ -222,6 +233,9 @@ fn raw(svc: &mut Services, units: &[Uc], reading: &str, clauses: &[Clause], edit
         // 読みの先頭の一部の語 (長い順)。先頭の文節の長さは、語をつないだ形も出す
         let chars: Vec<char> = reading.chars().collect();
         for m in (1..n.min(PREFIX_LEN + 1)).rev() {
+            if voicing::is_mark(chars[m]) {
+                continue;
+            }
             let r: String = chars[..m].iter().collect();
             let want = if m <= 3 { 24 } else { 12 };
             let all = e.convert(left, &r, want);
@@ -369,6 +383,13 @@ fn raw(svc: &mut Services, units: &[Uc], reading: &str, clauses: &[Clause], edit
         front.append(&mut v);
         v = front;
     }
+    // 踊り字は数字と同じく、その組だけが一覧の前に並ぶ
+    let hira = text::to_hiragana(reading);
+    if let Some((_, marks)) = ITERATION.iter().find(|(r, _)| *r == hira) {
+        for (i, s) in marks.iter().enumerate() {
+            raise(&mut v, i, Cand::with(*s, "踊り字").used(n));
+        }
+    }
     // ユーザ辞書の日付と乱数のひな形: 読み全体が一致した時に、いまの日付などにして1番目から並べる
     let words_of = svc.user.iter().filter(|w| w.reading == reading && template::has(&w.surface));
     for (i, w) in words_of.enumerate() {
@@ -422,7 +443,27 @@ fn raw(svc: &mut Services, units: &[Uc], reading: &str, clauses: &[Clause], edit
     if v.iter().any(|c| c.note == MAYBE_NOTE && c.fixed.is_empty()) {
         fixed_readings(svc, reading, &mut v);
     }
+    if text::to_hiragana(reading) == RULED_READING {
+        ruled_lines(&mut v, n, svc.hist.get(reading));
+    }
     v
+}
+
+/// 罫線 (U+2500〜U+257Fの128字) を、ほかの候補の8番目から並べる (本家2.873と同じ)。学習した字は罫線の中の先頭に置く。
+fn ruled_lines(v: &mut Vec<Cand>, n: usize, learned: &[String]) {
+    for c in '\u{2500}'..='\u{257f}' {
+        push(v, Cand::with(c, RULED_NOTE).used(n));
+    }
+    let ruled = |c: &Cand| c.used == n && c.text.chars().count() == 1 && c.text.starts_with(|x| ('\u{2500}'..='\u{257f}').contains(&x));
+    let (mut lines, mut rest): (Vec<Cand>, Vec<Cand>) = std::mem::take(v).into_iter().partition(ruled);
+    for c in lines.iter_mut() {
+        c.note = RULED_NOTE.into();
+    }
+    lines.sort_by_cached_key(|c| (learned.iter().position(|s| *s == c.text).unwrap_or(usize::MAX), c.text.clone()));
+    let after = rest.split_off(rest.len().min(RULED_AT));
+    *v = rest;
+    v.append(&mut lines);
+    v.extend(after);
 }
 
 /// エンジンが直した「もしかして」の候補に、直した読みを入れる (候補ウィンドウの下の帯に出す)。

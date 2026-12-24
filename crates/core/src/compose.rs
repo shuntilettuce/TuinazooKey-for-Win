@@ -10,7 +10,10 @@ use crate::romaji::{Romaji, Table, Unit};
 use crate::store::{History, UserWord};
 use crate::text::{self, u16len};
 use crate::typo_alts;
+use crate::voicing;
+use list::RULED_NOTE;
 use select::{Conv, Fixed, Op};
+use std::time::{Duration, Instant};
 use tzk_kkc::{Engine, Path16, Suggest};
 use tzk_zenz::{Selected, Zenz};
 
@@ -99,6 +102,10 @@ pub struct Config {
     pub layout: crate::keymap::Layout,
     /// 変換中の候補で、ジャンル辞書を見出し行つきにまとめ、絵文字・顔文字をフォルダにまとめる
     pub group_cands: bool,
+    /// かなの直後の「"」で、濁点・半濁点を付け外しする (濁点サイクル)
+    pub voicing: bool,
+    /// 濁点サイクルで、普通に打てる字 (が など) も出す
+    pub voicing_all: bool,
     /// AI変換 (zenz) で候補を検証する
     pub zenz: bool,
     /// zenz が候補を評価する回数の上限
@@ -142,6 +149,8 @@ impl Default for Config {
             latin: false,
             layout: crate::keymap::Layout::Qwerty,
             group_cands: false,
+            voicing: true,
+            voicing_all: true,
             zenz: true,
             zenz_limit: 5,
             paraphrase: false,
@@ -498,12 +507,19 @@ pub struct ZenzJob {
 /// 再変換した文の上での直前の操作。
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum ReconvEdit {
-    /// 変換し直した直後 (候補を選んでいる)
-    Fresh,
+    /// 変換し直した直後。待ち時間の内に打った字は後ろに足す
+    Fresh(Instant),
     /// 矢印・修飾キーで動いた後。打った字は文中に挿入する
     Moved,
-    /// 削除だけした後。待ち時間の内なら挿入、過ぎたら全文を確定して次の文へ
-    Deleted(std::time::Instant),
+    /// 削除だけした後。待ち時間を過ぎて文の終わりで打ったら、全文を確定して次の文へ
+    Deleted(Instant),
+    /// 文中に打ち足している間。最後に打ってからの時間を見る
+    Typing(Instant),
+}
+
+/// 文中に打ち足している間の待ち時間。設定の2倍で、3秒まで (設定が3秒より長ければ設定の時間。本家2.873と同じ)
+pub(crate) fn typing_wait(wait: Duration) -> Duration {
+    (wait * 2).min(wait.max(Duration::from_secs(3)))
 }
 
 impl Composer {
@@ -548,7 +564,7 @@ impl Composer {
         self.set_reading(reading);
         self.start_preview(svc);
         if self.preview.is_some() {
-            self.reconv = Some(ReconvEdit::Fresh);
+            self.reconv = Some(ReconvEdit::Fresh(Instant::now()));
         }
     }
 
@@ -746,6 +762,14 @@ impl Composer {
             }
         }
         let o = select::op(key, m, svc.cfg);
+        // かなの直後の「"」は、濁点 → 半濁点 → 外す、と回す (本家2.873)。打ちかけの文が無い時は、ふつうの「"」
+        if key == Key::Char('"') && m.shift && !m.ctrl && svc.cfg.voicing && self.turn_voicing(svc) {
+            return true;
+        }
+        if let (Op::Insert(c), false) = (o, self.is_empty()) {
+            self.insert_space(c, svc);
+            return true;
+        }
         if self.is_converting() {
             return self.key_conv(o, key == Key::Down && !m.ctrl, svc);
         }
@@ -844,7 +868,7 @@ impl Composer {
         self.zenz_due = false;
         let left = self.ctx_left(svc.left);
         let right = svc.right;
-        let editing = matches!(self.reconv, Some(ReconvEdit::Moved | ReconvEdit::Deleted(_)));
+        let editing = self.reconv_editing();
         if !self.tail.is_empty() && svc.cfg.live && !editing {
             let (head, tail) = (self.head.kana(), self.tail.iter().map(|u| u.ch).collect::<String>());
             self.clear_live();
@@ -874,7 +898,7 @@ impl Composer {
         self.refine_wanted = false;
         let prev = self.live.take().map(|t| (t, std::mem::take(&mut self.live_kana)));
         // 再変換した文を表記のまま直している間は、ライブ変換で書き換えない
-        if matches!(self.reconv, Some(ReconvEdit::Moved | ReconvEdit::Deleted(_))) {
+        if self.reconv_editing() {
             return;
         }
         if !svc.cfg.live || !self.tail.is_empty() {
@@ -1252,57 +1276,93 @@ impl Composer {
     }
 
 
-    /// 再変換した文の上のキー (本家2.797)。候補を選んだ後の普通のキーは全文を確定して次の文へ進む (いつもの動き)。
-    /// 矢印・修飾キーで動いたり削除したりすると、変換し直した表記のまま文中を直せる。削除だけした後は、待ち時間の内に
-    /// 打てば挿入、過ぎてから打てば全文を確定して次の文を始める。Noneならいつもの処理に任せる
+    /// 試験用: 再変換した文を直してから ms だけ手を止めたことにする。
+    #[cfg(test)]
+    pub fn reconv_rest(&mut self, ms: u64) {
+        if let Some(ReconvEdit::Fresh(t) | ReconvEdit::Deleted(t) | ReconvEdit::Typing(t)) = &mut self.reconv {
+            *t = t.checked_sub(Duration::from_millis(ms)).unwrap();
+        }
+    }
+
+    /// 再変換した文を、表記のまま直しているか。
+    fn reconv_editing(&self) -> bool {
+        matches!(self.reconv, Some(ReconvEdit::Moved | ReconvEdit::Deleted(_) | ReconvEdit::Typing(_)))
+    }
+
+    /// 再変換した文の上のキー (本家2.873)。候補を選んだ後の普通のキーは全文を確定して次の文へ進む (いつもの動き)。
+    /// 矢印・修飾キーで動いたり削除したりした後と、変換し直してすぐに打った時は、変換し直した表記のまま文中に入る。
+    /// 手を止めて待ち時間を過ぎてから打つと、全文を確定して次の文を始める。Noneならいつもの処理に任せる
     fn reconv_key(&mut self, key: Key, m: Mods, svc: &mut Services) -> Option<bool> {
         let state = self.reconv?;
-        if self.conv.is_some() || self.preview.is_some() {
-            let delete = matches!(key, Key::Backspace | Key::Delete);
-            // 一覧を開いた後の←→は文節を選び直すキー。開く前の←→と、BackspaceとDeleteで、表記のまま直す状態に入る
-            let into_edit = !m.ctrl && !m.shift && (delete || (self.preview.is_some() && matches!(key, Key::Left | Key::Right)));
-            if !into_edit {
-                if matches!(key, Key::Char(_)) || key == Key::Escape {
-                    self.reconv = None;
+        let selecting = self.conv.is_some();
+        let shown = selecting || self.preview.is_some();
+        let now = Instant::now();
+        if let (Key::Char(c), false) = (key, m.ctrl) {
+            let wait = Duration::from_millis(svc.cfg.reconvert_wait_ms.into());
+            let insert = match state {
+                ReconvEdit::Moved => true,
+                // 候補を選んでいる間は数えない
+                ReconvEdit::Typing(t) => shown || t.elapsed() < typing_wait(wait),
+                ReconvEdit::Deleted(t) => t.elapsed() < wait || !self.at_sentence_end(),
+                ReconvEdit::Fresh(t) => !selecting && t.elapsed() < wait,
+            };
+            if insert {
+                if shown {
+                    self.edit_shown(state == ReconvEdit::Moved);
                 }
+                self.reconv = Some(ReconvEdit::Typing(now));
                 return None;
             }
-            // 表記のまま、キャレットを末尾に置いて直す状態へ
-            let text = match &self.conv {
-                Some(c) => format!("{}{}{}", self.fixed_text(), c.text, c.rest_text()),
-                None => self.fixed_text() + &self.body_text(),
-            };
-            self.fixed.clear();
-            self.conv = None;
-            self.preview = None;
-            let mut units: Vec<Uc> = text.chars().map(|ch| Uc { ch, keys: String::new() }).collect();
-            if key == Key::Backspace {
-                units.pop();
+            self.reconv = None;
+            if shown {
+                return None;
             }
-            let at = units.len() - usize::from(key == Key::Left && !units.is_empty());
-            self.put_units(units, Some(at));
-            self.reconv = Some(if delete { ReconvEdit::Deleted(std::time::Instant::now()) } else { ReconvEdit::Moved });
+            // 直した文を確定し、打った字から次の文を始める
+            self.head.flush(svc.table);
+            let text = self.reading();
+            self.reset();
+            self.commit = Some(text);
+            self.commit_reading.clear();
+            self.type_char(c, m.shift, svc);
             return Some(true);
         }
-        match key {
-            Key::Char(c) if !m.ctrl => {
-                let late = matches!(state, ReconvEdit::Deleted(t) if t.elapsed().as_millis() > svc.cfg.reconvert_wait_ms as u128);
-                if !late {
-                    return None;
+        let delete = matches!(key, Key::Backspace | Key::Delete);
+        if shown {
+            // 一覧を開いた後の←→は文節を選び直すキー。開く前の←→と、BackspaceとDeleteで、表記のまま直す状態に入る
+            let into_edit = !m.ctrl && !m.shift && (delete || (!selecting && matches!(key, Key::Left | Key::Right)));
+            if into_edit {
+                self.edit_shown(false);
+                match key {
+                    Key::Backspace => drop(self.head.units.pop()),
+                    Key::Left => {
+                        let at = self.head.units.len();
+                        self.move_cursor(at.saturating_sub(1), svc);
+                    }
+                    _ => {}
                 }
-                // 待ち時間を過ぎた: 直した文を確定し、打った字から次の文を始める
-                self.head.flush(svc.table);
-                let text = self.reading();
-                self.reset();
-                self.commit = Some(text);
-                self.commit_reading.clear();
-                self.type_char(c, m.shift, svc);
-                Some(true)
+                self.reconv = Some(if delete { ReconvEdit::Deleted(now) } else { ReconvEdit::Moved });
+                return Some(true);
             }
-            Key::Backspace | Key::Delete if !m.ctrl => {
-                if state != ReconvEdit::Moved {
-                    self.reconv = Some(ReconvEdit::Deleted(std::time::Instant::now()));
+            if key == Key::Escape {
+                // 直している途中の文に戻る時は、待ち時間を数え直す
+                self.reconv = self.has_surface().then_some(ReconvEdit::Typing(now));
+            } else if selecting {
+                match select::op(key, m, svc.cfg) {
+                    // 文節を選び直した後と区切りを動かした後は、区切りの所に打ち足せる
+                    Op::Left | Op::Right | Op::Back | Op::Forward | Op::Shrink | Op::Extend => self.reconv = Some(ReconvEdit::Moved),
+                    _ if state == ReconvEdit::Moved => self.reconv = Some(ReconvEdit::Fresh(now)),
+                    _ => {}
                 }
+            }
+            return None;
+        }
+        match key {
+            Key::Backspace | Key::Delete if !m.ctrl => {
+                self.reconv = Some(match state {
+                    ReconvEdit::Moved => ReconvEdit::Moved,
+                    ReconvEdit::Typing(_) => ReconvEdit::Typing(now),
+                    _ => ReconvEdit::Deleted(now),
+                });
                 None
             }
             Key::Left | Key::Right | Key::Home | Key::End => {
@@ -1366,6 +1426,7 @@ impl Composer {
                     Op::Head => 0,
                     _ => n,
                 };
+                let to = self.off_mark(to, o == Op::Back);
                 self.move_cursor(to, svc);
             }
             Op::Form(f) => self.input_form(f, svc),
@@ -1373,6 +1434,9 @@ impl Composer {
             Op::Delete => {
                 if self.preview.take().is_none() && !self.tail.is_empty() {
                     self.tail.remove(0);
+                    while self.tail.first().is_some_and(|u| voicing::is_mark(u.ch)) {
+                        self.tail.remove(0);
+                    }
                 }
                 self.update_live(svc);
             }
@@ -1401,6 +1465,10 @@ impl Composer {
         if self.nothing_left() {
             self.unfix_last();
         } else {
+            // 結合文字の濁点は、付いている字と一緒に消す
+            if self.head.shown_pending().is_empty() && self.head.units.last().is_some_and(|u| voicing::is_mark(u.ch)) {
+                self.head.backspace();
+            }
             self.head.backspace();
             if self.nothing_left() {
                 self.unfix_last();
@@ -2024,12 +2092,12 @@ fn genre_of_note(note: &str) -> Option<&'static str> {
 }
 
 fn symbol_note(note: &str) -> bool {
-    matches!(note, "絵文字" | "顔文字")
+    matches!(note, "絵文字" | "顔文字" | RULED_NOTE)
 }
 
 /// 設定group_candsの並べ替え:
 /// ジャンル辞書の候補を辞書ごとにまとめ、最初に出た位置に辞書名の見出し行を置く。
-/// 連続した絵文字・顔文字の候補は1つのフォルダ項目にまとめる。
+/// 絵文字・顔文字・罫線は、種類ごとに1つのフォルダ項目にまとめる (本家2.873と同じく1件でも。続いていない2つ目からは、そのまま並べる)。
 fn group_candidates(v: Vec<Cand>) -> Vec<Cand> {
     let mut grouped: Vec<Cand> = Vec::with_capacity(v.len());
     let mut done: Vec<&'static str> = Vec::new();
@@ -2050,27 +2118,19 @@ fn group_candidates(v: Vec<Cand>) -> Vec<Cand> {
         }
     }
     let mut out: Vec<Cand> = Vec::with_capacity(grouped.len());
+    let mut folders: Vec<String> = Vec::new();
     let mut i = 0;
     while i < grouped.len() {
-        if symbol_note(&grouped[i].note) {
+        let note = grouped[i].note.clone();
+        if symbol_note(&note) && !folders.contains(&note) {
             let mut j = i + 1;
-            while j < grouped.len() && symbol_note(&grouped[j].note) {
+            while j < grouped.len() && grouped[j].note == note {
                 j += 1;
             }
-            if j - i >= 2 {
-                let children: Vec<Cand> = grouped[i..j].to_vec();
-                let ty = if children.iter().all(|c| c.note == "絵文字") {
-                    "絵文字"
-                } else if children.iter().all(|c| c.note == "顔文字") {
-                    "顔文字"
-                } else {
-                    "絵文字・顔文字"
-                };
-                let label = format!("{}（{}）", ty, children.len());
-                out.push(Cand { children, ..Cand::special(label, CandKind::Folder) });
-            } else {
-                out.push(grouped[i].clone());
-            }
+            let children: Vec<Cand> = grouped[i..j].to_vec();
+            let label = format!("{}（{}件）", note, children.len());
+            out.push(Cand { children, ..Cand::special(label, CandKind::Folder) });
+            folders.push(note);
             i = j;
         } else {
             out.push(grouped[i].clone());
