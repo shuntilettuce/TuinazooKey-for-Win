@@ -20,7 +20,7 @@ function Same($a, $b) { (Test-Path $a) -and (Test-Path $b) -and (Get-FileHash $a
 Add-Type @'
 using System; using System.Runtime.InteropServices;
 public static class Win {
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, string t);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, IntPtr t);
     [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
 }
 '@
@@ -63,7 +63,7 @@ for ($i = 0; $i -lt 1500 -and -not $done; $i++) {
     # 落としている物の大きさ。変わったファイルだけなら .part か part.zip
     Get-ChildItem "$app\*.part", "$app\*.zip", "$app\download\*\*.zip" -ErrorAction SilentlyContinue | ForEach-Object { if ($_.Length -gt $got[$_.Name]) { $got[$_.Name] = $_.Length } }
     if ($By -eq 'dialog' -and -not $pressed) {
-        $h = [Win]::FindWindowW('TuinazooKeyUpdateDialog', $null)
+        $h = [Win]::FindWindowW('TuinazooKeyUpdateDialog', [IntPtr]::Zero)
         if ($h -ne [IntPtr]::Zero) {
             Start-Sleep 1
             Shot 'dialog'

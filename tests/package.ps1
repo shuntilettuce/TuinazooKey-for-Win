@@ -179,7 +179,12 @@ foreach ($r in $res | Where-Object { $_.Code }) { $again.Enqueue(@($r.Arch, $r.S
 $second = if ($again.Count) { @(Screens $again 1 '-2') } else { @() }
 foreach ($r in $res | Sort-Object Name) {
     $label = "画面 $($r.Name) ($($r.Sec)秒) $($r.Time)"
-    if (-not $r.Code) { Say "OK   $label"; continue }
+    if (-not $r.Code) {
+        # 声の台本は、日本語の合成音声が無いWindowsでは流れない
+        $skip = Select-String "$Out\ui-$($r.Name).log" -Pattern 'ので飛ばす' -Encoding utf8 -Quiet
+        Say "$(if ($skip) { '省略' } else { 'OK  ' }) $label"
+        continue
+    }
     $r2 = $second | Where-Object { $_.Name -eq "$($r.Name)-2" }
     if ($r2 -and -not $r2.Code) { Say "再OK $label → 1つずつなら通る ($($r2.Sec)秒) $($r2.Time)"; Why $r.Name; continue }
     Check $label $false
