@@ -1,0 +1,29 @@
+# 声: びっくりマーク
+# 記号だけの声も、そのまま入る。初めは音の辞書を作るので長く待つ
+wait 1500
+hold CTRL
+wait 14000
+release CTRL
+wait 1500
+set tool! voice
+show
+key ENTER
+wait 300
+expect ！
+clear
+# 候補を出しても、後ろに続けて打っても、記号は残る
+hold CTRL
+wait 3500
+release CTRL
+wait 1200
+key SPACE
+wait 500
+show
+key ESC
+wait 300
+type ne
+wait 300
+show
+key ENTER
+wait 300
+expect ！ね

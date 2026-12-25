@@ -195,14 +195,17 @@ impl Ear {
         }
     }
 
-    /// 聞き取った文を渡して、初めに戻る。typing は、足す先に打ちかけの文があるか。
-    fn put(&mut self, typing: bool) -> Answer {
+    /// 聞き取った文を渡して、初めに戻る。
+    fn put(&mut self) -> Answer {
         let words = std::mem::take(&mut self.words);
         self.clear();
-        if !wanted(&words, typing) {
+        let has = |f: fn(char) -> bool| words.iter().any(|w| w.text.chars().any(f));
+        // 記号と改行は、そう言った時にしか出ないので、それだけでも入れる
+        if !has(|c| c == '\n' || !c.is_whitespace()) {
             return Answer { phase: phase::IDLE, note: note::NOTHING, text: String::new(), put: None };
         }
-        if wanted(&words, false) {
+        // 記号や改行だけの声で、履歴の文を消さない
+        if has(char::is_alphanumeric) {
             self.last = words.clone();
         }
         Answer { phase: phase::IDLE, note: note::PUT, text: String::new(), put: Some(words) }
@@ -219,13 +222,8 @@ fn word(s: &str) -> Option<Heard> {
     Some(w)
 }
 
-/// 未確定の文に入れるか。句読点だけの声は、打ちかけの文に足す時だけ入れる。改行はいつも入れる。
-fn wanted(words: &[Heard], typing: bool) -> bool {
-    words.iter().any(|w| w.text.chars().any(|c| c.is_alphanumeric() || c == '\n' || (typing && !c.is_whitespace())))
-}
-
 /// つなぎownerからの頼み。
-pub fn ask(owner: u64, what: u8, typing: bool) -> Answer {
+pub fn ask(owner: u64, what: u8) -> Answer {
     let mut e = ear();
     if what == op::START {
         e.start(owner);
@@ -247,12 +245,12 @@ pub fn ask(owner: u64, what: u8, typing: bool) -> Answer {
             if e.phase != phase::IDLE && !e.ended && e.send("cancel") {
                 e.skip += 1;
             }
-            return e.put(typing);
+            return e.put();
         }
         _ => {}
     }
     if e.ended {
-        return e.put(typing);
+        return e.put();
     }
     let text = e.words.iter().map(|w| w.text.as_str()).collect();
     let note = e.note;
@@ -291,7 +289,7 @@ mod tests {
         // 語の後ろに、聞き違いの候補が4つ組で続く
         e.got("end\t今日\x1fきょう\x1f5\x1f6\x1f今日\x1f京\x1fけい\x1f300\x1f今日は\x1f教派\x1fきょうは\x1f900");
         assert!(e.ended);
-        let put = e.put(false).put.unwrap();
+        let put = e.put().put.unwrap();
         assert_eq!(put.len(), 1);
         assert_eq!(put[0].others[1], Misheard { was: "今日は".into(), text: "教派".into(), reading: "きょうは".into(), cost: 900 });
         assert_eq!((e.phase, e.last.len()), (phase::IDLE, 1));
@@ -311,14 +309,20 @@ mod tests {
     }
 
     #[test]
-    fn marks_alone_are_not_text() {
-        let w = |s: &str| vec![Heard { text: s.into(), ..Default::default() }];
-        assert!(!wanted(&w("。"), false));
-        assert!(!wanted(&w(""), true));
-        assert!(wanted(&w("はい"), false));
-        // 打ちかけの文には、句読点だけでも足せる
-        assert!(wanted(&w("。"), true));
-        assert!(wanted(&w("\n"), false));
+    fn marks_alone_are_put_but_not_kept() {
+        let mut e = fresh();
+        let mut say = |s: &str| {
+            e.words = vec![Heard { text: s.into(), ..Default::default() }];
+            let a = e.put();
+            assert_eq!(a.note, if a.put.is_some() { note::PUT } else { note::NOTHING });
+            (a.put.is_some(), e.last.first().map_or(String::new(), |w| w.text.clone()))
+        };
+        assert_eq!(say("！"), (true, String::new()));
+        assert_eq!(say("木"), (true, "木".into()));
+        for s in ["！", "。", "\n"] {
+            assert_eq!(say(s), (true, "木".into()));
+        }
+        assert_eq!(say(""), (false, "木".into()));
         assert_eq!(word("\x1d\x1f\x1d\x1f0\x1f0").unwrap().text, "\n");
     }
 
