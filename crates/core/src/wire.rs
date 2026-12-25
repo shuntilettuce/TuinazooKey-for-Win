@@ -116,6 +116,7 @@ impl Writer {
                         ListKind::Convert => 0,
                         ListKind::Predict => 1,
                         ListKind::Tools => 2,
+                        ListKind::Heard => 3,
                     });
                 }
             }
@@ -260,6 +261,7 @@ impl<'a> Reader<'a> {
                 Some(CandView { items, sel: self.u32()? as usize, top: self.u32()? as usize, page_size: self.u32()? as usize, title: self.str()?, foot: self.str()?, grouped: self.bool()?, kind: match self.u8()? {
                     0 => ListKind::Convert,
                     1 => ListKind::Predict,
+                    3 => ListKind::Heard,
                     _ => ListKind::Tools,
                 } })
             }

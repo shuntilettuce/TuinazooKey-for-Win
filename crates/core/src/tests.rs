@@ -2593,11 +2593,14 @@ fn misheard_words_are_offered() {
     assert_eq!(rows(&r), ["結末に", "月末に", "月末は", "血祭りに"]);
     let v = r.view().cands.unwrap();
     assert!(v.items.iter().all(|c| c.note.is_empty()) && v.foot.starts_with("『けつまつに』"), "{v:?}");
+    // 先がある印は1段目だけに出す
+    assert_eq!(v.kind, ListKind::Heard);
     r.key(Key::Space);
     assert_eq!(r.view().text, "月末に道具の経験をします");
     assert_eq!(r.view().cands.unwrap().title, "げつまつに");
     // Enterで2段目。その語の読みの変換になり、1番目は選んだ語
     r.key(Key::Enter);
+    assert_eq!(r.view().cands.unwrap().kind, ListKind::Convert);
     assert_eq!((r.out.as_str(), r.view().text.as_str()), ("", "月末に道具の経験をします"));
     let two = rows(&r);
     assert!(two[0] == "月末に" && two.len() > 3 && !two.contains(&"結末に".to_string()) && !two.contains(&"月末は".to_string()), "{two:?}");

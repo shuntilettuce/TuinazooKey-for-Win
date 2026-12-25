@@ -238,6 +238,8 @@ const MAC_VARIANT: u32 = 0x3357c7;
 const MAC_THESAURUS: u32 = 0xd0602f;
 /// 右のスクロールの帯の幅 (縁の線を含む)
 const SCROLLER: f32 = 11.0;
+/// 声の1段目の行の「›」に空ける幅
+const MORE: f32 = 14.0;
 const FOOT_HINT: &str = "Ctrl+Shift+↑↓：この候補の順位を調整";
 const FOOT_LEARNED: &str = "Ctrl+Delete：学習語を削除";
 
@@ -528,11 +530,13 @@ fn redraw() {
         let hint = if predict { None } else { gfx.layout(&foot, &gfx.small) };
         let (foot_h, text_x) = if predict { (0.0, 33.0) } else { (FOOT, 23.0) };
         let scroll = v.items.len() > v.page_size.max(1);
+        // 声の1段目の行は、右端に「›」を付ける (Enterで2段目が開く)
+        let more_w = if v.kind == ListKind::Heard { MORE } else { 0.0 };
         let foot_w = hint.as_ref().map(|t| t.1).unwrap_or(0.0) + 22.0;
         let inner_w = if predict {
             (text_x + text_w + 30.0).clamp(95.0, 620.0)
         } else {
-            (text_x + text_w + if note_w > 0.0 { 24.0 + note_w } else { 0.0 } + 8.0 + if scroll { SCROLLER } else { 0.0 }).max(foot_w).clamp(150.0, 620.0)
+            (text_x + text_w + if note_w > 0.0 { 24.0 + note_w } else { 0.0 } + more_w + 8.0 + if scroll { SCROLLER } else { 0.0 }).max(foot_w).clamp(150.0, 620.0)
         };
         let inner_h = 1.0 + PAD + ROW * rows.len() as f32 + foot_h + 1.0;
         let (cw, ch) = (inner_w + SHADOW * 2.0, inner_h + SHADOW * 2.0);
@@ -641,10 +645,18 @@ fn redraw() {
                     let asc = first_baseline(&nl);
                     text(rt, &nl, l + 9.0, base - asc - 1.0, if selected { rgba(0xffffff, 0.9) } else { rgba(MAC_SECONDARY, 1.0) });
                 }
+                if more_w > 0.0 {
+                    if let Some(br) = brush(rt, if selected { white } else { rgba(MAC_SECONDARY, 1.0) }) {
+                        let (x, y) = (sel_r - 8.0, y0 + ROW / 2.0);
+                        for dy in [-3.8, 3.8] {
+                            rt.DrawLine(D2D_POINT_2F { x: x - 3.8, y: y + dy }, D2D_POINT_2F { x, y }, &br, 1.4, None);
+                        }
+                    }
+                }
                 if *badge {
                     // Mac版: 注釈の無い候補の、学習・半角・順位・打ち間違いの直しは、朱の薄い地に朱の字の札
                     if let Some((bl, bw, bh)) = nl {
-                        let (br_, cy) = (sel_r - 6.0, y0 + ROW / 2.0 - 0.5);
+                        let (br_, cy) = (sel_r - more_w - 6.0, y0 + ROW / 2.0 - 0.5);
                         let pill = D2D_RECT_F { left: br_ - bw - 8.0, top: cy - 6.5, right: br_, bottom: cy + 6.5 };
                         if let Some(b) = brush(rt, if selected { rgba(0xffffff, 0.25) } else { rgba(select_color(&th), 0.15) }) {
                             rt.FillRoundedRectangle(&rrect(pill.left, pill.top, pill.right, pill.bottom, 2.0), &b);
@@ -656,19 +668,19 @@ fn redraw() {
                         // 注釈は角丸の背景つきの小さな札 (チップ) で出す
                         let pad = 10.0;
                         let bw = nw.min(220.0) + pad;
-                        let nx = sel_r - 6.0 - bw;
+                        let nx = sel_r - more_w - 6.0 - bw;
                         let cy = y0 + ROW / 2.0 - 0.5;
                         let bh = 15.0;
                         if let Some(b) = brush(rt, if selected { rgba(0xffffff, 0.22) } else { rgba(0x000000, 0.07) }) {
                             rt.FillRoundedRectangle(&rrect(nx, cy - bh / 2.0, nx + bw, cy + bh / 2.0, 5.0), &b);
                         }
-                        rt.PushAxisAlignedClip(&D2D_RECT_F { left: nx, top: y0, right: sel_r - 2.0, bottom: y0 + ROW }, D2D1_ANTIALIAS_MODE_ALIASED);
+                        rt.PushAxisAlignedClip(&D2D_RECT_F { left: nx, top: y0, right: sel_r - more_w - 2.0, bottom: y0 + ROW }, D2D1_ANTIALIAS_MODE_ALIASED);
                         text(rt, nl, nx + pad / 2.0, cy - nh / 2.0, if selected { white } else { rgba(0x5f5f63, 1.0) });
                         rt.PopAxisAlignedClip();
                     } else {
-                        let nx = sel_r - 4.0 - nw.min(220.0);
+                        let nx = sel_r - more_w - 4.0 - nw.min(220.0);
                         let asc = first_baseline(nl);
-                        rt.PushAxisAlignedClip(&D2D_RECT_F { left: nx, top: y0, right: sel_r - 2.0, bottom: y0 + ROW }, D2D1_ANTIALIAS_MODE_ALIASED);
+                        rt.PushAxisAlignedClip(&D2D_RECT_F { left: nx, top: y0, right: sel_r - more_w - 2.0, bottom: y0 + ROW }, D2D1_ANTIALIAS_MODE_ALIASED);
                         text(rt, nl, nx, base - asc - 1.0, if selected { white } else { rgba(MAC_NOTE, 1.0) });
                         rt.PopAxisAlignedClip();
                     }
@@ -860,7 +872,7 @@ fn row_mark(c: &tzk_core::Cand, kind: ListKind) -> Mark {
     if c.learned {
         tags.push("学習".into());
     }
-    if kind == ListKind::Convert && c.kind == CandKind::Normal && !c.text.is_empty() {
+    if matches!(kind, ListKind::Convert | ListKind::Heard) && c.kind == CandKind::Normal && !c.text.is_empty() {
         if c.text.chars().all(|x| x.is_ascii_graphic()) {
             tags.push("半角".into());
         } else if c.text.chars().all(|x| ('\u{ff01}'..='\u{ff5e}').contains(&x)) {

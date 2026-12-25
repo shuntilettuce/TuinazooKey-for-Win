@@ -287,6 +287,8 @@ pub enum ListKind {
     Predict,
     /// 選んだ文に使う道具の一覧
     Tools,
+    /// 声で入れた文の1段目 (どの語として聞き取ったか)。どの行にも、開くと2段目がある
+    Heard,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -805,7 +807,7 @@ impl Composer {
                     false => self.foot.clone(),
                 },
                 grouped: cfg.group_cands,
-                kind: ListKind::Convert,
+                kind: if c.hearing() { ListKind::Heard } else { ListKind::Convert },
             });
             return v;
         }
