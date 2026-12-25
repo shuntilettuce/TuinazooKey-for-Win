@@ -3,7 +3,7 @@
 //! 読み全体を1つで選ぶ時 (短い文・区切りを動かした時) は、
 //!   全体の変換 → カタカナ・ひらがな → 読みの先頭の一部の語 (長い順)
 //! 長い文の時は、先頭の文節の候補を前に足す。
-//! 日付・顔文字・英字と、その後ろの文字種の形は、読み全体が当たった時だけ前に出る。
+//! 顔文字・英字と、その後ろの文字種の形は、読み全体が当たった時だけ前に出る。「きのう」などの日付は2番目から並ぶ。
 
 use super::*;
 use crate::template;
@@ -23,15 +23,17 @@ const ITERATION: [(&str, &[&str]); 4] = [
     ("おなじ", &["々"]),
 ];
 pub(super) const RULED_NOTE: &str = "罫線";
+pub(super) const DATE_NOTE: &str = "日付";
 const RULED_AT: usize = 7;
 /// 先頭の一部の語を引く長さの上限
 const PREFIX_LEN: usize = 10;
 
 /// 読み (units) の候補の一覧。clauses はいま見えている変換、edited は区切りを自分で動かしたか。
+/// keep なら、いま見えている形をそのまま1番目に置く (確定を取り消した文)。
 /// `svc.left`・`svc.right` はこの読みの左右の文にしておく。
-pub(super) fn build(svc: &mut Services, units: &[Uc], clauses: &[Clause], edited: bool) -> Vec<Cand> {
+pub(super) fn build(svc: &mut Services, units: &[Uc], clauses: &[Clause], edited: bool, keep: bool) -> Vec<Cand> {
     let reading: String = units.iter().map(|u| u.ch).collect();
-    let v = raw(svc, units, &reading, clauses, edited);
+    let v = raw(svc, units, &reading, clauses, edited, keep);
     let mut v = apply_ranks(svc.hist, units, v);
     let r: Vec<char> = reading.chars().collect();
     let mut learned: Vec<(usize, Vec<String>)> = Vec::new();
@@ -43,7 +45,8 @@ pub(super) fn build(svc: &mut Services, units: &[Uc], clauses: &[Clause], edited
         c.learned = learned.iter().any(|(u, w)| *u == c.used && w.contains(&c.text));
     }
     if svc.cfg.group_cands {
-        v = group_candidates(v);
+        let dates = svc.cfg.show_dates && !crate::dates::relative_candidates(&reading).is_empty();
+        v = group_candidates(v, dates);
     }
     v
 }
@@ -99,7 +102,7 @@ fn raise(v: &mut Vec<Cand>, at: usize, c: Cand) -> bool {
     true
 }
 
-fn raw(svc: &mut Services, units: &[Uc], reading: &str, clauses: &[Clause], edited: bool) -> Vec<Cand> {
+fn raw(svc: &mut Services, units: &[Uc], reading: &str, clauses: &[Clause], edited: bool, keep: bool) -> Vec<Cand> {
     let cfg = svc.cfg;
     let data = svc.data;
     let n = units.len();
@@ -288,16 +291,17 @@ fn raw(svc: &mut Services, units: &[Uc], reading: &str, clauses: &[Clause], edit
     }
     if cfg.show_genre {
         if let Some(ws) = data.genre.get(reading) {
-            // 本家2.797と同じく、読み全体がジャンル辞書の語と一致したら、その語を注釈つきで1番目から並べる
-            // (ほうそうし→方相氏、あみ→Amy。普通の変換で1番目に出た語でも注釈を付けて上に置く)。ライブ変換には混ぜない
+            // 本家と同じく、読み全体がジャンル辞書の語と一致したら、その語を注釈つきで1番目から並べる
+            // (ほうそうし→方相氏、あみ→Amy。普通の変換で1番目に出た語でも注釈を付けて上に置く)。
+            // 前に選んで1番目に来ている語があれば、その後ろに置く。ライブ変換には混ぜない
             let mut words: Vec<Cand> = Vec::new();
             for w in ws {
                 let note = if w.hint.is_empty() { w.genre.to_string() } else { format!("{}・{}", w.genre, w.hint) };
                 push(&mut words, Cand::with(w.surface.clone(), note).used(n));
             }
             v.retain(|c| !words.iter().any(|w| c.text == w.text && c.used == n));
-            words.append(&mut v);
-            v = words;
+            let at = usize::from(v.first().is_some_and(|c| c.used == n && learned.contains(&c.text)));
+            v.splice(at..at, words);
         }
     }
     // 先頭の文節の候補は、いま見えている物を1番目に、ほかは長い順
@@ -336,7 +340,7 @@ fn raw(svc: &mut Services, units: &[Uc], reading: &str, clauses: &[Clause], edit
             push(&mut v, c);
         }
         for s in crate::extras::era_first_year(reading).into_iter().chain(crate::extras::era_year(reading)) {
-            push(&mut v, Cand::with(s, "日付").used(n));
+            push(&mut v, Cand::with(s, DATE_NOTE).used(n));
         }
     }
     if cfg.show_numbers {
@@ -349,13 +353,8 @@ fn raw(svc: &mut Services, units: &[Uc], reading: &str, clauses: &[Clause], edit
             push(&mut v, Cand::with(s, "数字表記").used(n));
         }
     }
-    // 日付・英字・顔文字は一覧の前に出し、その後ろに文字種の形が続く
+    // 英字・顔文字は一覧の前に出し、その後ろに文字種の形が続く
     let mut front: Vec<Cand> = Vec::new();
-    if cfg.show_dates {
-        for s in crate::dates::relative_candidates(reading) {
-            push(&mut front, Cand::with(s, "日付").used(n));
-        }
-    }
     if cfg.show_letters {
         if let Some(ls) = data.letters.get(reading) {
             // 本家はギリシャ文字だけが前に出る。英字は1番目の候補の後ろに置く
@@ -393,7 +392,7 @@ fn raw(svc: &mut Services, units: &[Uc], reading: &str, clauses: &[Clause], edit
     // ユーザ辞書の日付と乱数のひな形: 読み全体が一致した時に、いまの日付などにして1番目から並べる
     let words_of = svc.user.iter().filter(|w| w.reading == reading && template::has(&w.surface));
     for (i, w) in words_of.enumerate() {
-        let note = if w.surface.contains("<date ") { "日付" } else { "乱数" };
+        let note = if w.surface.contains("<date ") { DATE_NOTE } else { "乱数" };
         raise(&mut v, i, Cand::with(template::expand(&w.surface), note).used(n));
     }
     // 打ち間違いの直し (Mac版の「もしかして」): ユーザ辞書と学習した語から、読みが1字違いの物
@@ -445,6 +444,14 @@ fn raw(svc: &mut Services, units: &[Uc], reading: &str, clauses: &[Clause], edit
     }
     if text::to_hiragana(reading) == RULED_READING {
         ruled_lines(&mut v, n, svc.hist.get(reading));
+    }
+    if keep {
+        raise(&mut v, 0, Cand::plain(surfaces(clauses)).used(n));
+    }
+    // 「きのう」「あした」などの日付は、1番目の候補のすぐ後ろに並べる (本家2.874)
+    if cfg.show_dates {
+        let at = v.len().min(1);
+        v.splice(at..at, crate::dates::relative_candidates(reading).into_iter().map(|s| Cand::with(s, DATE_NOTE).used(n)));
     }
     v
 }

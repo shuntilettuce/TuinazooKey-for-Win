@@ -1,0 +1,42 @@
+# 「きのう」の日付 (本家2.874)。1番目は漢字、2番目から日付。まとめる設定では「日付」のフォルダに入る
+wait 1200
+set live 1
+set dict_arrow 0
+type kinou
+wait 300
+key SPACE
+wait 400
+expect 昨日
+key SPACE
+wait 300
+show
+key ESC
+wait 200
+key ESC
+wait 200
+clear
+set group_cands 1
+type kinou
+wait 300
+key SPACE
+wait 400
+expect 昨日
+key SPACE
+wait 400
+show
+key RIGHT
+wait 500
+show
+key DOWN
+wait 300
+show
+key ENTER
+wait 300
+show
+clear
+set group_cands 0
+# 設定の「音声入力の許可を確認する」が見える所まで送る
+set prefs! 9
+wait 500
+set prefs! scroll 2650
+wait 500

@@ -15,7 +15,7 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use tzk_core::compose::MAYBE_NOTE;
+use tzk_core::compose::{MAYBE_NOTE, MISHEARD_NOTE};
 use tzk_core::{CandKind, CandView, ListKind};
 
 // ------------------------------------------------------------------ 色
@@ -515,6 +515,7 @@ fn redraw() {
             Some(c) if c.kind == CandKind::Folder => "Enter／→／↓：フォルダを開く".into(),
             Some(c) if c.kind == CandKind::CloseFolder => "Enter／Esc／←：フォルダを閉じる".into(),
             Some(c) if c.kind == CandKind::Rewrite => "Enter：書き換えする".into(),
+            Some(c) if c.note == MISHEARD_NOTE => format!("聞き違い：声が『{}』だった時の候補です", c.fixed),
             // 再変換した文では、どの行でも言い換え案を出せる
             Some(_) if v.items.iter().any(|c| c.kind == CandKind::Rewrite) => "Ctrl+Shift+5：言い換え案".into(),
             Some(c) if c.learned => FOOT_LEARNED.into(),
@@ -845,7 +846,7 @@ enum Mark {
     None,
     /// 灰色の字: 「日付 ・ 半角」「カタカナ ・ ▼」
     Note(String),
-    /// 朱の札: 「学習」「半角」「学習・▲▲」「もしかして」
+    /// 朱の札: 「学習」「半角」「学習・▲▲」「もしかして」「聞き違い」
     Badge(String),
 }
 
@@ -855,7 +856,7 @@ fn row_mark(c: &tzk_core::Cand, kind: ListKind) -> Mark {
     if kind == ListKind::Predict {
         return Mark::None;
     }
-    let maybe = c.note == MAYBE_NOTE;
+    let maybe = c.note == MAYBE_NOTE || c.note == MISHEARD_NOTE;
     let mut tags: Vec<String> = Vec::new();
     if c.learned {
         tags.push("学習".into());
@@ -871,7 +872,7 @@ fn row_mark(c: &tzk_core::Cand, kind: ListKind) -> Mark {
         tags.push(tzk_core::compose::rank_mark(c.rank));
     }
     if maybe {
-        tags.push(MAYBE_NOTE.into());
+        tags.push(c.note.clone());
     }
     if c.note.is_empty() || maybe {
         return if tags.is_empty() { Mark::None } else { Mark::Badge(tags.join("・")) };
@@ -896,6 +897,7 @@ mod tests {
         assert_eq!(m(c("10", "", false, 0)), Mark::Badge("半角".into()));
         assert_eq!(m(c("猫", "", true, 1)), Mark::Badge("学習・▲".into()));
         assert_eq!(m(c("シミュレーション", "もしかして", false, 0)), Mark::Badge("もしかして".into()));
+        assert_eq!(m(c("月末", "聞き違い", false, 0)), Mark::Badge("聞き違い".into()));
         assert_eq!(m(c("猫", "", false, 0)), Mark::None);
         assert_eq!(m(c("Hello World", "", false, 0)), Mark::None);
         assert_eq!(row_mark(&c("neko", "学習", true, 1), ListKind::Predict), Mark::None);

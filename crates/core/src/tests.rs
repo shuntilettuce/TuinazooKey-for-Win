@@ -2515,14 +2515,19 @@ fn zenz_keeps_voiced_kana() {
     }
 }
 
-/// 「表記/読み/品詞|…」を聞き取った語にする。品詞は k = 助詞・助動詞、省けば名詞
+/// 「表記/読み/品詞|…」を聞き取った語にする。品詞は k = 助詞・助動詞、省けば名詞。
+/// その後ろに、聞き違いの候補「置き換わる表記>表記>読み>差」を / で続ける
 fn heard(s: &str) -> Vec<Heard> {
     let id = |p: &str| (1..3000).find(|&i| (crate::pos::class(i) == b'1') == (p == "k") && crate::pos::class(i) != b'2' && crate::pos::class(i) != b'4').unwrap();
     s.split('|')
         .map(|w| {
             let v: Vec<&str> = w.split('/').collect();
             let p = id(v.get(2).copied().unwrap_or(""));
-            Heard { text: v[0].into(), reading: v.get(1).unwrap_or(&v[0]).to_string(), lid: p, rid: p }
+            let other = |s: &&str| {
+                let f: Vec<&str> = s.split('>').collect();
+                Misheard { was: f[0].into(), text: f[1].into(), reading: f[2].into(), cost: f[3].parse().unwrap() }
+            };
+            Heard { text: v[0].into(), reading: v.get(1).unwrap_or(&v[0]).to_string(), lid: p, rid: p, others: v.iter().skip(3).map(other).collect() }
         })
         .collect()
 }
@@ -2542,6 +2547,68 @@ fn heard_text_is_editable() {
     r.key(Key::Enter);
     r.key(Key::Enter);
     assert_eq!(r.out, "明日は雨が降ります。");
+}
+
+/// 聞き違いの候補は、普通の候補の2番目から並ぶ。選ぶと、その語の読みも替わり、後ろの文はそのまま残る
+#[test]
+fn misheard_words_are_offered() {
+    const LONG: &str = "結末/けつまつ//結末>月末>げつまつ>900/結末>血祭り>ちまつり>5000/結末に>月末は>げつまつわ>2000|に/に/k|道具/どうぐ//道具>同僚>どうりょう>700|の/の/k|経験/けいけん//経験>点検>てんけん>300|を/を/k|し/し/k|ます/ます/k";
+    let cands = |r: &Rig| -> Vec<(String, String)> { r.view().cands.unwrap().items.iter().map(|c| (c.text.clone(), c.note.clone())).collect() };
+    let mut r = Rig::new();
+    r.hear(LONG);
+    r.key(Key::Space);
+    let v = cands(&r);
+    assert_eq!(v[0].0, "結末に");
+    // 近い順。助詞の付いた文節の形になる
+    let want = ["月末に", "月末は", "血祭りに"].map(|s| (s.to_string(), "聞き違い".to_string()));
+    assert_eq!(v[1..4], want, "{v:?}");
+    assert_ne!(v[4].1, "聞き違い");
+    r.key(Key::Space);
+    assert_eq!(r.view().text, "月末に道具の経験をします");
+    assert_eq!(r.view().cands.unwrap().title, "げつまつに");
+    r.key(Key::Right);
+    // 次の文節は、その文節の候補だけになる
+    assert_eq!(r.view().text, "月末に道具の経験をします");
+    assert_eq!(cands(&r)[1], ("同僚の".into(), "聞き違い".into()));
+    r.key(Key::Right);
+    let v = cands(&r);
+    assert_eq!((v[0].0.as_str(), v[1].0.as_str()), ("経験をします", "点検をします"));
+    // 戻って選び直しても、選んだ形が残っている
+    r.key(Key::Left);
+    r.key(Key::Left);
+    assert_eq!(r.view().text, "月末に道具の経験をします");
+    r.key(Key::Right);
+    r.key(Key::Right);
+    r.key(Key::Char('2'));
+    r.key(Key::Enter);
+    assert_eq!(r.out, "月末に道具の点検をします");
+    assert_eq!(r.c.last_reading(), "げつまつにどうぐのてんけんをします");
+    // 聞き違いの直しは、かなの変換には学習しない
+    assert!(r.hist.get("けつまつに").is_empty() && r.hist.get("げつまつに").is_empty());
+}
+
+/// 短い文は、文全体を1つの候補として選ぶ。読みを変えた所の聞き違いは出さない
+#[test]
+fn misheard_words_in_short_text() {
+    let mut r = Rig::new();
+    r.hear("経験/けいけん//経験>点検>てんけん>300|中/ちゅう|です/です/k/です>でした>でした>600");
+    r.key(Key::Space);
+    let v = r.view().cands.unwrap();
+    let at = v.items.iter().filter(|c| c.note == "聞き違い").map(|c| c.text.as_str()).collect::<Vec<_>>();
+    assert_eq!(at, ["点検中です", "経験中でした"]);
+    r.key(Key::Space);
+    assert_eq!(r.view().text, "点検中です");
+    r.key(Key::Enter);
+    assert_eq!((r.out.as_str(), r.c.last_reading()), ("点検中です", "てんけんちゅうです"));
+
+    let mut r = Rig::new();
+    r.hear("経験/けいけん//経験>点検>てんけん>300");
+    r.key(Key::Escape);
+    r.key(Key::Backspace);
+    r.key(Key::Space);
+    if let Some(v) = r.view().cands {
+        assert!(v.items.iter().all(|c| c.note != "聞き違い"));
+    }
 }
 
 /// 打っている途中の文があれば、カーソルの所に入る
@@ -2565,4 +2632,338 @@ fn heard_text_goes_to_the_caret() {
     // 続けて打った字も、その後ろに入る
     r.typ("ka");
     assert_eq!(r.view().text, "あい山かう");
+}
+
+// ---------------------------------------------------------------- 本家2.874の追従
+
+const CTRL: Mods = Mods { shift: false, ctrl: true };
+const QUOTE: Key = Key::Char('"');
+
+impl Rig {
+    /// 確定の取り消しで戻した時の、入力の芯の側 (文書から消すのはTSF側)。
+    fn restore(&mut self, words: &[(&str, &str)]) {
+        let words: Vec<(String, String)> = words.iter().map(|(s, r)| (s.to_string(), r.to_string())).collect();
+        let mut e = engine().lock().unwrap();
+        let left = self.out.clone();
+        let mut s = Services { engine: Some(&mut e), data: data(), hist: &mut self.hist, table: &self.table, cfg: &self.cfg, user: &self.user, left: &left, right: "", typed: None, zenz: None, zenz_defer: false };
+        self.c.restore(&words, &mut s);
+    }
+    /// 一覧で want を選ぶ。
+    fn choose(&mut self, want: &str) {
+        for _ in 0..80 {
+            self.key(Key::Space);
+            if self.view().text == want {
+                return;
+            }
+        }
+        panic!("『{want}』が候補に無い");
+    }
+}
+
+/// 選んだ候補の終わりが々・かななら、その字に濁点が付く。違えば読みに付く。
+#[test]
+fn voicing_on_the_chosen_surface() {
+    for (typed, chosen, all, want) in [
+        ("hitobito", "人々", false, ["人々\u{3099}", "人々\u{309a}", "人々"]),
+        ("hitobito", "人びと", true, ["人びど", "人びと\u{309a}", "人びと"]),
+        ("hitobitoga", "人々が", true, ["人々か\u{309a}", "人々か", "人々が"]),
+        ("samazama", "様々", true, ["様々\u{3099}", "様々\u{309a}", "様々"]),
+        ("onaji", "々", true, ["々\u{3099}", "々\u{309a}", "々"]),
+    ] {
+        let mut r = Rig::new();
+        r.cfg.voicing_all = all;
+        r.typ(typed);
+        r.choose(chosen);
+        for w in want {
+            r.key_m(QUOTE, SHIFT);
+            assert_eq!(r.view().text, w, "{typed}");
+        }
+        r.key_m(QUOTE, SHIFT);
+        let now = r.view().text;
+        let mut q = Rig { c: std::mem::take(&mut r.c), ..Rig::new() };
+        q.key(Key::Enter);
+        assert_eq!(q.out, now, "{typed}");
+    }
+    // 漢字で終わる候補では、読みに付く
+    let mut r = Rig::new();
+    r.cfg.voicing_all = true;
+    r.typ("dou");
+    r.choose("動");
+    r.key_m(QUOTE, SHIFT);
+    assert_eq!(r.view().text, "どゔ");
+    // 付けた字は、⌫で一緒に消える。スペースでは、付けた形から選び直せる
+    let mut r = Rig::new();
+    r.typ("hitobito");
+    r.choose("人々");
+    r.key_m(QUOTE, SHIFT);
+    r.key(Key::Space);
+    assert_eq!(r.view().text, "人々\u{3099}");
+    r.key(Key::Escape);
+    r.key(Key::Backspace);
+    assert_eq!(r.view().reading, "人");
+}
+
+/// 打っている途中に付けた時は、次のキーまで読みのまま見せる。
+#[test]
+fn voicing_shows_the_reading_until_the_next_key() {
+    let mut r = Rig::new();
+    r.cfg.voicing_all = true;
+    r.typ("hitobito");
+    assert_eq!(r.view().text, "人々");
+    r.key_m(QUOTE, SHIFT);
+    assert_eq!(r.view().text, "ひとびど");
+    r.key_m(QUOTE, SHIFT);
+    r.key_m(QUOTE, SHIFT);
+    assert_eq!(r.view().text, "ひとびと");
+    r.typ("ga");
+    assert_eq!(r.view().text, "人々が");
+    let mut r = Rig::new();
+    r.typ("hitobito");
+    r.key_m(QUOTE, SHIFT);
+    let shown = r.view().text;
+    r.key(Key::Enter);
+    assert_eq!(r.out, shown);
+}
+
+/// 「きのう」などの日付は2番目から並ぶ。候補をまとめる設定では、2番目が「日付」のフォルダになる。
+#[test]
+fn dates_come_after_the_first_candidate() {
+    for (typed, reading) in [("kinou", "きのう"), ("asita", "あした"), ("kyou", "きょう"), ("raigetu", "らいげつ"), ("kotosi", "ことし"), ("getuyoubi", "げつようび")] {
+        let want = crate::dates::relative_candidates(reading);
+        assert!(!want.is_empty());
+        let mut r = Rig::new();
+        r.typ(typed);
+        r.key(Key::Space);
+        let c = r.view().cands.unwrap();
+        assert_ne!(c.items[0].note, "日付", "{typed}");
+        assert_eq!(c.sel, 0);
+        let got: Vec<&str> = c.items[1..=want.len()].iter().map(|c| c.text.as_str()).collect();
+        assert_eq!(got, want, "{typed}");
+        // 1番目から↑で出るのは、文字種の形
+        r.key(Key::Up);
+        assert_eq!(r.view().text, reading);
+
+        let mut r = Rig::new();
+        r.cfg.group_cands = true;
+        r.typ(typed);
+        r.key(Key::Space);
+        let c = r.view().cands.unwrap();
+        // 「きょう」はジャンル辞書のKYOが1番目で、その上に辞書の見出しが付く
+        let at = c.items.iter().position(|c| c.kind == CandKind::Folder).unwrap();
+        assert_eq!((at, c.items[at].text.as_str()), (if typed == "kyou" { 2 } else { 1 }, format!("日付（{}件）", want.len()).as_str()), "{typed}");
+        assert!(c.items[at].children.iter().all(|c| c.note == "日付"));
+        // スペースではフォルダに入らず、↓で開く
+        r.key(Key::Down);
+        r.key(Key::Down);
+        assert_eq!(r.view().text, want[0], "{typed}");
+    }
+    let mut r = Rig::new();
+    r.cfg.show_dates = false;
+    r.typ("kinou");
+    r.key(Key::Space);
+    assert!(r.view().cands.unwrap().items.iter().all(|c| c.note != "日付"));
+}
+
+/// 文節の削除: 選んでいる所から1文節ずつ消える。Ctrl+Zで1つずつ戻る。
+#[test]
+fn cut_clauses_while_selecting() {
+    for key in [Key::Backspace, Key::Delete] {
+        let mut r = Rig::new();
+        r.typ("kyouhaiitennkidesune");
+        r.key(Key::Space);
+        let first = r.view().spans[0].len;
+        let text = r.view().text;
+        r.key_m(key, SHIFT);
+        assert_eq!(r.view().text, text.chars().skip(first).collect::<String>());
+        assert!(r.c.is_converting());
+        let rest = r.view().reading;
+        r.key_m(key, SHIFT);
+        while !r.c.is_empty() {
+            r.key_m(key, SHIFT);
+        }
+        assert_eq!(r.out, "");
+        // 全部消した後でも戻せる
+        assert!(r.c.can_uncut());
+        let mut last = String::new();
+        while r.c.can_uncut() {
+            assert!(r.key_m(Key::Char('z'), CTRL));
+            assert!(!r.c.is_converting());
+            last = r.view().reading;
+            if last.chars().count() < 9 {
+                assert!(rest.ends_with(&last), "{rest} {last}");
+            }
+        }
+        assert_eq!(last, "きょうはいいてんきですね");
+        assert_eq!(r.view().text, "今日はいい天気ですね");
+        r.key_m(Key::Char('z'), CTRL);
+        assert_eq!(r.view().text, "今日はいい天気ですね");
+    }
+}
+
+/// 打っている途中では、カーソルの後ろの1文節が消える。カーソルが終わりにあれば何も消えない。
+#[test]
+fn cut_clauses_while_typing() {
+    let mut r = Rig::new();
+    r.typ("kyouhaiitennkidesune");
+    r.key_m(Key::Backspace, SHIFT);
+    assert_eq!(r.view().text, "今日はいい天気ですね");
+    r.key_m(Key::Char('a'), CTRL);
+    r.key_m(Key::Delete, SHIFT);
+    let v = r.view();
+    assert!(v.text.ends_with("天気ですね") && v.text.chars().count() < 10, "{}", v.text);
+    assert_eq!(v.caret, 0);
+    r.key_m(Key::Char('z'), CTRL);
+    assert_eq!((r.view().reading.as_str(), r.view().caret), ("きょうはいいてんきですね", 0));
+    // 消した後に打つと、もう戻せない
+    r.key_m(Key::Delete, SHIFT);
+    r.typ("a");
+    let text = r.view().text;
+    assert!(!r.c.can_uncut());
+    r.key_m(Key::Char('z'), CTRL);
+    assert_eq!(r.view().text, text);
+    r.key(Key::Backspace);
+    r.key_m(Key::Char('z'), CTRL);
+    assert_ne!(r.view().reading, "きょうはいいてんきですね");
+    // ライブ変換がオフでも、変換した形を見せている間とかなのままの間は消えない
+    let mut r = Rig::new();
+    r.cfg.live = false;
+    r.typ("kyouhaiitennkidesune");
+    r.key_m(Key::Backspace, SHIFT);
+    assert_eq!(r.view().text, "きょうはいいてんきですね");
+    r.key(Key::Space);
+    r.key_m(Key::Backspace, SHIFT);
+    assert_eq!(r.view().text, "今日はいい天気ですね");
+}
+
+/// 選び終えた文節は残る。
+#[test]
+fn cut_keeps_the_clauses_already_chosen() {
+    let mut r = Rig::new();
+    r.typ("watasihagakkouniikimasu");
+    r.key(Key::Space);
+    r.key(Key::Right);
+    let chosen = r.view().spans[0].len;
+    let done: String = r.view().text.chars().take(chosen).collect();
+    while r.c.is_converting() {
+        r.key_m(Key::Delete, SHIFT);
+    }
+    assert_eq!(r.view().text, done);
+    r.key_m(Key::Delete, SHIFT);
+    assert_eq!(r.view().text, done);
+    r.key(Key::Enter);
+    assert_eq!(r.out, done);
+}
+
+/// 確定の取り消し: 戻した形のまま見せ、Enterで確定、Escでも消えない。スペースと←で選び直せる。
+#[test]
+fn undone_commit() {
+    let start = || {
+        let mut r = Rig::new();
+        r.restore(&[("経", "きょう")]);
+        assert_eq!((r.view().text.as_str(), r.view().caret, r.view().reading.as_str()), ("経", 1, "きょう"));
+        assert!(r.c.is_undone());
+        r
+    };
+    for k in [Key::Enter, Key::Escape] {
+        let mut r = start();
+        r.key(k);
+        assert!(r.c.is_empty());
+        assert_eq!(r.out, "経");
+        assert_eq!(r.c.last_reading(), "きょう");
+    }
+    for k in [Key::Space, Key::Left] {
+        let mut r = start();
+        r.key(k);
+        let c = r.view().cands.unwrap();
+        assert_eq!((c.sel, c.items[0].text.as_str(), c.items[1].note.as_str()), (0, "経", "日付"));
+        assert!(c.items.iter().all(|c| c.kind != CandKind::Rewrite));
+        assert!(!r.c.is_undone());
+        // 選んでいる間のCtrl+Backspaceでは変わらない。Escで戻した形に戻る
+        r.key_m(Key::Backspace, CTRL);
+        assert_eq!(r.view().text, "経");
+        r.key(Key::Escape);
+        assert!(r.c.is_undone());
+        assert_eq!(r.view().text, "経");
+        r.key(Key::Enter);
+        assert_eq!(r.out, "経");
+    }
+    // 選び終えた後は、いつもの入力と同じ (次の字で全部を確定する)
+    let mut r = start();
+    r.key(Key::Space);
+    r.key(Key::Right);
+    assert!(!r.c.is_undone());
+    r.c.reconv_rest(1100);
+    r.typ("ha");
+    r.key(Key::Enter);
+    assert!(r.out.starts_with('経'), "{}", r.out);
+    // ⌫は、読みの終わりの1字を消して変換し直す
+    let mut r = start();
+    r.key(Key::Backspace);
+    assert_eq!(r.view().reading, "きょ");
+    assert!(!r.c.is_undone());
+    // 直した後のCtrl+Backspaceで、文が消えない
+    r.key_m(Key::Backspace, CTRL);
+    assert_eq!(r.view().reading, "きょ");
+    // Delete・文節の削除・もう一度の取り消しでは変わらない
+    let mut r = start();
+    for (k, m) in [(Key::Delete, Mods::default()), (Key::Delete, SHIFT), (Key::Backspace, SHIFT), (Key::Backspace, CTRL), (Key::Char('z'), CTRL)] {
+        r.key_m(k, m);
+        assert_eq!(r.view().text, "経");
+        assert!(r.c.is_undone());
+    }
+    // すぐに打った字は後ろに付き、手を止めてから打つと、確定して次の文になる
+    r.typ("ha");
+    assert_eq!((r.view().text.as_str(), r.out.as_str()), ("経は", ""));
+    let mut r = start();
+    r.c.reconv_rest(1100);
+    r.typ("ha");
+    assert_eq!((r.view().reading.as_str(), r.out.as_str()), ("は", "経"));
+}
+
+/// 長い文も、戻した形の全部が1番目に来る。読みの分からない所は、辞書から推定する。
+#[test]
+fn undone_sentence_and_guessed_readings() {
+    let mut r = Rig::new();
+    r.user = vec![UserWord { reading: "ちゅいな".into(), surface: "鎮菜".into(), kind: String::new(), pack: String::new() }];
+    r.restore(&[("これは元からある文です", ""), ("今日", "きょう")]);
+    assert!(r.view().reading.starts_with("これはもとからある") && r.view().reading.ends_with("ですきょう"));
+    r.key(Key::Space);
+    assert_eq!(r.view().cands.unwrap().items[0].text, "これは元からある文です今日");
+    r.key(Key::Enter);
+    assert_eq!(r.out, "これは元からある文です今日");
+    for (text, want) in [
+        ("今日の天気は", "きょうのてんきは"),
+        ("明日は雨です。", "あしたはあめです。"),
+        ("abc ", "abc "),
+        ("学校へ行きました", "がっこうへいきました"),
+        ("東京都に住んでいる", "とうきょうとにすんでいる"),
+        ("鎮菜は食べる", "ちゅいなはたべる"),
+        ("コンピュータの使い方", "こんぴゅーたのつかいかた"),
+        ("𠮟る", "しかる"),
+        ("変換エンジンを換装した", "へんかんえんじんをかんそうした"),
+        ("一人で映画を見に行った", "ひとりでえいがをみにいった"),
+        ("明日の朝は早い", "あしたのあさははやい"),
+        ("人々が集まる", "ひとびとがあつまる"),
+        ("お金が足りない", "おかねがたりない"),
+        ("音声入力を試す", "おんせいにゅうりょくをためす"),
+        ("設定を開いて閉じる", "せっていをひらいてとじる"),
+    ] {
+        let mut r = Rig { user: r.user.clone(), ..Rig::new() };
+        r.restore(&[(text, "")]);
+        assert_eq!((r.view().text.as_str(), r.view().reading.as_str()), (text, want));
+    }
+}
+
+/// 打っている途中のCtrl+Backspaceは、今までどおり読みを全部消す。候補を選んでいる間は、学習を忘れる。
+#[test]
+fn ctrl_backspace_stays_the_same_while_typing() {
+    let mut r = Rig::new();
+    r.typ("kyou");
+    r.key_m(Key::Backspace, CTRL);
+    assert!(r.c.is_empty());
+    let mut r = Rig::new();
+    r.typ("kyou");
+    r.key(Key::Space);
+    r.key_m(Key::Backspace, CTRL);
+    assert_eq!(r.view().cands.unwrap().foot, "学習語ではありません");
 }

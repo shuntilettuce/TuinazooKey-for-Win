@@ -52,6 +52,9 @@ pub(super) enum Op {
     Escape,
     Backspace,
     Delete,
+    /// 文節の削除 (Shift+Backspace・Shift+Delete) と、その取り消し (Ctrl+Z)
+    CutClause,
+    Uncut,
     Next,
     Prev,
     PageDown,
@@ -98,6 +101,7 @@ pub(super) fn op(key: Key, m: Mods, cfg: &Config) -> Op {
                 'f' => Op::Forward,
                 'i' => Op::Shrink,
                 'o' => Op::Extend,
+                'z' if !m.shift => Op::Uncut,
                 'j' => Op::Form(Form::Hira),
                 'k' => Op::Form(Form::KataTurn),
                 'l' => Op::Form(Form::Full),
@@ -112,6 +116,7 @@ pub(super) fn op(key: Key, m: Mods, cfg: &Config) -> Op {
         Key::Space => Op::Space(m.shift),
         Key::Enter => Op::Enter,
         Key::Escape => Op::Escape,
+        Key::Backspace | Key::Delete if m.shift => Op::CutClause,
         Key::Backspace => Op::Backspace,
         Key::Delete => Op::Delete,
         Key::Down => Op::Next,
@@ -151,13 +156,32 @@ pub(super) struct Fixed {
     units: Vec<Uc>,
     conv: Box<Conv>,
     learn: Option<(String, String)>,
+    /// 聞き違いの候補を選んだ時の、その語の読み (ほかの時は空)
+    said: String,
 }
 
 impl Fixed {
     pub fn reading(&self) -> String {
+        if !self.said.is_empty() {
+            return self.said.clone();
+        }
         self.units.iter().map(|u| u.ch).collect()
     }
 }
+
+/// 文節の削除の控え。
+#[derive(Clone, Debug)]
+pub(super) struct Cut {
+    fixed: Vec<Fixed>,
+    units: Vec<Uc>,
+    cursor: usize,
+    reconv: Option<ReconvEdit>,
+    /// 消した直後の様子 (選び終えた文節・読み・カーソル)。ここから変わっていれば、取り消せない
+    after: (String, String, usize),
+}
+
+/// 文節の削除を何回まで取り消せるか
+const CUTS: usize = 16;
 
 /// 候補を選んでいる間の状態。
 #[derive(Clone, Debug)]
@@ -179,6 +203,8 @@ pub(super) struct Conv {
     pub text: String,
     pub used: usize,
     note: String,
+    /// 聞き違いの候補を選んでいる時の、その語の読み (ほかの時は空)
+    said: String,
     /// 選んだ候補の後ろの読みの変換 (候補の字数ごと)
     rests: Vec<(usize, Vec<Clause>)>,
     /// フォルダを開いている時の、閉じる前の一覧
@@ -319,7 +345,7 @@ const PREDICTIONS: usize = 3;
 /// 予測を出し始める読みの字数 (本家と同じ)
 const PREDICT_FROM: usize = 2;
 
-const ONCE: [&str; 8] = ["計算", "式と答え", "郵便番号", "日付", "時刻", "数字表記", "乱数", "もしかして"];
+const ONCE: [&str; 9] = ["計算", "式と答え", "郵便番号", "日付", "時刻", "数字表記", "乱数", MAYBE_NOTE, MISHEARD_NOTE];
 
 impl Composer {
     /// 変換の左の文脈 (確定済みの文と、選び終えた文節)。
@@ -430,7 +456,92 @@ impl Composer {
         to
     }
 
+    /// いまの様子 (文節の削除を取り消せるかを見る)。
+    fn sign(&self) -> (String, String, usize) {
+        let at = match &self.conv {
+            Some(c) if !c.predict => c.cursor.unwrap_or(c.n),
+            _ => self.head.units.len(),
+        };
+        (self.fixed_text(), self.reading(), at)
+    }
+
+    /// 文節の削除を取り消せるか。
+    pub fn can_uncut(&self) -> bool {
+        self.cuts.last().is_some_and(|c| c.after == self.sign())
+    }
+
+    /// カーソルの後ろの1文節を消す (本家2.874のShift+Delete)。候補を選んでいる間は、選んでいる所から1文節を消し、
+    /// 残りの読みの一覧を開き直す。消す長さは、残りの読みを変換し直した時の先頭の候補の長さ。
+    pub(super) fn cut_clause(&mut self, svc: &mut Services) {
+        let selecting = self.is_converting();
+        if self.preview.is_some() || (!selecting && self.tail.is_empty()) {
+            return;
+        }
+        if !selecting {
+            self.conv = None;
+            self.head.freeze_pending(svc.table);
+        }
+        let mut units = self.units();
+        let n = units.len();
+        let at = if selecting { 0 } else { self.head.units.len() };
+        if at >= n {
+            return;
+        }
+        let before = if selecting { String::new() } else { self.shown().0 };
+        let len = self.first_clause_len(&units[at..], &before, svc);
+        let mut cut = Cut { fixed: self.fixed.clone(), units: units.clone(), cursor: self.sign().2, reconv: self.reconv, after: Default::default() };
+        units.drain(at..at + len);
+        self.conv = None;
+        if !self.reconv_editing() {
+            self.reconv = None;
+        }
+        let open = selecting && !units.is_empty();
+        self.put_units(units, (!selecting).then_some(at));
+        if open {
+            let units = self.units();
+            let clauses = self.convert_units(&units, units.len(), None, None, svc);
+            self.open(clauses, None, true, false, svc);
+        } else if !self.nothing_left() {
+            self.update_live(svc);
+        }
+        cut.after = self.sign();
+        self.cuts.push(cut);
+        if self.cuts.len() > CUTS {
+            self.cuts.remove(0);
+        }
+    }
+
+    /// 読みを変換した時の、先頭の候補の長さ。before は、読みの前に見えている未確定の文。
+    fn first_clause_len(&self, units: &[Uc], before: &str, svc: &mut Services) -> usize {
+        let r: String = units.iter().map(|u| u.ch).collect();
+        let left = self.ctx_left(svc.left) + before;
+        let right = svc.right;
+        let items = with_ctx(svc, &left, right, |s| {
+            s.typed = None;
+            let clauses = split_clauses(s, s.left.to_string(), &r, None, None, true);
+            list::build(s, units, &clauses, false, false)
+        });
+        items.iter().find(|c| c.kind == CandKind::Normal).map_or(units.len(), |c| c.used).clamp(1, units.len())
+    }
+
+    /// 文節の削除を取り消す (本家のCommand+Z)。消した後に何か変えていれば、何もしない。
+    pub(super) fn uncut(&mut self, svc: &mut Services) -> bool {
+        if !self.can_uncut() {
+            self.cuts.clear();
+            return false;
+        }
+        let c = self.cuts.pop().unwrap();
+        self.conv = None;
+        self.preview = None;
+        self.fixed = c.fixed;
+        self.reconv = c.reconv.filter(|r| matches!(r, ReconvEdit::Moved | ReconvEdit::Deleted(_) | ReconvEdit::Typing(_)));
+        self.put_units(c.units, Some(c.cursor));
+        self.update_live(svc);
+        true
+    }
+
     /// 濁点サイクル: カーソルの前の字の濁点・半濁点を1つ進める。かなでなければ何もせずfalse。
+    /// 次のキーまでは、ライブ変換に戻さずに付けた形を見せる (本家2.874と同じ)。
     pub(super) fn turn_voicing(&mut self, svc: &mut Services) -> bool {
         if self.reconv.is_some() || (self.conv.is_none() && !self.head.shown_pending().is_empty()) {
             return false;
@@ -441,11 +552,13 @@ impl Composer {
             Some(c) => c.cursor.filter(|c| *c < n).unwrap_or(n),
             None => self.head.units.len().min(n),
         };
-        // 候補で選んだ直後のヰ・ゝなどは、読みではなくその字に付ける (おどりじ → ゝ → ゞ)
-        if let Some(c) = self.conv.as_ref().filter(|c| !c.predict && at == n && c.used >= n).and_then(|c| voicing::chosen(&c.text)) {
-            let keys = units.iter().map(|u| u.keys.as_str()).collect();
-            units = vec![Uc { ch: c, keys }];
-            at = 1;
+        // 選んでいる候補の終わりがかな・々・踊り字なら、読みではなくその字に付ける (ひとびと → 人々 → 人々゙)
+        if let Some(c) = self.conv.as_ref().filter(|c| !c.predict && at == n && c.used >= n && voicing::on_surface(&c.text)) {
+            // 打ったキーは、1字の候補の時だけ残す
+            let keys: String = if c.text.chars().nth(1).is_none() { units.iter().map(|u| u.keys.as_str()).collect() } else { String::new() };
+            units = c.text.chars().map(|ch| Uc { ch, keys: String::new() }).collect();
+            units[0].keys = keys;
+            at = units.len();
         }
         let text: Vec<char> = units[..at].iter().map(|u| u.ch).collect();
         let Some((cut, put)) = voicing::next(&text, svc.cfg.voicing_all) else { return false };
@@ -457,7 +570,6 @@ impl Composer {
         self.conv = None;
         self.preview = None;
         self.put_units(units, Some(to));
-        self.update_live(svc);
         true
     }
 
@@ -595,12 +707,13 @@ impl Composer {
         let left = self.ctx_left(svc.left);
         let after: String = units[t..].iter().map(|u| u.ch).collect::<String>() + svc.right;
         let typed = typed_of(&units[..t]);
-        let items = with_ctx(svc, &left, &after, |s| {
+        let undone = matches!(self.reconv, Some(ReconvEdit::Undone(_)));
+        let mut items = with_ctx(svc, &left, &after, |s| {
             s.typed = typed;
-            list::build(s, &units[..t], &clauses, edited)
+            list::build(s, &units[..t], &clauses, edited, undone && aligned && self.fixed.is_empty())
         });
-        let mut items = items;
-        if self.reconv.is_some() && svc.cfg.paraphrase {
+        self.add_misheard(&units[..t], &mut items);
+        if self.reconv.is_some() && !undone && svc.cfg.paraphrase {
             items.push(Cand::special(REWRITE, CandKind::Rewrite));
         }
         // カーソルが途中にある時は、選んでいる間はカーソルを終わりに置いて考える
@@ -624,12 +737,32 @@ impl Composer {
             text: first.text,
             used: first.used,
             note: first.note,
+            said: String::new(),
             rests: Vec::new(),
             folder: None,
             dive: Vec::new(),
             predict: false,
         });
         self.settle(svc);
+    }
+
+    /// 声で入れた文なら、1番目の候補の後ろに聞き違いの候補を入れる。units は一覧を作った読み。
+    fn add_misheard(&self, units: &[Uc], items: &mut Vec<Cand>) {
+        let Some(s) = &self.spoken else { return };
+        let Some(i) = items.iter().position(|c| c.kind == CandKind::Normal) else { return };
+        let mut now: Vec<char> = self.fixed.iter().flat_map(|f| f.units.iter().map(|u| u.ch)).collect();
+        let from = now.len();
+        now.extend(units.iter().map(|u| u.ch));
+        // 1番目の候補と同じ範囲 (短い文は文全体、長い文は先頭の文節) を選び直す
+        let used = items[i].used;
+        let new: Vec<Cand> = s
+            .others(&now, from, from + used)
+            .into_iter()
+            .filter(|(t, _)| !items.iter().any(|c| c.text == *t && c.used == used))
+            .take(misheard::MOST)
+            .map(|(t, r)| Cand { fixed: r, ..Cand::with(t, MISHEARD_NOTE).used(used) })
+            .collect();
+        items.splice(i + 1..i + 1, new);
     }
 
     /// 選んでいる行に合わせて、表記と、その後ろの変換をそろえる。
@@ -650,6 +783,7 @@ impl Composer {
             conv.text = c.text.clone();
             conv.used = c.used.clamp(1, conv.n.max(1));
             conv.note = c.note.clone();
+            conv.said = if c.note == MISHEARD_NOTE { c.fixed.clone() } else { String::new() };
         }
         let used = conv.used;
         if used >= conv.n || conv.rest().is_some() {
@@ -680,7 +814,7 @@ impl Composer {
         let back = units.split_off(conv.used.min(units.len()));
         let rest = conv.rest().cloned();
         let learn = learnable(&conv, &units, svc);
-        self.fixed.push(Fixed { text: conv.text.clone(), units, conv: Box::new(conv), learn });
+        self.fixed.push(Fixed { text: conv.text.clone(), units, said: conv.said.clone(), conv: Box::new(conv), learn });
         let done = back.is_empty();
         self.put_units(back, None);
         if !done {
@@ -774,6 +908,7 @@ impl Composer {
         let out = format!("{}{}{}", self.fixed_text(), conv.text, conv.rest_text());
         let own = match conv.selected() {
             Some(c) if conv.predict => c.fixed.clone(),
+            _ if !conv.said.is_empty() => conv.said.chars().chain(units.iter().skip(conv.used).map(|u| u.ch)).collect(),
             _ => units.iter().map(|u| u.ch).collect(),
         };
         let reading = self.fixed_reading() + &own;
@@ -1016,6 +1151,7 @@ impl Composer {
             text: items[at].text.clone(),
             used: n,
             note: String::new(),
+            said: String::new(),
             list: List { items, sel: at, top: 0 },
             raised: 0,
             old: &[],
@@ -1122,8 +1258,10 @@ impl Composer {
 
     /// 選んでいる候補の読み。
     pub(super) fn selected_reading(&self) -> String {
-        let used = self.conv.as_ref().map(|c| c.used).unwrap_or(0);
-        self.units().iter().take(used).map(|u| u.ch).collect()
+        match &self.conv {
+            Some(c) if !c.said.is_empty() => c.said.clone(),
+            c => self.units().iter().take(c.as_ref().map(|c| c.used).unwrap_or(0)).map(|u| u.ch).collect(),
+        }
     }
 
     // ---------------------------------------------------------------- フォルダ
@@ -1297,8 +1435,9 @@ impl Composer {
                 }
                 let conv = self.leave().unwrap();
                 self.after_esc = true;
-                if !svc.cfg.live && conv.aligned && self.tail.is_empty() {
-                    // ライブ変換がオフの時は、変換した形だけを見せる段に戻る
+                let undone = matches!(self.reconv, Some(ReconvEdit::Undone(_))) && self.fixed.is_empty();
+                if (!svc.cfg.live || undone) && conv.aligned && self.tail.is_empty() {
+                    // ライブ変換がオフの時は、変換した形だけを見せる段に戻る。確定を取り消した文は、戻した形に戻る
                     self.preview = Some(conv.clauses);
                     return;
                 }
@@ -1319,6 +1458,8 @@ impl Composer {
                 self.put_units(u, Some(used));
                 self.update_live(svc);
             }
+            Op::CutClause => self.cut_clause(svc),
+            Op::Uncut => drop(self.uncut(svc)),
             Op::Forget => {
                 // 学習した語を忘れる
                 let reading = self.selected_reading();
@@ -1358,7 +1499,8 @@ impl Composer {
         let units = self.units();
         let reading = self.selected_reading();
         let conv = self.conv.as_mut().unwrap();
-        if conv.folder.is_some() || !conv.dive.is_empty() || conv.selected_kind() != CandKind::Normal {
+        // 聞き違いの候補の並びは聞こえ方で決まるので、順位は付けない
+        if conv.folder.is_some() || !conv.dive.is_empty() || conv.selected_kind() != CandKind::Normal || !conv.said.is_empty() {
             return;
         }
         let (cur, used) = (conv.text.clone(), conv.used);

@@ -37,12 +37,24 @@ pub fn map(path: &Path) -> std::io::Result<&'static [u8]> {
 }
 
 /// 聞き取った1語。
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Word {
     pub text: String,
     pub reading: String,
     pub lid: i32,
     pub rid: i32,
+    /// この語から始まる所の、別の聞き方 (聞き違いの候補)。近い順
+    pub others: Vec<Other>,
+}
+
+/// 別の聞き方。was (この語からつないだ表記) を text に置き換える。
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Other {
+    pub was: String,
+    pub text: String,
+    pub reading: String,
+    /// 聞き取った文とのコストの差 (小さいほど近い)
+    pub cost: i32,
 }
 
 pub struct Ears(*mut c_void);
@@ -129,7 +141,11 @@ impl Ears {
             .lines()
             .filter_map(|l| {
                 let mut f = l.split('\t');
-                Some(Word { text: f.next()?.into(), reading: f.next()?.into(), lid: f.next()?.parse().ok()?, rid: f.next()?.parse().ok()? })
+                let mut w = Word { text: f.next()?.into(), reading: f.next()?.into(), lid: f.next()?.parse().ok()?, rid: f.next()?.parse().ok()?, others: Vec::new() };
+                while let (Some(was), Some(text), Some(reading), Some(cost)) = (f.next(), f.next(), f.next(), f.next()) {
+                    w.others.push(Other { was: was.into(), text: text.into(), reading: reading.into(), cost: cost.parse().ok()? });
+                }
+                Some(w)
             })
             .collect();
         (words, ms)

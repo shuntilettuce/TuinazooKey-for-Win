@@ -11,13 +11,14 @@ use crate::store::{History, UserWord};
 use crate::text::{self, u16len};
 use crate::typo_alts;
 use crate::voicing;
-use list::RULED_NOTE;
-use select::{Conv, Fixed, Op};
+use list::{DATE_NOTE, RULED_NOTE};
+use select::{Conv, Cut, Fixed, Op};
 use std::time::{Duration, Instant};
 use tzk_kkc::{Engine, Path16, Suggest};
 use tzk_zenz::{Selected, Zenz};
 
 mod list;
+mod misheard;
 mod select;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -197,6 +198,8 @@ pub struct Typed {
 pub const VARIANT_NOTE: &str = "異体字・旧字体";
 /// 打ち間違いを直した候補の印
 pub const MAYBE_NOTE: &str = "もしかして";
+/// 声の聞き違いを直す候補の印
+pub const MISHEARD_NOTE: &str = "聞き違い";
 /// Ctrl+Shift+Eで足した英語の候補の印 (候補ウィンドウが「半角」を足して「英語 ・ 半角」と出す)
 pub const ENGLISH_NOTE: &str = "英語";
 /// Ctrl+Shift+Aで足したシソーラスの候補の印 (Mac版は朱の字で出す)
@@ -235,7 +238,7 @@ pub struct Cand {
     pub children: Vec<Cand>,
     /// 読みの先頭から何字ぶんの候補か (入力の芯の中だけで使う)
     pub used: usize,
-    /// もしかしての候補の、直した読み (分からなければ空)。予測では、その語の読み
+    /// もしかしての候補の、直した読み (分からなければ空)。聞き違いの候補と予測では、その語の読み
     pub fixed: String,
 }
 
@@ -411,6 +414,29 @@ pub struct Heard {
     pub reading: String,
     pub lid: i32,
     pub rid: i32,
+    /// この語から始まる所の、別の聞き方 (聞き違いの候補)
+    pub others: Vec<Misheard>,
+}
+
+/// 別の聞き方。was (その語からつないだ表記) を text に置き換える。
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Misheard {
+    pub was: String,
+    pub text: String,
+    pub reading: String,
+    /// 聞き取った文との差 (小さいほど近い)
+    pub cost: i32,
+}
+
+impl Heard {
+    /// 読み。無ければ表記のまま
+    fn said(&self) -> &str {
+        if self.reading.is_empty() {
+            &self.text
+        } else {
+            &self.reading
+        }
+    }
 }
 
 /// 変換した文節。
@@ -467,6 +493,12 @@ pub struct Composer {
     strokes: usize,
     /// 再変換した文を編集している時の状態 (本家2.797の再変換の動き)
     reconv: Option<ReconvEdit>,
+    /// 確定の取り消しで戻した文から始まった入力か
+    undone: bool,
+    /// 声で入れた文 (聞き違いの候補を出すのに使う)
+    spoken: Option<misheard::Spoken>,
+    /// 文節の削除の控え (古い順)。全部消して空になった後も、次の入力までは持つ
+    cuts: Vec<Cut>,
     /// ライブ変換の zenz の結果 (読み, 左の文脈, 右の文脈, 表記, 語の区切り)
     zenz_live: Option<(String, String, String, String, Vec<(String, String)>)>,
     /// 直近に zenz が選び直した語の区切りと、その時の左の文脈 (次の字でも表記を保つ)
@@ -524,6 +556,8 @@ enum ReconvEdit {
     Deleted(Instant),
     /// 文中に打ち足している間。最後に打ってからの時間を見る
     Typing(Instant),
+    /// 確定の取り消しで戻した直後 (変えずに一覧を開いている間も)。待ち時間の内に打った字は後ろに足す
+    Undone(Instant),
 }
 
 /// 文中に打ち足している間の待ち時間。設定の2倍で、3秒まで (設定が3秒より長ければ設定の時間。本家2.873と同じ)
@@ -577,6 +611,29 @@ impl Composer {
         }
     }
 
+    /// 確定した文を、未確定の文に戻す (確定の取り消し)。words は (表記, 読み) の並びで、読みが空の所は推定する。
+    /// 何か変えるまでは、戻した形のまま見せる。
+    pub fn restore(&mut self, words: &[(String, String)], svc: &mut Services) {
+        let mut text = String::new();
+        let mut reading = String::new();
+        for (s, r) in words {
+            text.push_str(s);
+            reading.push_str(&if r.is_empty() { read_back(s, svc) } else { r.clone() });
+        }
+        if text.is_empty() || reading.is_empty() {
+            return;
+        }
+        self.set_reading(&reading);
+        self.preview = Some(vec![Clause { reading, surface: text }]);
+        self.reconv = Some(ReconvEdit::Undone(Instant::now()));
+        self.undone = true;
+    }
+
+    /// 確定の取り消しで戻したまま、まだ何も変えていないか (続けて取り消すと、前の確定分まで戻せる)。
+    pub fn is_undone(&self) -> bool {
+        matches!(self.reconv, Some(ReconvEdit::Undone(_))) && self.preview.is_some() && self.conv.is_none() && self.fixed.is_empty()
+    }
+
     /// 音声入力で聞き取った文を、未確定の文にする。文節ごとに選び直せて、Enterでそのまま確定できる。
     /// 打っている途中の文があれば、そのカーソルの所に入れる。
     pub fn hear(&mut self, words: &[Heard], svc: &mut Services) {
@@ -590,12 +647,13 @@ impl Composer {
             let mut reading = String::new();
             let mut ends = Vec::with_capacity(words.len());
             for w in words {
-                reading.push_str(if w.reading.is_empty() { &w.text } else { &w.reading });
+                reading.push_str(w.said());
                 ends.push((u16len(&reading), w.text.clone()));
             }
             let pos: Vec<(i32, i32)> = words.iter().map(|w| (w.lid, w.rid)).collect();
             self.set_reading(&reading);
             self.preview = Some(phrases(&reading, &ends, &pos));
+            self.spoken = Some(misheard::Spoken::new(words));
             self.reconv = Some(ReconvEdit::Fresh(Instant::now()));
             return;
         }
@@ -759,6 +817,7 @@ impl Composer {
         self.foot.clear();
         if self.is_empty() {
             self.reconv = None;
+            self.undone = false;
         }
         // 巻物に出すローマ字と打鍵の数 (新しい入力の始まりで数え直す)
         if self.is_empty() {
@@ -796,10 +855,14 @@ impl Composer {
             return true;
         }
         if self.is_converting() {
+            if key == Key::Backspace && m.ctrl && self.undone {
+                return true;
+            }
             return self.key_conv(o, key == Key::Down && !m.ctrl, svc);
         }
         if self.is_empty() {
             return match key {
+                _ if o == Op::Uncut => self.uncut(svc),
                 Key::Char(c) if !m.ctrl => {
                     self.type_char(c, m.shift, svc);
                     true
@@ -815,6 +878,10 @@ impl Composer {
                 }
                 _ => false,
             };
+        }
+        // 確定を取り消した文は、もう一度押しても消さない (前の確定分に広げるのは、文書を読むTSF側)
+        if key == Key::Backspace && m.ctrl && self.undone {
+            return true;
         }
         // 打ちかけの読みを全部消す (Windows版だけのキー)
         if key == Key::Backspace && m.ctrl {
@@ -1304,7 +1371,7 @@ impl Composer {
     /// 試験用: 再変換した文を直してから ms だけ手を止めたことにする。
     #[cfg(test)]
     pub fn reconv_rest(&mut self, ms: u64) {
-        if let Some(ReconvEdit::Fresh(t) | ReconvEdit::Deleted(t) | ReconvEdit::Typing(t)) = &mut self.reconv {
+        if let Some(ReconvEdit::Fresh(t) | ReconvEdit::Undone(t) | ReconvEdit::Deleted(t) | ReconvEdit::Typing(t)) = &mut self.reconv {
             *t = t.checked_sub(Duration::from_millis(ms)).unwrap();
         }
     }
@@ -1322,6 +1389,14 @@ impl Composer {
         let selecting = self.conv.is_some();
         let shown = selecting || self.preview.is_some();
         let now = Instant::now();
+        // 確定を取り消した文でも、打った字の扱いは、変換し直した直後と同じ
+        if matches!(state, ReconvEdit::Undone(_)) && (m.ctrl || !matches!(key, Key::Char(_))) {
+            return self.undone_key(key, m, svc);
+        }
+        // 声で入れた文では、文節を移った後も、数字キーは見えている候補を選ぶ
+        if self.is_converting() && self.spoken.is_some() && !m.ctrl && matches!(key, Key::Char('1'..='9')) {
+            return None;
+        }
         if let (Key::Char(c), false) = (key, m.ctrl) {
             let wait = Duration::from_millis(svc.cfg.reconvert_wait_ms.into());
             let insert = match state {
@@ -1329,7 +1404,7 @@ impl Composer {
                 // 候補を選んでいる間は数えない
                 ReconvEdit::Typing(t) => shown || t.elapsed() < typing_wait(wait),
                 ReconvEdit::Deleted(t) => t.elapsed() < wait || !self.at_sentence_end(),
-                ReconvEdit::Fresh(t) => !selecting && t.elapsed() < wait,
+                ReconvEdit::Fresh(t) | ReconvEdit::Undone(t) => !selecting && t.elapsed() < wait,
             };
             if insert {
                 if shown {
@@ -1411,6 +1486,34 @@ impl Composer {
         }
     }
 
+    /// 確定の取り消しで戻した文の上のキー (字のキーのほか)。Noneならいつもの処理に任せる。
+    fn undone_key(&mut self, key: Key, m: Mods, svc: &mut Services) -> Option<bool> {
+        let o = select::op(key, m, svc.cfg);
+        if self.conv.is_some() {
+            // 候補を見ているだけなら、Escで戻した形に戻れる。文節を選んだり区切りを動かしたりした後は、いつもの入力と同じ
+            let looking = matches!(
+                o,
+                Op::Space(_) | Op::Next | Op::Prev | Op::PageDown | Op::PageUp | Op::Head | Op::Tail | Op::Escape | Op::Rank(_) | Op::Forget | Op::Uncut | Op::Tab(_) | Op::Row(_) | Op::Home | Op::End | Op::Other
+            );
+            if !looking {
+                self.reconv = None;
+            }
+            return None;
+        }
+        match o {
+            // 戻した形のまま確定する (Escでも消さない)
+            Op::Enter | Op::Escape => self.finish_input(svc),
+            Op::Space(_) | Op::Next | Op::Left | Op::Right => self.open_select(0, svc),
+            // カーソルは文の終わりにあるので、消す物が無い
+            Op::Delete | Op::CutClause | Op::Uncut | Op::Forget | Op::Forward | Op::Tail | Op::Home | Op::End | Op::Other => {}
+            _ => {
+                self.reconv = None;
+                return None;
+            }
+        }
+        Some(true)
+    }
+
     /// 打っている途中のキー (本家2.797と同じ動き)。
     fn key_input(&mut self, o: Op, svc: &mut Services) {
         let after_esc = std::mem::take(&mut self.after_esc);
@@ -1465,6 +1568,8 @@ impl Composer {
                 }
                 self.update_live(svc);
             }
+            Op::CutClause => self.cut_clause(svc),
+            Op::Uncut => drop(self.uncut(svc)),
             Op::Enter => self.finish_input(svc),
             Op::Escape => {
                 if self.preview.take().is_some() {
@@ -1517,6 +1622,41 @@ impl Composer {
         self.commit = Some(out);
         self.commit_reading = reading;
     }
+}
+
+/// 表記の文に読みを付ける。かなはそのまま、ユーザー辞書にある語はその読み、残りは辞書から推定する。
+fn read_back(s: &str, svc: &mut Services) -> String {
+    let plain = |s: &str| s.chars().all(|c| text::is_kana(c) || c.is_ascii() || !c.is_alphanumeric());
+    if plain(s) {
+        return text::to_hiragana(s);
+    }
+    let mut out = String::new();
+    // まだ読みの付いていない所の始まり
+    let mut from = 0;
+    let mut i = 0;
+    let guess = |part: &str, svc: &mut Services| match svc.engine.as_deref_mut() {
+        _ if plain(part) => text::to_hiragana(part),
+        Some(e) => e.read_back(part),
+        None => part.to_string(),
+    };
+    while i < s.len() {
+        let hit = svc
+            .user
+            .iter()
+            .filter(|w| !w.reading.is_empty() && w.surface.chars().nth(1).is_some() && s[i..].starts_with(w.surface.as_str()))
+            .max_by_key(|w| w.surface.len());
+        match hit {
+            Some(w) => {
+                let (n, r) = (w.surface.len(), w.reading.clone());
+                out.push_str(&guess(&s[from..i], svc));
+                out.push_str(&r);
+                i += n;
+                from = i;
+            }
+            None => i += s[i..].chars().next().map_or(1, char::len_utf8),
+        }
+    }
+    out + &guess(&s[from..], svc)
 }
 
 /// 左右の文を差し替えて、f に渡す。
@@ -2116,14 +2256,15 @@ fn genre_of_note(note: &str) -> Option<&'static str> {
     crate::data::GENRES.iter().map(|(_, g)| *g).find(|g| note.starts_with(g))
 }
 
-fn symbol_note(note: &str) -> bool {
-    matches!(note, "絵文字" | "顔文字" | RULED_NOTE)
+fn symbol_note(note: &str, dates: bool) -> bool {
+    matches!(note, "絵文字" | "顔文字" | RULED_NOTE) || (dates && note == DATE_NOTE)
 }
 
 /// 設定group_candsの並べ替え:
 /// ジャンル辞書の候補を辞書ごとにまとめ、最初に出た位置に辞書名の見出し行を置く。
-/// 絵文字・顔文字・罫線は、種類ごとに1つのフォルダ項目にまとめる (本家2.873と同じく1件でも。続いていない2つ目からは、そのまま並べる)。
-fn group_candidates(v: Vec<Cand>) -> Vec<Cand> {
+/// 絵文字・顔文字・罫線と「きのう」などの日付は、種類ごとに1つのフォルダ項目にまとめる
+/// (本家2.873と同じく1件でも。続いていない2つ目からは、そのまま並べる)。dates は、読みが「きのう」などの時。
+fn group_candidates(v: Vec<Cand>, dates: bool) -> Vec<Cand> {
     let mut grouped: Vec<Cand> = Vec::with_capacity(v.len());
     let mut done: Vec<&'static str> = Vec::new();
     for c in &v {
@@ -2147,7 +2288,7 @@ fn group_candidates(v: Vec<Cand>) -> Vec<Cand> {
     let mut i = 0;
     while i < grouped.len() {
         let note = grouped[i].note.clone();
-        if symbol_note(&note) && !folders.contains(&note) {
+        if symbol_note(&note, dates) && !folders.contains(&note) {
             let mut j = i + 1;
             while j < grouped.len() && grouped[j].note == note {
                 j += 1;

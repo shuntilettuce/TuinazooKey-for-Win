@@ -8,7 +8,7 @@ use std::os::windows::process::CommandExt;
 use std::process::{ChildStdin, Command, Stdio};
 use std::sync::Mutex;
 use tzk_core::wire::voice::{note, op, phase};
-use tzk_core::Heard;
+use tzk_core::{Heard, Misheard};
 
 use crate::shared;
 
@@ -209,7 +209,11 @@ impl Ear {
 
 fn word(s: &str) -> Option<Heard> {
     let mut f = s.split('\x1f');
-    Some(Heard { text: f.next()?.into(), reading: f.next()?.into(), lid: f.next()?.parse().ok()?, rid: f.next()?.parse().ok()? })
+    let mut w = Heard { text: f.next()?.into(), reading: f.next()?.into(), lid: f.next()?.parse().ok()?, rid: f.next()?.parse().ok()?, others: Vec::new() };
+    while let (Some(was), Some(text), Some(reading), Some(cost)) = (f.next(), f.next(), f.next(), f.next()) {
+        w.others.push(Misheard { was: was.into(), text: text.into(), reading: reading.into(), cost: cost.parse().ok()? });
+    }
+    Some(w)
 }
 
 /// 字も数字も無い (句読点だけの) 文は入れない。
@@ -284,10 +288,13 @@ mod tests {
         assert_eq!(e.phase, phase::LISTENING);
         e.got("text\t今日\x1fきょう\x1f5\x1f6\x1eは\x1fは\x1f7\x1f8");
         assert_eq!(e.words.len(), 2);
-        assert_eq!(e.words[1], Heard { text: "は".into(), reading: "は".into(), lid: 7, rid: 8 });
-        e.got("end\t今日\x1fきょう\x1f5\x1f6");
+        assert_eq!(e.words[1], Heard { text: "は".into(), reading: "は".into(), lid: 7, rid: 8, others: Vec::new() });
+        // 語の後ろに、聞き違いの候補が4つ組で続く
+        e.got("end\t今日\x1fきょう\x1f5\x1f6\x1f今日\x1f京\x1fけい\x1f300\x1f今日は\x1f教派\x1fきょうは\x1f900");
         assert!(e.ended);
-        assert_eq!(e.put().put.unwrap().len(), 1);
+        let put = e.put().put.unwrap();
+        assert_eq!(put.len(), 1);
+        assert_eq!(put[0].others[1], Misheard { was: "今日は".into(), text: "教派".into(), reading: "きょうは".into(), cost: 900 });
         assert_eq!((e.phase, e.last.len()), (phase::IDLE, 1));
     }
 

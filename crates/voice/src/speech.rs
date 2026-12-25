@@ -149,7 +149,7 @@ impl Speech {
 
 /// 句読点の読み上げを記号にする。「まる」「てん」は、前後に間を置いて言った時だけ。
 fn spoken_marks(mut words: Vec<Word>) -> Vec<Word> {
-    let mark = |s: &str| Word { text: s.into(), reading: s.into(), lid: 0, rid: 0 };
+    let mark = |s: &str| Word { text: s.into(), reading: s.into(), ..Word::default() };
     let all: String = words.iter().map(|w| w.reading.as_str()).collect();
     match all.as_str() {
         "まる" => return vec![mark("。")],
@@ -203,7 +203,7 @@ mod tests {
     use super::*;
 
     fn w(s: &str) -> Vec<Word> {
-        s.split('|').map(|t| Word { text: t.into(), reading: t.into(), lid: 1, rid: 1 }).collect()
+        s.split('|').map(|t| Word { text: t.into(), reading: t.into(), lid: 1, rid: 1, others: Vec::new() }).collect()
     }
     fn text(v: &[Word]) -> String {
         v.iter().map(|w| w.text.as_str()).collect()

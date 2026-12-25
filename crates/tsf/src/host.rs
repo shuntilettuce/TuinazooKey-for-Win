@@ -305,6 +305,16 @@ fn handle(conn: &mut Conn, msg: &[u8]) -> Option<Vec<u8>> {
             with_svc(&mut conn.comp, &left, &right, z, false, |c, svc| c.reconvert(&reading, svc));
             true
         }
+        req::RESTORE => {
+            let n = r.u32()?;
+            let mut words = Vec::new();
+            for _ in 0..n {
+                words.push((r.str()?, r.str()?));
+            }
+            let (left, right) = (r.str()?, r.str()?);
+            with_svc(&mut conn.comp, &left, &right, false, false, |c, svc| c.restore(&words, svc));
+            true
+        }
         req::RESET => {
             conn.comp.reset();
             true
@@ -334,6 +344,8 @@ fn handle(conn: &mut Conn, msg: &[u8]) -> Option<Vec<u8>> {
         empty: conn.comp.is_empty(),
         converting: conn.comp.is_converting(),
         refine,
+        undone: conn.comp.is_undone(),
+        uncut: conn.comp.is_empty() && conn.comp.can_uncut(),
         view: conn.comp.view(&cfg),
     };
     st.write(&mut w, conn.proto);

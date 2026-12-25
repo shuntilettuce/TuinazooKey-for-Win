@@ -9,9 +9,9 @@ use crate::compose::{Cand, CandKind, CandView, Key, ListKind, Mods, Span, SpanKi
 ///
 /// 形を変える時はPROTOを上げ、本体は配布した版の形でも返せるままにする (SPOKENに残し、書く側をprotoで分ける)。
 /// 更新の後も開いたままのアプリは、前の版のDLLで話し続ける。shunti IMEの3ea5254と同じ考え方。
-pub const PROTO: u32 = 7;
-/// 本体が話せる版。4は0.2.2〜0.2.4 (5と6は配布していない)。
-pub const SPOKEN: [u32; 2] = [4, PROTO];
+pub const PROTO: u32 = 8;
+/// 本体が話せる版。4は0.2.2〜0.2.4、7は0.2.5 (5と6は配布していない)。
+pub const SPOKEN: [u32; 3] = [4, 7, PROTO];
 
 /// DLLの版に合わせて本体が話す版。話せなければ本体の版を返し、DLLはそれを見てあきらめる。
 pub fn agree(dll: u32) -> u32 {
@@ -309,6 +309,8 @@ pub mod req {
     /// 音声入力。返事は、段階 (voice::phase)・知らせ (voice::note)・聞き取っている文の後ろに、いつもの様子
     pub const VOICE: u8 = 8;
     pub const REFINE: u8 = 7;
+    /// 確定した文を、未確定の文に戻す (確定の取り消し)。中身は (表記, 読み) の並び
+    pub const RESTORE: u8 = 9;
 }
 
 /// 音声入力のやりとりの値。
@@ -361,6 +363,10 @@ pub struct State {
     pub converting: bool,
     /// zenz の選び直し: 0 = 無し、1 = 頼みたい/待ち、2 = 終わった
     pub refine: u8,
+    /// 確定の取り消しで戻した文で、続けて前の確定分まで広げられる
+    pub undone: bool,
+    /// 文節の削除を取り消せる
+    pub uncut: bool,
     pub view: View,
 }
 
@@ -371,10 +377,13 @@ impl State {
         if proto >= 7 {
             w.u8(self.refine);
         }
+        if proto >= 8 {
+            w.bool(self.undone).bool(self.uncut);
+        }
         w.view(&self.view, proto);
     }
     pub fn read(r: &mut Reader) -> Option<State> {
-        Some(State { ret: r.bool()?, commit: r.opt_str()?, last_reading: r.str()?, empty: r.bool()?, converting: r.bool()?, refine: r.u8()?, view: r.view()? })
+        Some(State { ret: r.bool()?, commit: r.opt_str()?, last_reading: r.str()?, empty: r.bool()?, converting: r.bool()?, refine: r.u8()?, undone: r.bool()?, uncut: r.bool()?, view: r.view()? })
     }
 }
 
@@ -396,7 +405,7 @@ mod tests {
             fix: Some(crate::compose::Fix { typed: "きょうわ".into(), marks: vec![(3, 4)], was: "今日わ".into(), now: "今日は".into(), keys: "kyouwa".into(), key_marks: vec![(4, 5)], fixed_keys: "kyouha".into(), fixed_key_marks: vec![(4, 5)] }),
             pred: vec!["今日の".into(), "京都".into()],
         };
-        let s = State { ret: true, commit: Some("確定".into()), last_reading: "かくてい".into(), empty: false, converting: true, refine: 2, view: v };
+        let s = State { ret: true, commit: Some("確定".into()), last_reading: "かくてい".into(), empty: false, converting: true, refine: 2, undone: true, uncut: false, view: v };
         let mut w = Writer::default();
         s.write(&mut w, PROTO);
         w.key(Key::F(7)).key(Key::Row(2)).key(Key::Char('あ')).mods(Mods { shift: true, ctrl: false });
@@ -411,9 +420,9 @@ mod tests {
 
     #[test]
     fn agrees_on_a_released_proto() {
-        assert_eq!([4, 7, 9].map(agree), [4, 7, 7]);
+        assert_eq!([4, 7, 8, 9].map(agree), [4, 7, 8, 8]);
         // 配布していない5・6と、古すぎる2は、DLLの版と違う番号が返るのでDLLがあきらめる
-        assert_eq!([2, 5, 6].map(agree), [7, 4, 4]);
+        assert_eq!([2, 5, 6].map(agree), [8, 4, 4]);
     }
 
     /// 0.2.4の読み方 (v0.2.4-winのwire.rsと同じ順) で、版4の返事が最後まで読める。
@@ -431,7 +440,7 @@ mod tests {
         let child = Cand { text: "子".into(), fixed: "こ".into(), ..Cand::default() };
         let items = vec![Cand { text: "今日".into(), fixed: "きょう".into(), children: vec![child], ..Cand::default() }, Cand { text: "書き換え".into(), kind: CandKind::Rewrite, ..Cand::default() }];
         let v = View { text: "今日は".into(), cands: Some(CandView { items, sel: 1, top: 0, page_size: 9, title: "t".into(), foot: "f".into(), grouped: true, kind: ListKind::Predict }), anchor: 1, reading: "きょうは".into(), romaji: "kyouha".into(), strokes: 6, pred: vec!["今日の".into()], ..View::default() };
-        let s = State { ret: true, commit: Some("確定".into()), last_reading: "かくてい".into(), empty: false, converting: true, refine: 1, view: v };
+        let s = State { ret: true, commit: Some("確定".into()), last_reading: "かくてい".into(), empty: false, converting: true, refine: 1, undone: true, uncut: true, view: v };
         let mut w = Writer::default();
         s.write(&mut w, 4);
         let mut r = Reader::new(&w.0);

@@ -3,7 +3,8 @@
 //! 本体 (tuinazookey-host.exe) が、音声入力を始める時に起こす。標準入力で1行ずつ頼みを受け、標準出力に1行ずつ返す。
 //!   頼み: words 読みUS表記RS… / start フィラーを落とすか(1・0) / stop / cancel
 //!   返事: on (録音を始めた) / text 語… / end 語… / off (取り消した) / prepare (音の辞書を作っている) / fail mic・denied・engine
-//! 項目はTAB、語はRS (0x1e)、語の中の項目 (表記・読み・品詞の左右) はUS (0x1f) で区切る。
+//! 項目はTAB、語はRS (0x1e)、語の中の項目はUS (0x1f) で区切る。語の項目は、表記・読み・品詞の左右の後ろに、
+//! 聞き違いの候補の4つ組 (置き換わる表記・表記・読み・コストの差) が続く。
 //! 標準入力が閉じたら終わる。使わない時間が続いても終わり、次は本体が起こし直す。
 
 #![cfg_attr(not(test), windows_subsystem = "windows")]
@@ -42,8 +43,16 @@ fn parse(line: &str) -> Option<Ask> {
     })
 }
 
+fn line(w: &Word) -> String {
+    let mut s = format!("{}\x1f{}\x1f{}\x1f{}", w.text, w.reading, w.lid, w.rid);
+    for o in &w.others {
+        s += &format!("\x1f{}\x1f{}\x1f{}\x1f{}", o.was, o.text, o.reading, o.cost);
+    }
+    s
+}
+
 fn say(head: &str, words: &[Word]) {
-    let v: Vec<String> = words.iter().map(|w| format!("{}\x1f{}\x1f{}\x1f{}", w.text, w.reading, w.lid, w.rid)).collect();
+    let v: Vec<String> = words.iter().map(line).collect();
     let mut o = std::io::stdout().lock();
     // 本体がいなくなったら、書けないので終わる
     if writeln!(o, "{head}\t{}", v.join("\x1e")).and_then(|_| o.flush()).is_err() {
@@ -152,7 +161,7 @@ fn serve(assets: PathBuf, cache: PathBuf) {
     }
 }
 
-/// 開発用: wavを聞き取って、かかった時間と一緒に出す。
+/// 開発用: wavを聞き取って、かかった時間と一緒に出す。TZK_VOICE_LINES があれば、本体へ送る形の行で出す。
 fn bench(a: &[String]) {
     let mut e = Ears::open(&PathBuf::from(&a[0]), &PathBuf::from(&a[1]), &|| {}).unwrap();
     // TZK_VOICE_WORDS: 優先する語の表 (1行に「読み TAB 表記」)
@@ -173,6 +182,10 @@ fn bench(a: &[String]) {
         });
         let j = |g: fn(&Word) -> &str| w.iter().map(g).collect::<Vec<_>>().join("|");
         let name = f.rsplit(['/', '\\']).next().unwrap().trim_end_matches(".wav");
+        if std::env::var_os("TZK_VOICE_LINES").is_some() {
+            println!("{name}\t{}", w.iter().map(line).collect::<Vec<_>>().join("\x1e"));
+            continue;
+        }
         println!("{name}\t{:.1}\t{:.0}\t{:.0}\t{}\t{}\t{}", pcm.len() as f32 / ears::RATE as f32, ms[0], ms[1], t.elapsed().as_millis(), j(|w| &w.text), j(|w| &w.reading));
     }
 }

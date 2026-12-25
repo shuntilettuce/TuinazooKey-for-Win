@@ -151,6 +151,7 @@ const A_POSTAL: u32 = 12;
 const A_CUSTOM_TABLE: u32 = 13;
 const A_UPDATE: u32 = 14;
 const A_PACK_LIST: u32 = 15;
+const A_MIC: u32 = 16;
 
 // 言葉と並びはMac版の設定画面のまま (macOS 13の仮想マシンで撮った画面から写した)。
 // Mac版の「Zenzai」の所は、Windows版の変換エンジンshuntelligenceの設定に置き換えた。
@@ -270,7 +271,7 @@ const TABS: &[Tab] = &[
                 icon: '\u{E890}',
                 name: "候補の見せ方",
                 rows: &[
-                    t("変換中、ジャンル辞書の候補を辞書名の見出しつきにまとめ、絵文字・顔文字・罫線をフォルダにまとめる", "group_cands", false),
+                    t("変換中、ジャンル辞書の候補を辞書名の見出しつきにまとめ、絵文字・顔文字・罫線・日付をフォルダにまとめる", "group_cands", false),
                     t("候補の意味を辞書で表示する（TuinazooKeyの辞書と連携）", "show_meaning", true),
                     note("変換中に候補を選んで少し止まると、候補ウィンドウの横に意味を表示します。引く辞書は同梱の辞書で、端末の外へは送りません。"),
                     t("意味パネル表示中、→キーでもパネルへ移動する（オフにすると→は文節操作のまま）", "dict_arrow", true),
@@ -301,6 +302,7 @@ const TABS: &[Tab] = &[
                     t("巻物モニター：巻物を消さない（自分で消すまで表示し続ける）", "maki_keep", false),
                     t("Ctrlキーの二度押しで巻物の表示を切り替える", "ctrl_double_maki", true),
                     t("Ctrlキーを長押ししている間だけ音声入力する（離すと未確定文になります）", "voice_ptt", true),
+                    r("", Ctl::Buttons { labels: &[("音声入力の許可を確認する", A_MIC)] }),
                     t("音声入力で「えーと」「あのー」等のフィラーを落とす", "voice_fillers", true),
                     note("音声入力は、入力メニューとCtrl+Shift+8、Caps Lockキーの二度押しでも始められます。声はこのPCの中だけで聞き取り、外へは送りません。単語登録した語は、音声入力でも優先して認識します（新しい登録ほど優先。最大60語まで）。"),
                     t("巻物モニター：読みを表示する", "maki_reading", true),
@@ -331,7 +333,7 @@ const TABS: &[Tab] = &[
                     note("TuinazooKey専用の打鍵方式TUINAZIK（ついな式AZIK）が内蔵されています。標準ローマ字のまま打てる部分も多く、覚えると速く打てます。"),
                     r("", Ctl::Buttons { labels: &[("TUINAZIKに切り替える", A_TUINAZIK)] }),
                     t("TUINAZIK入門パック", "tuinazik_pack", true),
-                    pack_note("特殊拡張356件を今の打鍵方式に追加", "normal"),
+                    pack_note("特殊拡張357件を今の打鍵方式に追加", "normal"),
                     pack_note("今の打鍵方式のまま、TUINAZIKの特殊拡張だけ追加で使えます。例：ktでこと、jbでじぶん、@nでなるほど、h;で本当。今の表に同じ綴りがある物だけ自動で外します。", "normal"),
                     pack_note("TUINAZIKには特殊拡張が元々全部入っているので、入門パックの追加はありません。", "tuinazik"),
                     pack_note("この打鍵方式では入門パックは効きません", "off"),
@@ -1149,6 +1151,18 @@ fn apply_preset() {
     });
 }
 
+/// Windowsの設定「プライバシーとセキュリティ」→「マイク」で、マイクが止められているか (crates/voiceのmic.rsと同じ見方)。
+fn mic_denied() -> bool {
+    use windows::Win32::System::Registry::{RegGetValueW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
+    let off = |root: HKEY, sub: &str| unsafe {
+        let path = HSTRING::from(format!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone{sub}"));
+        let mut buf = [0u16; 16];
+        let mut n = std::mem::size_of_val(&buf) as u32;
+        RegGetValueW(root, &path, w!("Value"), RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr() as _), Some(&mut n)).is_ok() && String::from_utf16_lossy(&buf).starts_with("Deny")
+    };
+    off(HKEY_LOCAL_MACHINE, "") || off(HKEY_CURRENT_USER, "") || off(HKEY_CURRENT_USER, r"\NonPackaged")
+}
+
 fn open_path(path: &std::path::Path) {
     unsafe {
         let d = HSTRING::from(path.as_os_str());
@@ -1195,6 +1209,16 @@ fn action(id: u32) {
         A_MAKI_POS => {
             crate::maki::reset_position();
             status("巻物モニターの位置をデフォルトに戻しました");
+        }
+        A_MIC => {
+            status(if mic_denied() {
+                "マイクの許可がありません。開いた画面の「マイクへのアクセス」と「デスクトップアプリがマイクにアクセスできるようにする」をオンにしてください"
+            } else {
+                "音声入力の許可がそろっています（マイク）"
+            });
+            unsafe {
+                ShellExecuteW(None, w!("open"), w!("ms-settings:privacy-microphone"), None, None, SW_SHOWNORMAL);
+            }
         }
         A_TEXTDEF => crate::textdef::toggle(),
         A_SYSDICT_LOAD => match pick_file() {

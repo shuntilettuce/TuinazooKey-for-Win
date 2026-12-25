@@ -35,6 +35,9 @@ KKC_API void kkc_set_char_filter(kkc_engine* e, int mask);
 KKC_API void kkc_set_latin(kkc_engine* e, int on);
 KKC_API void kkc_set_latin_mid2(kkc_engine* e, int on);   // M5 の世代: 英字の語の後ろに残ったキーを読み直してつなぐ (IDha -> ID + は)
 KKC_API int kkc_has_word(kkc_engine* e, const uint16_t* r, int nr, const uint16_t* s, int ns);   // 読み r・表記 s の語が辞書にあるか
+// 表記の文 (漢字まじり) に読みを付ける。辞書の語でいちばん自然に区切れる並びの読みを out に書き、長さを返す (out が足りなければ -1)。
+// 辞書に無い字は、その字のまま入れる。辞書を端から見るので、1 回に数十ミリ秒かかる
+KKC_API int kkc_read_back(kkc_engine* e, const uint16_t* text, int n, uint16_t* out, int cap);
 KKC_API int kkc_latin_word(kkc_engine* e, const uint16_t* key, int nk, uint16_t* out, int cap);   // 綴り -> 辞書の英字の語の表記   // 英字の打ち分け (ローマ字で打った英単語のエッジ)。既定はオン
 KKC_API void kkc_set_typo_promote(kkc_engine* e, double per_char);   // 打ち間違いの直しを 1 位にする差 (1 字あたり)
 KKC_API double kkc_last_typo_margin(kkc_engine* e);

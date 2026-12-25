@@ -1,0 +1,29 @@
+# 声: 月末に点検をします。
+# 声で入れた文の候補に、聞き違いの候補が2番目から並ぶ。初めは音の辞書を作るので長く待つ
+wait 1500
+set dict_arrow 0
+key ctrl+shift+8
+wait 14000
+key ctrl+shift+8
+wait 1500
+show
+key SPACE
+wait 500
+# 次の文節へ
+key RIGHT
+wait 500
+key SPACE
+wait 400
+show
+key SPACE
+wait 400
+show
+key UP
+wait 300
+# 数字キーでも選べる。後ろに読みは残っていないので、Enterで確定する
+type 3
+wait 400
+show
+key ENTER
+wait 300
+expect 月末に転々をします

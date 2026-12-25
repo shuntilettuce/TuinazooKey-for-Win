@@ -41,8 +41,12 @@ struct State {
     right: String,
     /// これまでに確定した文 (文脈を読めない入力欄で、文脈の代わりにする。入力欄が変わったら忘れる)
     history: String,
-    /// 最近確定した (表記, 読み)。再変換で読みを引く
+    /// 最近確定した (表記, 読み)。再変換と確定の取り消しで読みを引く
     recent: Vec<(String, String)>,
+    /// 確定の取り消しで戻してある文の (表記, 読み)
+    undone: Vec<(String, String)>,
+    /// いま押しているキーの入力先
+    key_ctx: Option<ITfContext>,
     /// 再変換で消した元の文。Escで取り消したら戻す
     reconvert_backup: Option<String>,
     /// 再変換している間の、元の文 (「書き換えする」で戻して使う)
@@ -229,6 +233,8 @@ enum Action {
     /// IMEを入れる・切る (None = 反転)
     Open(Option<bool>),
     Reconvert,
+    /// 確定の取り消し (Ctrl+Backspace)
+    Undo,
     /// Mac版のメニューの項目 (Ctrl+Shiftのショートカット)
     Cmd(&'static str),
     /// 変換中のCtrl+Shift+E (英語) / Ctrl+Shift+A (シソーラス)
@@ -357,6 +363,20 @@ impl TextService {
                 compartment_set(&tm, tid, &GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION, CONVERSION_ON);
             }
         }
+    }
+
+    /// 入力先を添えて、押したキーの使い道を決める。
+    fn decide_in(&self, ctx: Option<&ITfContext>, vk: u32, lp: LPARAM) -> Action {
+        self.st.borrow_mut().key_ctx = ctx.cloned();
+        let act = self.decide(vk, lp);
+        let mut st = self.st.borrow_mut();
+        st.key_ctx = None;
+        // アプリに渡るキーを押したら、文節の削除はもう取り消せない (文節を消すキーだけは別。本家と同じ)
+        let cut = down(VK_SHIFT) && (vk == VK_BACK.0 as u32 || vk == VK_DELETE.0 as u32);
+        if act == Action::Pass && !cut && !crate::keyspec::is_modifier(vk) && st.composer.can_uncut() {
+            st.composer.reset();
+        }
+        act
     }
 
     fn decide(&self, vk: u32, lp: LPARAM) -> Action {
@@ -506,6 +526,21 @@ impl TextService {
                 VK_A => return Action::Extra(false),
                 _ => {}
             }
+        }
+        // 確定の取り消し (本家2.874)。戻したまま続けて押すと、前に確定した文まで広げる。
+        // 直前に確定した文の後ろでなければ、アプリのCtrl+Backspaceのまま
+        if vkk == VK_BACK && ctrl && !shift {
+            let undone = self.st.borrow().composer.is_undone();
+            if undone && repeat {
+                return Action::Eat;
+            }
+            if (undone || empty && !repeat) && self.can_undo() {
+                return Action::Undo;
+            }
+        }
+        // 文節の削除で未確定の文が空になった直後のCtrl+Zは、消した文を戻す
+        if empty && ctrl && !shift && cvk == b'Z' as u32 && self.st.borrow().composer.can_uncut() {
+            return Action::Compose(Key::Char('z'), Mods { shift, ctrl });
         }
         let m = Mods { shift, ctrl };
         let key = match vkk {
@@ -701,11 +736,11 @@ impl TextService {
             let mut st = this.st.borrow_mut();
             st.left.push_str(t);
             push_history(&mut st.history, t);
-            // 本体を失って確定扱いにした文は、読みが分からない。recent には入れない
-            if !frozen {
+            // 本体を失って確定扱いにした文は、読みが分からない。recent には入れない。空白だけの確定も入れない
+            if !frozen && !t.trim().is_empty() {
                 let reading = st.composer.last_reading();
                 st.recent.push((t.clone(), reading));
-                if st.recent.len() > 30 {
+                if st.recent.len() > 32 {
                     st.recent.remove(0);
                 }
             }
@@ -988,6 +1023,7 @@ unsafe fn anchor_rect(ctx: &ITfContext, ec: u32, r: &ITfRange, at: usize, retry:
     (caretpos::fallback(hwnd).unwrap_or_default(), false)
 }
 
+mod undo;
 pub mod voice;
 
 /// 位置をすぐ教えないアプリ (Discord phoenix・Firefox) で、少し待って取り直す。
@@ -1438,11 +1474,11 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
         Ok(())
     }
 
-    fn OnTestKeyDown(&self, _pic: Option<&ITfContext>, wparam: WPARAM, lparam: LPARAM) -> Result<BOOL> {
+    fn OnTestKeyDown(&self, pic: Option<&ITfContext>, wparam: WPARAM, lparam: LPARAM) -> Result<BOOL> {
         let repeat = (lparam.0 as u32) & (1 << 30) != 0;
         self.track_ctrl_once(wparam.0 as u32, repeat);
         let vk = wparam.0 as u32;
-        let act = self.decide(vk, lparam);
+        let act = self.decide_in(pic, vk, lparam);
         let eat = act != Action::Pass;
         // 切り取りをつなぐのは、続けて押した時だけ
         if !matches!(act, Action::Kill(_)) && !crate::keyspec::is_modifier(vk) {
@@ -1461,11 +1497,11 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
         self.track_ctrl_once(vk, repeat);
         let mut act = match PENDING_KEY.with(|p| p.borrow_mut().take()) {
             Some((k, a)) if k == vk => a,
-            _ => self.decide(vk, lparam),
+            _ => self.decide_in(pic, vk, lparam),
         };
         if act == Action::VoiceTake {
             voice::take();
-            act = self.decide(vk, lparam);
+            act = self.decide_in(pic, vk, lparam);
         }
         // Shiftを押しただけのような、使わないキーでは選び直しを止めない
         if act != Action::Pass {
@@ -1527,6 +1563,7 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
                 }
             }
             Action::Reconvert => TextService::reconvert(&me, ctx),
+            Action::Undo => TextService::undo_commit(&me, ctx),
             Action::Extra(english) => {
                 let found = me.services_run(|c, l, r| c.extra(english, l, r));
                 if !found {

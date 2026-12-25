@@ -13,9 +13,6 @@ const VOICED: [&str; 2] = [
 const HALF_VOICED: [&str; 2] = ["はひふへほハヒフヘホ", "ぱぴぷぺぽパピプペポ"];
 /// 普通に打てる字も飛ばさない字 (設定がオフの時)
 const ALWAYS_ALL: &str = "はひふへほハヒフヘホヰヱゝヽ";
-/// 候補で選んだ直後なら、読みではなくその字に濁点を付ける字
-const CHOSEN: &str = "ヰヱワヲゝヽ";
-
 pub fn is_mark(c: char) -> bool {
     c == DAKUTEN || c == HANDAKUTEN
 }
@@ -28,10 +25,10 @@ fn unmap(t: &[&str; 2], c: char) -> Option<char> {
     t[1].chars().position(|x| x == c).and_then(|i| t[0].chars().nth(i))
 }
 
-/// 候補で選んだ形が、そのまま濁点を付けられる字か。
-pub fn chosen(s: &str) -> Option<char> {
-    let mut it = s.chars();
-    it.next().filter(|c| it.next().is_none() && CHOSEN.contains(*c))
+/// 選んでいる候補の字に、そのまま濁点を付けるか (本家2.874)。終わりの字がかな・々・踊り字なら付ける。
+/// 違えば (人人・動など) 読みのほうに付く。
+pub fn on_surface(s: &str) -> bool {
+    next(&s.chars().collect::<Vec<char>>(), true).is_some()
 }
 
 /// 読みの終わりの字を1つ進める。返すのは (取り除く字数, 代わりに置く字)。かなでなければNone。
@@ -47,7 +44,7 @@ pub fn next(text: &[char], all: bool) -> Option<(usize, Vec<char>)> {
     } else {
         (1, last, 0)
     };
-    if !matches!(base, '\u{3041}'..='\u{3096}' | '\u{30a1}'..='\u{30fa}' | '\u{30fd}' | '\u{30fe}' | '\u{309d}' | '\u{309e}') {
+    if !matches!(base, '\u{3041}'..='\u{3096}' | '\u{30a1}'..='\u{30fa}' | '\u{30fd}' | '\u{30fe}' | '\u{309d}' | '\u{309e}' | '々') {
         return None;
     }
     let mut to = (now + 1) % 3;
@@ -89,6 +86,8 @@ mod tests {
             (false, &["あ", "あ\u{3099}", "あ\u{309a}", "あ"]),
             (false, &["ヱ", "ヹ", "ヱ\u{309a}", "ヱ"]),
             (false, &["ヽ", "ヾ", "ヽ\u{309a}", "ヽ"]),
+            (true, &["人々", "人々\u{3099}", "人々\u{309a}", "人々"]),
+            (false, &["々", "々\u{3099}", "々\u{309a}", "々"]),
         ] {
             for w in steps.windows(2) {
                 assert_eq!(turn(w[0], all), w[1], "{} {all}", w[0]);
@@ -102,10 +101,9 @@ mod tests {
     }
 
     #[test]
-    fn chosen_forms() {
-        assert_eq!(chosen("ヰ"), Some('ヰ'));
-        assert_eq!(chosen("ゝ"), Some('ゝ'));
-        assert_eq!(chosen("か"), None);
-        assert_eq!(chosen("ヰヱ"), None);
+    fn surfaces_that_take_marks() {
+        for (s, want) in [("ヰ", true), ("ゝ", true), ("人々", true), ("人びと", true), ("人々\u{3099}", true), ("人人", false), ("動", false), ("", false)] {
+            assert_eq!(on_surface(s), want, "{s}");
+        }
     }
 }

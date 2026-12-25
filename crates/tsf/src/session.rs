@@ -202,6 +202,38 @@ impl Session {
         self.run_local(left, right, |c, svc| c.reconvert(reading, svc))
     }
 
+    /// 確定した文を未確定に戻す (確定の取り消し)。words は (表記, 読み) の並び。
+    pub fn restore(&mut self, words: &[(String, String)], left: &str, right: &str) {
+        let left = &shared::with_profile(left);
+        self.connect();
+        if self.remote_on() {
+            let mut w = Writer::default();
+            w.u8(req::RESTORE).u32(words.len() as u32);
+            for (s, r) in words {
+                w.str(s).str(r);
+            }
+            w.str(left).str(right);
+            if self.ask_retry(w).is_some() {
+                return;
+            }
+        }
+        self.run_local(left, right, |c, svc| c.restore(words, svc))
+    }
+
+    /// 確定の取り消しで戻したまま、まだ何も変えていないか。
+    pub fn is_undone(&self) -> bool {
+        if self.remote_on() {
+            self.cache.undone
+        } else {
+            self.local.is_undone()
+        }
+    }
+
+    /// 文節の削除で空になった直後で、まだ取り消せるか。
+    pub fn can_uncut(&self) -> bool {
+        self.is_empty() && if self.remote_on() { self.cache.uncut } else { self.local.can_uncut() }
+    }
+
     pub fn reset(&mut self) {
         self.local.reset();
         self.frozen = None;

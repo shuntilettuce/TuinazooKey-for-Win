@@ -1,0 +1,73 @@
+# 文節の削除 (Shift+Backspace・Shift+Delete) と、直後のCtrl+Z。本家2.874で記録した動きと比べる
+wait 1200
+set live 1
+type kyouhaiitennkidesune
+wait 500
+# カーソルが文の終わりにあれば、何も消えない
+key shift+BACK
+wait 200
+expect 今日はいい天気ですね
+key SPACE
+wait 400
+key shift+BACK
+wait 400
+show
+key shift+DELETE
+wait 400
+show
+key shift+DELETE
+wait 400
+expect
+# 全部消した直後のCtrl+Zで戻る
+key ctrl+Z
+wait 400
+show
+key ctrl+Z
+wait 400
+expect 今日はいい天気ですね
+key ctrl+Z
+wait 200
+expect 今日はいい天気ですね
+key ENTER
+wait 300
+expect 今日はいい天気ですね
+# 間に別のキーを押したら、もう戻せない (Ctrl+Zはアプリに渡る)
+clear
+wait 200
+type kyou
+wait 400
+key SPACE
+wait 400
+key shift+DELETE
+wait 300
+expect
+key RIGHT
+wait 100
+key ctrl+Z
+wait 300
+expect
+# 打っている途中は、カーソルの後ろの文節
+type kyouhaiitennkidesune
+wait 500
+key ctrl+A
+wait 300
+key shift+DELETE
+wait 400
+show
+key ctrl+Z
+wait 400
+key ENTER
+wait 300
+expect 今日はいい天気ですね
+# 日付は2番目から並ぶ
+clear
+wait 200
+type asita
+wait 400
+key SPACE
+wait 400
+key SPACE
+wait 200
+show
+key ENTER
+wait 200

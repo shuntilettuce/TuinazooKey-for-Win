@@ -916,7 +916,7 @@ fn default_pairs() -> &'static [(String, String)] {
     })
 }
 
-/// TUINAZIK入門パックで足す特殊拡張 (本家2.797の356件)。
+/// TUINAZIK入門パックで足す特殊拡張 (本家2.874の357件)。
 /// 本家の本体に埋まっている一覧を `tuinazik_pack.tsv` に取り出して、そのまま使う。
 pub fn tuinazik_pack() -> &'static [(String, String)] {
     static PACK: OnceLock<Vec<(String, String)>> = OnceLock::new();
@@ -1038,7 +1038,7 @@ mod tests {
     #[test]
     fn tuinazik_pack_special_extensions() {
         let pack = tuinazik_pack();
-        assert_eq!(pack.len(), 356);
+        assert_eq!(pack.len(), 357);
         assert!(pack.iter().any(|(k, v)| k == "dr" && v == "である"));
         assert!(pack.iter().any(|(k, v)| k == "tst" && v == "として"));
         assert!(!pack.iter().any(|(k, _)| k == "tg"));

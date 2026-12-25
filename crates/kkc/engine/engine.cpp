@@ -4792,6 +4792,71 @@ KKC_API int kkc_has_word(kkc_engine* e, const uint16_t* r, int nr, const uint16_
     return 0;
 }
 
+KKC_API int kkc_read_back(kkc_engine* e, const uint16_t* text, int n, uint16_t* out, int cap) {
+    if (!e || !text || n <= 0) return 0;
+    const Lex& L = e->lex;
+    struct Node { int s, e, lid, rid; double cost, best; int prev; std::u16string r; };
+    std::vector<Node> v;
+    // 字 -> その字がある所
+    std::unordered_map<uint16_t, std::vector<int>> at;
+    std::vector<uint8_t> has(65536, 0);
+    for (int i = 0; i < n; i++) { at[text[i]].push_back(i); has[text[i]] = 1; }
+    uint16_t buf[Lex::MAXR];
+    for (int k = 0; k < L.nread; k++) {
+        int rn;
+        const uint16_t* r = L.ver == 1 ? (rn = int(L.r_off[k + 1] - L.r_off[k]), L.r_blob + L.r_off[k]) : (rn = L.next_reading(k, buf), buf);
+        for (uint32_t j = L.e_first[k]; j < L.e_first[k + 1]; j++) {
+            const Ent en = L.ent(j);
+            const uint16_t* s = L.s_blob + en.soff;
+            const int m = en.slen;
+            if (m <= 0 || m > n || !has[s[0]] || !has[s[m - 1]]) continue;
+            for (int p : at[s[0]])
+                if (p + m <= n && !memcmp(text + p, s, size_t(m) * 2))
+                    v.push_back({p, p + m, en.lid, en.rid, double(en.cost), 1e18, -1, std::u16string(reinterpret_cast<const char16_t*>(r), size_t(rn))});
+        }
+    }
+    // 辞書に無い字。かなはひらがなに、ほかはその字のまま
+    for (int i = 0; i < n; i++) {
+        const uint16_t c = text[i];
+        const bool kata = c >= 0x30A1 && c <= 0x30F6;
+        const bool word = kata || (c >= 0x3041 && c <= 0x3096) || (c >= 0x3400 && c <= 0x9FFF);
+        v.push_back({i, i + 1, L.noun, L.noun, word ? 20000.0 : 3000.0, 1e18, -1, std::u16string(1, char16_t(kata ? c - 0x60 : c))});
+    }
+    std::vector<std::vector<int>> from(size_t(n) + 1), to(size_t(n) + 1);
+    for (int i = 0; i < int(v.size()); i++) { from[size_t(v[size_t(i)].s)].push_back(i); to[size_t(v[size_t(i)].e)].push_back(i); }
+    // 終わる所と品詞が同じ物は、いちばん安い 1 つだけを次へつなぐ
+    for (int p = 0; p < n; p++) {
+        std::unordered_map<int, int> best;
+        for (int i : to[size_t(p)]) {
+            auto it = best.find(v[size_t(i)].rid);
+            if (it == best.end() || v[size_t(i)].best < v[size_t(it->second)].best) best[v[size_t(i)].rid] = i;
+        }
+        for (int i : from[size_t(p)]) {
+            Node& x = v[size_t(i)];
+            if (p == 0) { x.best = L.conn(0, x.lid) + x.cost; continue; }
+            for (const auto& b : best) {
+                const double c = v[size_t(b.second)].best + L.conn(b.first, x.lid) + x.cost;
+                if (c < x.best) { x.best = c; x.prev = b.second; }
+            }
+        }
+    }
+    int last = -1;
+    double top = 1e18;
+    for (int i : to[size_t(n)]) {
+        const double c = v[size_t(i)].best + L.conn(v[size_t(i)].rid, 0);
+        if (c < top) { top = c; last = i; }
+    }
+    std::vector<int> path;
+    for (int i = last; i >= 0; i = v[size_t(i)].prev) path.push_back(i);
+    int len = 0;
+    for (auto it = path.rbegin(); it != path.rend(); ++it)
+        for (char16_t c : v[size_t(*it)].r) {
+            if (len >= cap) return -1;
+            out[len++] = uint16_t(c);
+        }
+    return len;
+}
+
 KKC_API int kkc_latin_word(kkc_engine* e, const uint16_t* key, int nk, uint16_t* out, int cap) {
     if (!e || !e->latin || nk <= 0) return 0;
     std::string k;

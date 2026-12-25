@@ -1,6 +1,9 @@
 // 聞き取り (engine/voice_heard_core.h) をRustから呼ぶ橋渡し。
 // 結果は1語1行の「表記 TAB 読み TAB 品詞の左ID TAB 右ID」(UTF-8)。読みは、普通の辞書から音に合う物を選んで付ける。
+// その後ろに、その語から始まる別の聞き方 (聞き違いの候補) を「置き換わる表記 TAB 表記 TAB 読み TAB コストの差」の4つ組で続ける。
 #include <algorithm>
+#include <cctype>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -116,6 +119,99 @@ void look_up(Voice& v, const std::vector<std::u16string>& want) {
         }
 }
 
+std::vector<uint8_t> phones(const std::u16string& r, int lid) {
+    uint8_t ph[256];
+    const int n = kkc_voice_phones((const uint16_t*)r.data(), int(r.size()), lid, ph, 256);
+    return std::vector<uint8_t>(ph, ph + std::max(n, 0));
+}
+
+// 1位の文の切れ目。どのエッジのmargも、そのエッジを通る一番よい文のコストなので、いつも最小の物を選べばよい
+// (best_from は後ろのコストだけで選ぶので、前の語とのつながりが入らず、1位の文と違う道になる事がある)
+std::vector<std::pair<int, int>> best_path(const voice::Tree& T) {
+    std::vector<std::pair<int, int>> out;
+    for (int p = 0; p < T.n; p = out.back().second) {
+        const std::pair<const std::pair<int, int>, std::vector<voice::Tree::Cand>>* top = nullptr;
+        for (auto it = T.span.lower_bound({p, 0}); it != T.span.end() && it->first.first == p; ++it)
+            if (!top || it->second[0].marg < top->second[0].marg) top = &*it;
+        if (!top) return {};
+        out.push_back(top->first);
+    }
+    return out;
+}
+
+// 候補に出してよい字だけか。顔文字・絵文字・変体仮名などは、声の聞き違いとしては出さない
+bool plain(const std::u16string& t) {
+    return std::all_of(t.begin(), t.end(), [](char16_t c) {
+        return kana(c) || (c >= 0x3400 && c <= 0x9FFF) || c == u'々' || c == u'〆' || (c < 0x80 && std::isalnum(int(c)));
+    });
+}
+
+bool all_kana(const std::u16string& t) { return std::all_of(t.begin(), t.end(), kana); }
+
+// 区間kの表記tの読み。辞書の読みのうち、聞いた音に一番近い物。同じなら品詞の合う物、次にコストの小さい物。
+// 先に look_up で引いておく。guess なら、辞書に無い表記には聞いた音のかなを当てる
+std::u16string reading_of(Voice& v, const std::vector<uint8_t>& ids, std::pair<int, int> k, const std::u16string& t, int lid, bool guess) {
+    if (all_kana(t)) return hira(t);
+    const auto u = v.user.find(t);
+    if (u != v.user.end()) return u->second;
+    const int a = std::min(k.first, int(ids.size())), z = std::min(k.second, int(ids.size()));
+    const std::vector<uint8_t> heard(ids.begin() + a, ids.begin() + std::max(a, z));
+    std::u16string r;
+    std::tuple<int, int, int> top{1 << 30, 0, 0};
+    for (auto& c : v.readings[t]) {
+        const std::tuple<int, int, int> x{distance(heard, phones(c.text, c.lid)), c.lid != lid, c.cost};
+        if (x < top) { top = x; r = c.text; }
+    }
+    if (r.empty() && guess) {
+        uint16_t buf[256];
+        const int nk = kkc_voice_kana(heard.data(), int(heard.size()), buf, 256);
+        r.assign((const char16_t*)buf, size_t(std::max(nk, 0)));
+    }
+    return r;
+}
+
+// 音を比べるための読み。助詞の「は」「へ」は「わ」「え」と読む
+std::u16string spoken(const std::u16string& t, const std::u16string& r) { return t == u"は" ? u"わ" : t == u"へ" ? u"え" : r; }
+
+// 語 from〜to を、別の聞き方の語の並びに置き換えた物
+struct Other { int from, to; std::vector<std::pair<std::pair<int, int>, std::u16string>> words; double cost; };
+
+// 1つの語から始まる別の聞き方の数と、置き換える語の数の上限
+constexpr size_t OTHERS = 24;
+constexpr int OTHER_SPAN = 4;
+// 別の聞き方にするコストの差の上限。書き起こしのある211文では、正しい候補はすべて8000より小さかった
+constexpr double OTHER_FAR = 8000;
+
+// 1位の文のi番目の語から始まる、別の聞き方。後ろの切れ目がずれる物は、1位の切れ目に戻る所まで後ろの語をつなぐ
+std::vector<Other> others(const voice::Tree& T, const std::vector<std::pair<int, int>>& path, size_t i, double top) {
+    std::vector<Other> out;
+    for (int q : T.ends_from(path[i].first)) {
+        std::vector<std::pair<std::pair<int, int>, std::u16string>> tail;
+        size_t j = i;
+        int at = q;
+        bool met = false;
+        for (;;) {
+            while (j < path.size() && path[j].second < at) j++;
+            if (j >= path.size() || j >= i + size_t(OTHER_SPAN)) break;
+            if (path[j].second == at) { met = true; break; }
+            const auto b = T.best_from(at);
+            if (b.empty()) break;
+            tail.push_back({b[0], T.text_of(b[0])});
+            at = b[0].second;
+        }
+        if (!met) continue;
+        for (auto& c : T.span.at({path[i].first, q})) {
+            if (c.marg - top >= OTHER_FAR || !plain(c.text)) continue;
+            Other o{int(i), int(j), {{{path[i].first, q}, c.text}}, c.marg};
+            o.words.insert(o.words.end(), tail.begin(), tail.end());
+            out.push_back(std::move(o));
+        }
+    }
+    std::stable_sort(out.begin(), out.end(), [](const Other& a, const Other& b) { return a.cost < b.cost; });
+    if (out.size() > OTHERS) out.resize(OTHERS);
+    return out;
+}
+
 }  // namespace
 
 extern "C" {
@@ -149,10 +245,12 @@ const char* tzv_recognize(void* h, const float* pcm, int n, double* ms) {
     v.out.clear();
     const voice::HeardResult R = v.hr.recognize(pcm, n);
     if (ms) { ms[0] = R.ac_ms; ms[1] = R.conv_ms; }
-    const auto path = R.tree.best_from(0);
-    if (path.empty() || path.back().second != R.tree.n) return v.out.c_str();
+    const auto path = best_path(R.tree);
+    if (path.empty()) return v.out.c_str();
+    const double top = R.tree.span.at(path[0])[0].marg;
+    auto text_at = [&](const std::pair<int, int>& k) -> const std::u16string& { return R.tree.span.at(k)[0].text; };
 
-    // 経路の語の品詞。同じ区間・同じ表記のエッジが複数あれば、最後までのコストが最小の物
+    // 経路の語の品詞。同じ区間・同じ表記のエッジが複数あれば、1位の文を通る物
     kkc_engine* e = v.hr.engine();
     std::vector<int32_t> s(1 << 18), en(1 << 18), pos(1 << 19);
     std::vector<double> mg(1 << 18), sf(1 << 18);
@@ -161,47 +259,54 @@ const char* tzv_recognize(void* h, const float* pcm, int n, double* ms) {
     if (m <= 0) return v.out.c_str();
     kkc_ph_edge_pos(e, pos.data(), m);
     std::map<std::pair<int, int>, std::pair<double, int>> best;
+    for (auto& k : path) best[k] = {1e300, -1};
     for (int i = 0, w = 0; i < m; i++) {
         const char16_t* t = (const char16_t*)&sb[size_t(w)];
         while (sb[size_t(w)]) w++;
         w++;
         const std::pair<int, int> k{s[size_t(i)], en[size_t(i)]};
-        if (R.tree.text_of(k) != t) continue;
         auto it = best.find(k);
-        if (it == best.end() || sf[size_t(i)] < it->second.first) best[k] = {sf[size_t(i)], i};
+        if (it != best.end() && mg[size_t(i)] < it->second.first && text_at(k) == t) it->second = {mg[size_t(i)], i};
     }
 
+    std::vector<std::vector<Other>> other(path.size());
+    for (size_t i = 0; i < path.size(); i++) other[i] = others(R.tree, path, i, top);
+
     std::vector<std::u16string> want;
-    for (auto& k : path) {
-        const auto t = R.tree.text_of(k);
-        if (!std::all_of(t.begin(), t.end(), kana) && !v.user.count(t)) want.push_back(t);
-    }
+    auto ask = [&](const std::u16string& t) { if (!all_kana(t) && !v.user.count(t)) want.push_back(t); };
+    for (auto& k : path) ask(text_at(k));
+    for (auto& o : other) for (auto& x : o) for (auto& w : x.words) ask(w.second);
     look_up(v, want);
+
+    std::vector<std::u16string> texts, reads;
+    std::vector<std::pair<int, int>> ids;
     for (auto& k : path) {
-        const auto t = R.tree.text_of(k);
-        const auto b = best.find(k);
-        const int lid = b == best.end() ? 0 : pos[size_t(2 * b->second.second)], rid = b == best.end() ? 0 : pos[size_t(2 * b->second.second + 1)];
-        std::u16string r;
-        if (std::all_of(t.begin(), t.end(), kana)) r = hira(t);
-        else if (v.user.count(t)) r = v.user[t];
-        else {
-            // 聞いた音に一番近い読み。同じなら品詞の合う物、次にコストの小さい物
-            const int a = std::min(k.first, int(R.heard.size())), z = std::min(k.second, int(R.heard.size()));
-            const std::vector<uint8_t> heard(R.heard.begin() + a, R.heard.begin() + std::max(a, z));
-            std::tuple<int, int, int> top{1 << 30, 0, 0};
-            for (auto& c : v.readings[t]) {
-                uint8_t ph[256];
-                const int np = kkc_voice_phones((const uint16_t*)c.text.data(), int(c.text.size()), c.lid, ph, 256);
-                const std::tuple<int, int, int> x{distance(heard, std::vector<uint8_t>(ph, ph + std::max(np, 0))), c.lid != lid, c.cost};
-                if (x < top) { top = x; r = c.text; }
+        const int b = best[k].second;
+        ids.push_back(b < 0 ? std::make_pair(0, 0) : std::make_pair(pos[size_t(2 * b)], pos[size_t(2 * b + 1)]));
+        texts.push_back(text_at(k));
+        reads.push_back(reading_of(v, R.heard, k, texts.back(), ids.back().first, true));
+    }
+    for (size_t i = 0; i < path.size(); i++) {
+        v.out += utf8(texts[i]) + "\t" + utf8(reads[i]) + "\t" + std::to_string(ids[i].first) + "\t" + std::to_string(ids[i].second);
+        for (auto& o : other[i]) {
+            std::u16string was, text, read, a, b;
+            bool known = true;
+            for (int j = o.from; j <= o.to; j++) {
+                was += texts[size_t(j)];
+                a += spoken(texts[size_t(j)], reads[size_t(j)]);
             }
-            if (r.empty()) {
-                uint16_t buf[256];
-                const int nk = kkc_voice_kana(heard.data(), int(heard.size()), buf, 256);
-                r.assign((const char16_t*)buf, size_t(std::max(nk, 0)));
+            for (auto& w : o.words) {
+                const auto r = reading_of(v, R.heard, w.first, w.second, -1, false);
+                known &= !r.empty();
+                text += w.second;
+                read += r;
+                b += spoken(w.second, r);
             }
+            // 音が同じ物は、普通の変換の候補から選べる
+            if (!known || text == was || phones(a, -1) == phones(b, -1)) continue;
+            v.out += "\t" + utf8(was) + "\t" + utf8(text) + "\t" + utf8(read) + "\t" + std::to_string(int(std::lround(o.cost - top)));
         }
-        v.out += utf8(t) + "\t" + utf8(r) + "\t" + std::to_string(lid) + "\t" + std::to_string(rid) + "\n";
+        v.out += "\n";
     }
     return v.out.c_str();
 }

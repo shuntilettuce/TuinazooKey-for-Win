@@ -74,6 +74,7 @@ extern "C" {
     fn kkc_latin_word(e: *mut kkc_engine, key: *const u16, nk: c_int, out: *mut u16, cap: c_int) -> c_int;
     fn kkc_typo_spans(e: *mut kkc_engine, out: *mut i32, cap: c_int) -> c_int;
     fn kkc_has_word(e: *mut kkc_engine, r: *const u16, nr: c_int, s: *const u16, ns: c_int) -> c_int;
+    fn kkc_read_back(e: *mut kkc_engine, text: *const u16, n: c_int, out: *mut u16, cap: c_int) -> c_int;
     fn kkc_set_alt_readings(e: *mut kkc_engine, buf: *const u16, lens: *const i32, count: c_int, nk: c_int);
     fn kkc_convert(
         e: *mut kkc_engine,
@@ -379,6 +380,20 @@ impl Engine {
             return false;
         }
         unsafe { kkc_has_word(self.e, r.as_ptr(), r.len() as c_int, s.as_ptr(), s.len() as c_int) != 0 }
+    }
+
+    /// 漢字まじりの文に読みを付ける (文書にもとからある文を、変換し直せるようにする)。
+    pub fn read_back(&mut self, text: &str) -> String {
+        let t = utf16(text);
+        if t.is_empty() {
+            return String::new();
+        }
+        let mut out = vec![0u16; t.len() * 8 + 64];
+        let n = unsafe { kkc_read_back(self.e, t.as_ptr(), t.len() as c_int, out.as_mut_ptr(), out.len() as c_int) };
+        if n <= 0 {
+            return text.to_string();
+        }
+        String::from_utf16_lossy(&out[..n as usize])
     }
 
     pub fn latin_word(&mut self, key: &str) -> String {
