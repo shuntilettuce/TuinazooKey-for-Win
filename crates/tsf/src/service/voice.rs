@@ -88,6 +88,7 @@ fn insert(view: &mut View, text: &str) {
     if text.is_empty() {
         return;
     }
+    let text = text.replace('\n', tzk_core::compose::NEW_LINE);
     let mut u: Vec<u16> = view.text.encode_utf16().collect();
     let new: Vec<u16> = text.encode_utf16().collect();
     let (at, n) = (view.caret.min(u.len()), new.len());

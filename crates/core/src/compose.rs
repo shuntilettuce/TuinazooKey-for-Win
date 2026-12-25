@@ -449,6 +449,14 @@ struct Clause {
 struct Uc {
     ch: char,
     keys: String,
+    /// 見えている表記のまま持っている語の番号 (Composer::keptの、1から数えた位置)。読みの字なら0
+    word: u32,
+}
+
+impl Uc {
+    fn new(ch: char) -> Uc {
+        Uc { ch, keys: String::new(), word: 0 }
+    }
 }
 
 #[derive(Default)]
@@ -462,6 +470,8 @@ pub struct Composer {
     live: Option<String>,
     /// tail のライブ変換 (カーソルの前とは別に変換する)
     tail_live: Option<String>,
+    /// カーソルの前後を別々に変換した時の、前と後ろの語の区切り (読み, 表記)
+    split_segs: (Vec<(String, String)>, Vec<(String, String)>),
     /// ライブ変換がオフの時の、変換した形だけを見せている段 (再変換の直後も)
     preview: Option<Vec<Clause>>,
     /// 選ぶのをEscでやめた直後。選び終えた文節があれば、次の字で全部を確定する
@@ -495,6 +505,8 @@ pub struct Composer {
     undone: bool,
     /// 声で入れた文 (聞き違いの候補を出すのに使う)
     spoken: Option<misheard::Spoken>,
+    /// 声の入った文で、表記のまま持っている語。変換する時に、ここから読みに戻す
+    kept: Vec<Heard>,
     /// 文節の削除の控え (古い順)。全部消して空になった後も、次の入力までは持つ
     cuts: Vec<Cut>,
     /// ライブ変換の zenz の結果 (読み, 左の文脈, 右の文脈, 表記, 語の区切り)
@@ -562,6 +574,9 @@ enum ReconvEdit {
 pub(crate) fn typing_wait(wait: Duration) -> Duration {
     (wait * 2).min(wait.max(Duration::from_secs(3)))
 }
+
+/// 未確定の文の中で改行を表す印 (改行と同じく、UTF-16で1字)
+pub const NEW_LINE: &str = "⏎";
 
 impl Composer {
     pub fn new() -> Composer {
@@ -635,7 +650,8 @@ impl Composer {
     /// 音声入力で聞き取った文を、未確定の文にする。文節ごとに選び直せて、Enterでそのまま確定できる。
     /// 打っている途中の文があれば、そのカーソルの所に入れる。
     pub fn hear(&mut self, words: &[Heard], svc: &mut Services) {
-        if words.iter().all(|w| w.text.is_empty()) {
+        let words: Vec<Heard> = words.iter().filter(|w| !w.text.is_empty()).cloned().collect();
+        if words.is_empty() {
             return;
         }
         self.gen = self.gen.wrapping_add(1);
@@ -644,14 +660,14 @@ impl Composer {
         if self.is_empty() {
             let mut reading = String::new();
             let mut ends = Vec::with_capacity(words.len());
-            for w in words {
+            for w in &words {
                 reading.push_str(w.said());
                 ends.push((u16len(&reading), w.text.clone()));
             }
             let pos: Vec<(i32, i32)> = words.iter().map(|w| (w.lid, w.rid)).collect();
             self.set_reading(&reading);
             self.preview = Some(phrases(&reading, &ends, &pos));
-            self.spoken = Some(misheard::Spoken::new(words));
+            self.spoken = Some(misheard::Spoken::new(&words));
             self.reconv = Some(ReconvEdit::Fresh(Instant::now()));
             return;
         }
@@ -661,10 +677,12 @@ impl Composer {
         }
         // 候補を選んでいなければ、カーソルより後ろの字の前に入れる
         let back = if self.conv.is_none() { self.shown().1.chars().count() } else { 0 };
+        // 打ってあった文も、これからは語ごとに読みを控えて持つ
+        self.spoken.get_or_insert_with(|| misheard::Spoken::new(&[]));
         self.edit_shown(false);
         let mut units = self.units();
         let at = if back > 0 { units.len() - back } else { self.head.units.len() };
-        let new: Vec<Uc> = words.iter().flat_map(|w| w.text.chars()).map(|ch| Uc { ch, keys: String::new() }).collect();
+        let new: Vec<Uc> = words.into_iter().flat_map(|w| self.keep(w)).collect();
         let to = at + new.len();
         units.splice(at..at, new);
         self.put_units(units, Some(to));
@@ -737,6 +755,12 @@ impl Composer {
 
     pub fn view(&self, cfg: &Config) -> View {
         let mut v = self.view_inner(cfg);
+        // 未確定の文に改行を入れると止まるアプリがあるので、確定するまでは印で見せる
+        for s in [&mut v.text, &mut v.reading].into_iter().chain(v.cands.iter_mut().flat_map(|c| c.items.iter_mut().map(|i| &mut i.text))) {
+            if s.contains('\n') {
+                *s = s.replace('\n', NEW_LINE);
+            }
+        }
         if !self.is_empty() {
             v.romaji = self.typed.clone();
             v.strokes = self.strokes;
@@ -797,8 +821,7 @@ impl Composer {
         let kind = if self.preview.is_some() { SpanKind::Converted } else { SpanKind::Input };
         put(&mut v, &format!("{head}{tail}"), kind);
         v.caret = u16len(&v.text) - u16len(&tail);
-        v.reading.push_str(&self.head.display());
-        v.reading.extend(self.tail.iter().map(|u| u.ch));
+        v.reading.push_str(&self.said_reading());
         v
     }
 
@@ -819,6 +842,7 @@ impl Composer {
         if self.is_empty() {
             self.reconv = None;
             self.undone = false;
+            self.spoken = None;
         }
         // 巻物に出すローマ字と打鍵の数 (新しい入力の始まりで数え直す)
         if self.is_empty() {
@@ -904,11 +928,13 @@ impl Composer {
             return;
         }
         // そこまでを変換して確定する (ライブ変換の時はいま見えている形)
+        self.unglue(svc);
         let reading = self.reading();
         let left = self.ctx_left(svc.left);
-        let out = match self.live.take() {
-            Some(l) => l,
-            None => {
+        let out = match (self.live.take(), self.preview.take()) {
+            (Some(l), _) => l,
+            (None, Some(p)) => surfaces(&p),
+            (None, None) => {
                 let keys = self.keys();
                 let right = svc.right;
                 surfaces(&with_ctx(svc, &left, right, |s| split_clauses(s, s.left.to_string(), &reading, keys, None, true)))
@@ -970,12 +996,16 @@ impl Composer {
             if let Some(e) = svc.engine.as_deref_mut() {
                 if !head.is_empty() {
                     self.live = e.convert(&left, &head, 1).into_iter().next();
+                    let segs = e.last_segments();
+                    self.split_segs.0 = self.live.as_ref().map(|t| split_segments(&head, t, &segs)).unwrap_or_default();
                 }
                 if !right.is_empty() {
                     e.set_right_ctx(right);
                 }
                 let left = left + self.live.as_deref().unwrap_or("");
                 self.tail_live = e.convert(&left, &tail, 1).into_iter().next();
+                let segs = e.last_segments();
+                self.split_segs.1 = self.tail_live.as_ref().map(|t| split_segments(&tail, t, &segs)).unwrap_or_default();
             }
             return;
         }
@@ -1390,6 +1420,17 @@ impl Composer {
         let selecting = self.conv.is_some();
         let shown = selecting || self.preview.is_some();
         let now = Instant::now();
+        // 声の入った文では、Ctrl+字で消したり動いたりする時も、表記のまま直す
+        let (key, m) = match select::op(key, m, svc.cfg) {
+            _ if self.spoken.is_none() || !m.ctrl => (key, m),
+            Op::Backspace => (Key::Backspace, Mods::default()),
+            Op::Delete => (Key::Delete, Mods::default()),
+            Op::Back if !selecting => (Key::Left, Mods::default()),
+            Op::Forward if !selecting => (Key::Right, Mods::default()),
+            Op::Head if !selecting => (Key::Home, Mods::default()),
+            Op::Tail if !selecting => (Key::End, Mods::default()),
+            _ => (key, m),
+        };
         // 確定を取り消した文でも、打った字の扱いは、変換し直した直後と同じ
         if matches!(state, ReconvEdit::Undone(_)) && (m.ctrl || !matches!(key, Key::Char(_))) {
             return self.undone_key(key, m, svc);
@@ -1420,17 +1461,21 @@ impl Composer {
             }
             // 直した文を確定し、打った字から次の文を始める
             self.head.flush(svc.table);
-            let text = self.reading();
+            self.learn_fixed(svc);
+            let text = self.fixed_text() + &self.reading();
+            // 読みの分からない漢字が残っていれば、読みは無しにする
+            let reading = Some(self.fixed_reading() + &self.said_reading()).filter(|_| self.spoken.is_some() && !self.has_unread());
             self.reset();
             self.commit = Some(text);
-            self.commit_reading.clear();
+            self.commit_reading = reading.unwrap_or_default();
             self.type_char(c, m.shift, svc);
             return Some(true);
         }
         let delete = matches!(key, Key::Backspace | Key::Delete);
         if shown {
             // 一覧を開いた後の←→は文節を選び直すキー。開く前の←→と、BackspaceとDeleteで、表記のまま直す状態に入る
-            let into_edit = !m.ctrl && !m.shift && (delete || (!selecting && matches!(key, Key::Left | Key::Right)));
+            let ends = self.spoken.is_some() && matches!(key, Key::Home | Key::End);
+            let into_edit = !m.ctrl && !m.shift && (delete || (!selecting && (ends || matches!(key, Key::Left | Key::Right))));
             if into_edit {
                 self.edit_shown(false);
                 match key {
@@ -1439,6 +1484,7 @@ impl Composer {
                         let at = self.head.units.len();
                         self.move_cursor(at.saturating_sub(1), svc);
                     }
+                    Key::Home => self.move_cursor(0, svc),
                     _ => {}
                 }
                 self.reconv = Some(if delete { ReconvEdit::Deleted(now) } else { ReconvEdit::Moved });
@@ -1446,7 +1492,8 @@ impl Composer {
             }
             if key == Key::Escape {
                 // 直している途中の文に戻る時は、待ち時間を数え直す
-                self.reconv = self.has_surface().then_some(ReconvEdit::Typing(now));
+                let editing = self.has_surface() || (selecting && self.spoken.is_some() && self.reconv_editing());
+                self.reconv = editing.then_some(ReconvEdit::Typing(now));
             } else if selecting {
                 match select::op(key, m, svc.cfg) {
                     // 文節を選び直した後と区切りを動かした後は、区切りの所に打ち足せる
@@ -1618,7 +1665,7 @@ impl Composer {
         let out = self.fixed_text() + &head + &tail;
         self.learn_fixed(svc);
         self.head.flush(svc.table);
-        let reading = self.fixed_reading() + &self.reading();
+        let reading = self.fixed_reading() + &self.said_reading();
         self.reset();
         self.commit = Some(out);
         self.commit_reading = reading;
@@ -2049,8 +2096,12 @@ fn phrases(reading: &str, words: &[(usize, String)], pos: &[(i32, i32)]) -> Vec<
 
 /// エンジンの経路を文節にまとめる。
 fn path_phrases(reading: &str, p: &Path16) -> Vec<Clause> {
-    let words: Vec<(usize, String)> = p.words.iter().map(|(e, s)| (*e, String::from_utf16_lossy(s))).collect();
-    phrases(reading, &words, &p.pos)
+    phrases(reading, &path_words(p), &p.pos)
+}
+
+/// エンジンの経路の語 (読みの終わり, 表記)。
+fn path_words(p: &Path16) -> Vec<(usize, String)> {
+    p.words.iter().map(|(e, s)| (*e, String::from_utf16_lossy(s))).collect()
 }
 
 /// 1位の変換の語 (読みの終わり, 表記)。表記の長さが合わなければNone
@@ -2088,34 +2139,43 @@ fn split_clauses(
         }
         svc.typed = Some(Typed { keys: k, ends, all: reading.to_string() });
     }
-    let mut out = match live {
-        Some((text, segs)) => live_clauses(svc, &left, reading, &text, &segs),
-        None => convert_clauses(svc, &left, reading),
+    let words = match live {
+        Some((text, segs)) => live_words(svc, &left, reading, &text, &segs),
+        None => convert_words(svc, &left, reading),
     };
-    // 学習: 読みが同じ文節は、前に選んだ表記にする
-    if learned && svc.cfg.learn {
-        svc.hist.refresh();
-        for c in out.iter_mut() {
-            if let Some(s) = svc.hist.get(&c.reading).first() {
-                c.surface = s.clone();
-            }
-        }
-    }
-    // 順位を上げた語は、変換の最初の候補にする (学習の入切によらない: 利用者が決めたこと)
+    let mut out = phrases(reading, &words.0, &words.1);
     if learned {
+        if svc.cfg.learn {
+            svc.hist.refresh();
+        }
         for c in out.iter_mut() {
-            if let Some(s) = svc.hist.top_ranked(&c.reading) {
-                if svc.hist.rank(&c.reading, &c.surface) < svc.hist.rank(&c.reading, &s) {
-                    c.surface = s;
-                }
-            }
+            favorite(svc, c);
         }
     }
     out
 }
 
-/// いま見えているライブ変換を、表記を変えずに文節に分ける。
-fn live_clauses(svc: &mut Services, left: &str, reading: &str, text: &str, segs: &[(String, String)]) -> Vec<Clause> {
+/// 文節を、前に選んだ表記・順位を上げた表記にする。
+fn favorite(svc: &mut Services, c: &mut Clause) {
+    // 学習: 読みが同じ文節は、前に選んだ表記にする
+    if svc.cfg.learn {
+        if let Some(s) = svc.hist.get(&c.reading).first() {
+            c.surface = s.clone();
+        }
+    }
+    // 順位を上げた語は、変換の最初の候補にする (学習の入切によらない: 利用者が決めたこと)
+    if let Some(s) = svc.hist.top_ranked(&c.reading) {
+        if svc.hist.rank(&c.reading, &c.surface) < svc.hist.rank(&c.reading, &s) {
+            c.surface = s;
+        }
+    }
+}
+
+/// 変換した語 (読みの終わり, 表記) と、その品詞の左右の番号。
+type Words = (Vec<(usize, String)>, Vec<(i32, i32)>);
+
+/// いま見えているライブ変換を、表記を変えずに語に分ける。
+fn live_words(svc: &mut Services, left: &str, reading: &str, text: &str, segs: &[(String, String)]) -> Words {
     prime_svc(svc, reading, false);
     if let Some(e) = svc.engine.as_deref_mut() {
         if !svc.right.is_empty() {
@@ -2126,10 +2186,10 @@ fn live_clauses(svc: &mut Services, left: &str, reading: &str, text: &str, segs:
             if i == 0 {
                 let (segs, pos) = (e.last_segments(), e.last_segment_pos());
                 if let Some(w) = top_words(reading, text, &segs) {
-                    return phrases(reading, &w, &pos);
+                    return (w, pos);
                 }
             } else if let Some(p) = e.last_paths(i + 1).get(i) {
-                return path_phrases(reading, p);
+                return (path_words(p), p.pos.clone());
             }
         }
     }
@@ -2137,25 +2197,27 @@ fn live_clauses(svc: &mut Services, left: &str, reading: &str, text: &str, segs:
     let r: String = segs.iter().map(|(r, _)| r.as_str()).collect();
     let s: String = segs.iter().map(|(_, s)| s.as_str()).collect();
     if r != reading || s != text {
-        return vec![Clause { reading: reading.to_string(), surface: text.to_string() }];
+        return (vec![(u16len(reading), text.to_string())], Vec::new());
     }
-    let mut out: Vec<Clause> = Vec::new();
+    let mut out: Vec<(usize, String)> = Vec::new();
+    let mut end = 0;
     for (r, s) in segs {
+        end += u16len(r);
         let attach = s.chars().all(|c| is_hira(c) || "。、．，！？!?・…「」『』（）()".contains(c));
         match out.last_mut() {
             Some(last) if attach => {
-                last.reading.push_str(r);
-                last.surface.push_str(s);
+                last.0 = end;
+                last.1.push_str(s);
             }
-            _ => out.push(Clause { reading: r.clone(), surface: s.clone() }),
+            _ => out.push((end, s.clone())),
         }
     }
-    out
+    (out, Vec::new())
 }
 
-/// 読みを変換して文節に分ける (zenzがあれば選び直す)。
-fn convert_clauses(svc: &mut Services, left: &str, reading: &str) -> Vec<Clause> {
-    let one = |s: String| vec![Clause { reading: reading.to_string(), surface: s }];
+/// 読みを変換して語に分ける (zenzがあれば選び直す)。
+fn convert_words(svc: &mut Services, left: &str, reading: &str) -> Words {
+    let one = |s: String| (vec![(u16len(reading), s)], Vec::new());
     // 「置換」の時は、変換の結果も直した形にする。文節の読みは打った読みから切り出すので、
     // 直しても打った読みとずれない (ずれる時は下で文節を1つにする)
     let fix = svc.cfg.typo_fix == 2;
@@ -2233,7 +2295,7 @@ fn convert_clauses(svc: &mut Services, left: &str, reading: &str) -> Vec<Clause>
         }
     }
     match top_words(reading, &top, &segs) {
-        Some(w) => phrases(reading, &w, &pos),
+        Some(w) => (w, pos),
         None => one(top),
     }
 }

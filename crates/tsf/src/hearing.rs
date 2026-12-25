@@ -195,19 +195,22 @@ impl Ear {
         }
     }
 
-    /// 聞き取った文を渡して、初めに戻る。
-    fn put(&mut self) -> Answer {
-        let words = tidy(std::mem::take(&mut self.words));
+    /// 聞き取った文を渡して、初めに戻る。typing は、足す先に打ちかけの文があるか。
+    fn put(&mut self, typing: bool) -> Answer {
+        let words = std::mem::take(&mut self.words);
         self.clear();
-        if words.is_empty() {
+        if !wanted(&words, typing) {
             return Answer { phase: phase::IDLE, note: note::NOTHING, text: String::new(), put: None };
         }
-        self.last = words.clone();
+        if wanted(&words, false) {
+            self.last = words.clone();
+        }
         Answer { phase: phase::IDLE, note: note::PUT, text: String::new(), put: Some(words) }
     }
 }
 
 fn word(s: &str) -> Option<Heard> {
+    let s = s.replace('\x1d', "\n");
     let mut f = s.split('\x1f');
     let mut w = Heard { text: f.next()?.into(), reading: f.next()?.into(), lid: f.next()?.parse().ok()?, rid: f.next()?.parse().ok()?, others: Vec::new() };
     while let (Some(was), Some(text), Some(reading), Some(cost)) = (f.next(), f.next(), f.next(), f.next()) {
@@ -216,17 +219,13 @@ fn word(s: &str) -> Option<Heard> {
     Some(w)
 }
 
-/// 字も数字も無い (句読点だけの) 文は入れない。
-fn tidy(words: Vec<Heard>) -> Vec<Heard> {
-    if words.iter().any(|w| w.text.chars().any(|c| c.is_alphanumeric())) {
-        words
-    } else {
-        Vec::new()
-    }
+/// 未確定の文に入れるか。句読点だけの声は、打ちかけの文に足す時だけ入れる。改行はいつも入れる。
+fn wanted(words: &[Heard], typing: bool) -> bool {
+    words.iter().any(|w| w.text.chars().any(|c| c.is_alphanumeric() || c == '\n' || (typing && !c.is_whitespace())))
 }
 
 /// つなぎownerからの頼み。
-pub fn ask(owner: u64, what: u8) -> Answer {
+pub fn ask(owner: u64, what: u8, typing: bool) -> Answer {
     let mut e = ear();
     if what == op::START {
         e.start(owner);
@@ -248,12 +247,12 @@ pub fn ask(owner: u64, what: u8) -> Answer {
             if e.phase != phase::IDLE && !e.ended && e.send("cancel") {
                 e.skip += 1;
             }
-            return e.put();
+            return e.put(typing);
         }
         _ => {}
     }
     if e.ended {
-        return e.put();
+        return e.put(typing);
     }
     let text = e.words.iter().map(|w| w.text.as_str()).collect();
     let note = e.note;
@@ -292,7 +291,7 @@ mod tests {
         // 語の後ろに、聞き違いの候補が4つ組で続く
         e.got("end\t今日\x1fきょう\x1f5\x1f6\x1f今日\x1f京\x1fけい\x1f300\x1f今日は\x1f教派\x1fきょうは\x1f900");
         assert!(e.ended);
-        let put = e.put().put.unwrap();
+        let put = e.put(false).put.unwrap();
         assert_eq!(put.len(), 1);
         assert_eq!(put[0].others[1], Misheard { was: "今日は".into(), text: "教派".into(), reading: "きょうは".into(), cost: 900 });
         assert_eq!((e.phase, e.last.len()), (phase::IDLE, 1));
@@ -314,9 +313,13 @@ mod tests {
     #[test]
     fn marks_alone_are_not_text() {
         let w = |s: &str| vec![Heard { text: s.into(), ..Default::default() }];
-        assert!(tidy(w("。")).is_empty());
-        assert!(tidy(w("")).is_empty());
-        assert_eq!(tidy(w("はい")).len(), 1);
+        assert!(!wanted(&w("。"), false));
+        assert!(!wanted(&w(""), true));
+        assert!(wanted(&w("はい"), false));
+        // 打ちかけの文には、句読点だけでも足せる
+        assert!(wanted(&w("。"), true));
+        assert!(wanted(&w("\n"), false));
+        assert_eq!(word("\x1d\x1f\x1d\x1f0\x1f0").unwrap().text, "\n");
     }
 
     #[test]

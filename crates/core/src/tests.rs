@@ -146,6 +146,9 @@ impl Rig {
         self.c.view(&self.cfg)
     }
     fn hear(&mut self, words: &str) {
+        self.hear_words(&heard(words));
+    }
+    fn hear_words(&mut self, words: &[Heard]) {
         let mut e = engine().lock().unwrap();
         let left = self.out.clone();
         let mut s = Services {
@@ -161,7 +164,7 @@ impl Rig {
             zenz: self.zenz.as_mut(),
             zenz_defer: false,
         };
-        self.c.hear(&heard(words), &mut s);
+        self.c.hear(words, &mut s);
     }
 }
 
@@ -2044,18 +2047,25 @@ fn fuzz(part: u64, voice: bool) {
             "kyou", "ha", "ame", "watasi", "no", "neko", "10", "12+3", "1000001", "tenki", "arufa", "nn", "n", "k", "sh", "iphone", "A", "!", "?", ",", ".", "arigatou",
         ];
         // 声で入れた文 (長い文・短い文)
-        const HEARD: [&str; 3] = [
+        const HEARD: [&str; 4] = [
             "結末/けつまつ//結末>月末>げつまつ>900/結末に>月末は>げつまつわ>2000|に/に/k|道具/どうぐ//道具>寓話>ぐうわ>700/道具>同僚>どうりょう>800|の/の/k|経験/けいけん//経験>点検>てんけん>300|を/を/k|し/し/k|ます/ます/k/ます>ました>ました>400|。/。/k",
             "経験/けいけん//経験>点検>てんけん>300|中/ちゅう|です/です/k/です>でした>でした>600",
             "道具/どうぐ|は/は/k|経験/けいけん//経験>点検>てんけん>300|で/で/k|結末/けつまつ//結末>今日>きょう>900|ですか/ですか/k|？/？/k",
+            "雨/あめ//雨>飴>あめえ>300|です/です/k|\n/\n|道具/どうぐ//道具>同僚>どうりょう>800|が/が/k",
         ];
         let mut log = String::new();
         for _ in 0..30 {
             if voice && r.c.is_empty() {
-                let h = rnd(3) as usize;
+                let h = rnd(4) as usize;
                 log += &format!(" 声{h}");
                 r.hear(HEARD[h]);
                 r.key(Key::Space);
+            }
+            // 打ちかけの文や、選んでいる途中にも声を足す
+            if voice && rnd(9) == 0 {
+                let h = rnd(4) as usize;
+                log += &format!(" 声{h}");
+                r.hear(HEARD[h]);
             }
             let before = r.view();
             let conv = before.cands.is_some();
@@ -2089,6 +2099,7 @@ fn fuzz(part: u64, voice: bool) {
                     continue;
                 }
                 37 => (if rnd(2) == 0 { Key::Home } else { Key::End }, Mods::default()),
+                38 if voice => (Key::Delete, shift),
                 _ => {
                     let w = WORDS[rnd(WORDS.len() as u64) as usize];
                     log += &format!(" {w}");
@@ -2118,7 +2129,7 @@ fn fuzz(part: u64, voice: bool) {
                 let fixed: String = String::from_utf16_lossy(&before.text.encode_utf16().take(before.anchor).collect::<Vec<_>>());
                 assert_eq!(r.out[out.len()..], format!("{fixed}{}", c.items[c.sel].text), "予測を確定した形 {}", at());
             } else if k == Key::Enter && m == Mods::default() && r.c.is_empty() && !before.text.contains(|c: char| c.is_ascii_alphabetic()) {
-                assert_eq!(&r.out[out.len()..], before.text, "確定した形 {}", at());
+                assert_eq!(r.out[out.len()..].replace('\n', NEW_LINE), before.text, "確定した形 {}", at());
             }
             // 選んでいる間の移動では、読みは変わらない
             let moves = matches!(k, Key::Space | Key::Up | Key::Down | Key::Left | Key::Right | Key::PageUp | Key::PageDown | Key::Escape) && !m.ctrl;
@@ -2708,6 +2719,224 @@ fn sure_words_skip_the_first_step() {
     if let Some(v) = r.view().cands {
         assert!(v.foot.is_empty() && v.items.iter().all(|c| c.text != "点検"));
     }
+}
+
+const KEIKEN: &str = "経験/けいけん//経験>点検>てんけん>300|を/を/k|し/し/k|ます/ます/k";
+
+/// 打ちかけの文に足した声も、声の文に打ち足した時も、読みに戻して2段で選び直せる
+#[test]
+fn heard_text_in_typed_text_is_converted_again() {
+    // 打ちかけ + 声
+    let mut r = Rig::new();
+    r.typ("sorede");
+    r.hear(KEIKEN);
+    let v = r.view();
+    assert_eq!((v.text.as_str(), v.reading.as_str()), ("それで経験をします", "それでけいけんをします"));
+    r.key(Key::Space);
+    assert_eq!(rows(&r), ["それで経験をします", "それで点検をします"]);
+    r.key(Key::Char('2'));
+    let two = rows(&r);
+    assert!(two[0] == "それで点検をします" && two.len() > 3 && !two.contains(&"それで経験をします".to_string()), "{two:?}");
+    r.key(Key::Enter);
+    assert_eq!((r.out.as_str(), r.c.last_reading()), ("それで点検をします", "それでてんけんをします"));
+
+    // 声 + 打ち足し。続けて打った字も一緒に変換する
+    let mut r = Rig::new();
+    r.hear(KEIKEN);
+    r.typ("ne");
+    r.key(Key::Space);
+    assert_eq!(rows(&r), ["経験をしますね", "点検をしますね"]);
+    r.key(Key::Enter);
+    assert!(rows(&r).len() > 2 && rows(&r)[0] == "経験をしますね", "{:?}", rows(&r));
+
+    // 声 + 声
+    let mut r = Rig::new();
+    r.hear(KEIKEN);
+    r.hear("道具/どうぐ//道具>同僚>どうりょう>700|です/です/k");
+    r.key(Key::Space);
+    assert_eq!(rows(&r), ["経験をします", "点検をします"]);
+    r.key(Key::Right);
+    assert_eq!(rows(&r), ["道具です", "同僚です"]);
+    r.key(Key::Char('2'));
+    r.key(Key::Enter);
+    assert_eq!((r.out.as_str(), r.c.last_reading()), ("経験をします同僚です", "けいけんをしますどうりょうです"));
+}
+
+/// 前に打ってあった字は、見えていた表記のまま読みを控える
+#[test]
+fn typed_text_before_the_voice_keeps_its_reading() {
+    let mut r = Rig::new();
+    r.typ("kyouhaiitenkidesukara");
+    let typed = r.view().text;
+    r.hear(KEIKEN);
+    assert_eq!(r.view().text, format!("{typed}経験をします"));
+    r.key(Key::Space);
+    assert_eq!(r.view().text, format!("{typed}経験をします"));
+    assert_eq!(r.view().reading, "きょうはいいてんきですからけいけんをします");
+    // 文節は、助詞を付けた形に分かれる
+    let mut parts = Vec::new();
+    while r.view().cands.is_some() {
+        parts.push(r.view().cands.unwrap().title);
+        r.key(Key::Right);
+    }
+    assert_eq!((parts.first().map(String::as_str), parts.last().map(String::as_str)), (Some("きょうは"), Some("けいけんをします")), "{parts:?}");
+    r.key(Key::Enter);
+    assert_eq!((r.out.as_str(), r.c.last_reading()), (format!("{typed}経験をします").as_str(), "きょうはいいてんきですからけいけんをします"));
+}
+
+/// 文の途中に足した時は、カーソルの前までの候補を出す。後ろの字も残る
+#[test]
+fn heard_text_in_the_middle_is_converted_again() {
+    let mut r = Rig::new();
+    r.typ("anodesu");
+    for _ in 0..2 {
+        r.key_m(Key::Char('b'), CTRL);
+    }
+    r.hear(KEIKEN);
+    let shown = r.view().text;
+    assert!(shown.starts_with("あの") && shown.ends_with("経験をしますです"), "{shown}");
+    r.key(Key::Space);
+    assert_eq!(r.view().text, shown);
+    let v = rows(&r);
+    assert!(v.len() == 2 && v[0].ends_with("経験をします") && v[1].ends_with("点検をします"), "{v:?}");
+    r.key(Key::Space);
+    assert_eq!(r.view().text, shown.replace("経験", "点検"));
+    // Escでは、見えていた形に戻る
+    r.key(Key::Escape);
+    assert_eq!(r.view().text, shown);
+    r.key(Key::Enter);
+    assert_eq!(r.out, shown);
+}
+
+/// 選ぶのをやめても、消しても、動いても、空白を入れても、聞き取った表記のまま残る
+#[test]
+fn heard_text_keeps_its_shape_while_editing() {
+    const RARE: &str = "敬虔/けいけん//敬虔>点検>てんけん>300|名/な/|鴉/からす|が/が/k|鳴く/なく|日/ひ|の/の/k|弛み/たるみ";
+    const TEXT: &str = "敬虔名鴉が鳴く日の弛み";
+    for live in [true, false] {
+        let start = |prefix: &str| {
+            let mut r = Rig::new();
+            r.cfg.live = live;
+            r.typ(prefix);
+            r.hear(RARE);
+            r
+        };
+        for prefix in ["", "aa"] {
+            let shown = format!("{}{TEXT}", if prefix.is_empty() { "" } else { "ああ" });
+            let mut r = start(prefix);
+            r.key(Key::Space);
+            if r.view().cands.is_none() {
+                r.key(Key::Space);
+            }
+            assert_eq!(r.view().text, shown);
+            r.key(Key::Escape);
+            assert_eq!(r.view().text, shown, "Esc {live}");
+            r.typ("ne");
+            assert_eq!(r.view().text, format!("{shown}ね"), "Escの後 {live}");
+
+            let mut r = start(prefix);
+            r.key_m(Key::Char('h'), CTRL);
+            assert_eq!(format!("{}み", r.view().text), shown, "Ctrl+H {live}");
+            r.key(Key::Backspace);
+            r.key(Key::Space);
+            assert!(r.view().text.starts_with(shown.strip_suffix("弛み").unwrap()), "{} {live}", r.view().text);
+
+            let mut r = start(prefix);
+            r.key_m(Key::Char('a'), CTRL);
+            assert_eq!((r.view().text, r.view().caret), (shown.clone(), 0), "Ctrl+A {live}");
+
+            let mut r = start(prefix);
+            r.key_m(Key::Space, Mods { shift: true, ctrl: true });
+            assert_eq!(r.view().text, format!("{shown}　"), "空白 {live}");
+            r.typ("ne");
+            r.key(Key::Enter);
+            assert_eq!(r.out, format!("{shown}　ね"));
+
+            // 待ってから長音を打つと、文の続きになる
+            let mut r = start(prefix);
+            r.c.reconv_rest(9000);
+            r.typ("-");
+            if prefix.is_empty() {
+                assert_eq!(r.view().text, format!("{shown}ー"), "{live}");
+            }
+        }
+    }
+    // 候補を選んでいる時の空白は、選んだ文節のすぐ後ろに入る
+    let mut r = Rig::new();
+    r.hear("結末/けつまつ//結末>月末>げつまつ>900|に/に/k|道具/どうぐ|の/の/k|経験/けいけん|を/を/k|し/し/k|ます/ます/k");
+    r.key(Key::Space);
+    r.key(Key::Down);
+    r.key_m(Key::Space, Mods { shift: true, ctrl: true });
+    assert_eq!((r.view().text.as_str(), r.view().caret), ("月末に　道具の経験をします", 4));
+    // 文節の削除でも、残りは聞き取った表記のまま
+    let mut r = Rig::new();
+    r.hear("結末/けつまつ//結末>月末>げつまつ>900|に/に/k|敬虔/けいけん//敬虔>点検>てんけん>300|な/な/k|鴉/からす|が/が/k|鳴く/なく");
+    r.key(Key::Space);
+    r.key_m(Key::Delete, SHIFT);
+    assert_eq!(r.view().text, "敬虔な鴉が鳴く");
+    assert_eq!(rows(&r)[1], "点検な鴉が鳴く");
+    r.key_m(Key::Char('z'), CTRL);
+    assert_eq!(r.view().text, "結末に敬虔な鴉が鳴く");
+    r.key(Key::Space);
+    assert_eq!(rows(&r)[..2], ["結末に", "月末に"]);
+}
+
+/// 声で入れた改行は、確定するまで印で見せる。変換し直しても消えない
+#[test]
+fn spoken_new_lines_are_kept() {
+    let line = || Heard { text: "\n".into(), reading: "\n".into(), ..Default::default() };
+    for (typed, spaces) in [("", 0), ("", 1), ("", 2), ("sorede", 1), ("sorede", 2), ("kyouhaiitenkidesukara", 1)] {
+        let mut r = Rig::new();
+        r.typ(typed);
+        let before = r.view().text;
+        let mut words = heard("晴れ/はれ//晴れ>腫れ>はれえ>300|です/です/k");
+        words.push(line());
+        words.extend(heard("雨/あめ//雨>飴>あめえ>300|です/です/k"));
+        r.hear_words(&words);
+        let shown = format!("{before}晴れです⏎雨です");
+        assert_eq!(r.view().text, shown);
+        for _ in 0..spaces {
+            r.key(Key::Space);
+        }
+        assert_eq!(r.view().text.matches('⏎').count(), 1, "{}", r.view().text);
+        while !r.c.is_empty() {
+            r.key(Key::Enter);
+        }
+        assert_eq!(r.out.matches('\n').count(), 1, "{}", r.out);
+        assert!((spaces > 1 || r.out.starts_with(&before)) && r.out.ends_with("です"), "{}", r.out);
+    }
+}
+
+/// 語の途中を直した所だけが、読みの控えを失う
+#[test]
+fn edited_heard_words_are_typed_again() {
+    let mut r = Rig::new();
+    r.hear(KEIKEN);
+    for _ in 0..5 {
+        r.key(Key::Left);
+    }
+    assert_eq!(r.view().caret, 1);
+    r.typ("i");
+    assert_eq!((r.view().text.as_str(), r.view().reading.as_str()), ("経い験をします", "経い験をします"));
+    r.key(Key::Backspace);
+    assert_eq!((r.view().text.as_str(), r.view().reading.as_str()), ("経験をします", "けいけんをします"));
+    r.key(Key::Enter);
+    assert_eq!((r.out.as_str(), r.c.last_reading()), ("経験をします", "けいけんをします"));
+}
+
+/// 文節を選んでからやめ、待ってから打つと、選んだ文節ごと確定する
+#[test]
+fn chosen_clauses_are_kept_when_the_next_text_starts() {
+    let mut r = Rig::new();
+    r.typ("sorede");
+    r.hear("結末/けつまつ|に/に/k|道具/どうぐ|の/の/k|経験/けいけん|を/を/k|し/し/k|ます/ます/k");
+    r.key(Key::Space);
+    r.key(Key::Right);
+    r.key(Key::Escape);
+    r.c.reconv_rest(9000);
+    r.typ("a");
+    assert_eq!((r.out.as_str(), r.view().text.as_str()), ("それで結末に道具の経験をします", "あ"));
+    assert_eq!(r.c.last_reading(), "それでけつまつにどうぐのけいけんをします");
 }
 
 /// 打っている途中の文があれば、カーソルの所に入る

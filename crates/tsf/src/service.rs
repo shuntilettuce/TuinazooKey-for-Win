@@ -869,6 +869,24 @@ impl TextService {
         }
     }
 
+    /// アプリが終わらせた未確定の文に改行の印が残っていれば、本物の改行にする。
+    fn put_new_lines(me: &ComObject<TextService>, ec: u32, comp: &ITfComposition) {
+        let mark = tzk_core::compose::NEW_LINE;
+        if !me.st.borrow().composer.view(&shared::config()).text.contains(mark) {
+            return;
+        }
+        me.services_run(|c, l, r| c.key(Key::Enter, Mods::default(), l, r));
+        crate::diag("terminated with a new line");
+        let Some(text) = me.st.borrow_mut().composer.take_commit().filter(|t| t.contains('\n')) else { return };
+        unsafe {
+            if let Ok(r) = comp.GetRange() {
+                if range_text(ec, &r, 65536) == text.replace('\n', mark) {
+                    let _ = r.SetText(ec, 0, &wide(&text));
+                }
+            }
+        }
+    }
+
     /// 編集のセッションの中で、確定した文と未確定文字列を書く。返り値は候補ウィンドウを出す位置。
     unsafe fn write(&self, ec: u32, ctx: &ITfContext, sink: &ITfCompositionSink, commit: Option<&str>, view: &View) -> Result<Option<RECT>> {
         let atoms = self.st.borrow().atoms;
@@ -1423,7 +1441,11 @@ impl ITfCompositionSink_Impl for TextService_Impl {
         if let Some(c) = c {
             voice::unmark(ec, c);
         }
+        let listening = voice::on();
         voice::settle();
+        if let Some(c) = c.filter(|_| !listening) {
+            TextService::put_new_lines(&self.to_object(), ec, c);
+        }
         let mut st = self.st.borrow_mut();
         st.composer.reset();
         st.composition = None;

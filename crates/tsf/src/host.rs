@@ -321,7 +321,7 @@ fn handle(conn: &mut Conn, msg: &[u8]) -> Option<Vec<u8>> {
         }
         req::VOICE => {
             let (what, left, right) = (r.u8()?, r.str()?, r.str()?);
-            let got = crate::hearing::ask(conn.id, what);
+            let got = crate::hearing::ask(conn.id, what, !conn.comp.is_empty());
             if let Some(words) = &got.put {
                 conn.cancel_refine();
                 with_svc(&mut conn.comp, &left, &right, false, false, |c, svc| c.hear(words, svc));

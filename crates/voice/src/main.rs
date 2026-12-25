@@ -44,7 +44,8 @@ fn parse(line: &str) -> Option<Ask> {
 }
 
 fn line(w: &Word) -> String {
-    let mut s = format!("{}\x1f{}\x1f{}\x1f{}", w.text, w.reading, w.lid, w.rid);
+    // 1行で送るので、改行は別の字に置き換える
+    let mut s = format!("{}\x1f{}\x1f{}\x1f{}", w.text, w.reading, w.lid, w.rid).replace('\n', "\x1d");
     for o in &w.others {
         s += &format!("\x1f{}\x1f{}\x1f{}\x1f{}", o.was, o.text, o.reading, o.cost);
     }

@@ -176,6 +176,9 @@ pub(super) struct Cut {
     units: Vec<Uc>,
     cursor: usize,
     reconv: Option<ReconvEdit>,
+    spoken: Option<misheard::Spoken>,
+    /// 声の入った文の候補を選んでいる時に消した。取り消したら、聞き取った表記のまま戻す
+    heard: bool,
     /// 消した直後の様子 (選び終えた文節・読み・カーソル)。ここから変わっていれば、取り消せない
     after: (String, String, usize),
 }
@@ -379,6 +382,16 @@ impl Composer {
         self.fixed.iter().map(|f| f.text.as_str()).collect()
     }
 
+    /// 選び終えた文節の、元の読みの字数。
+    pub(super) fn fixed_len(&self) -> usize {
+        self.fixed.iter().map(|f| f.units.len()).sum()
+    }
+
+    /// 選び終えた文節の元の読みに、units をつないだ物。
+    pub(super) fn whole(&self, units: &[Uc]) -> Vec<char> {
+        self.fixed.iter().flat_map(|f| &f.units).chain(units).map(|u| u.ch).collect()
+    }
+
     pub(super) fn fixed_reading(&self) -> String {
         self.fixed.iter().map(|f| f.reading()).collect()
     }
@@ -391,7 +404,7 @@ impl Composer {
         for u in &self.head.units {
             let end = u.keys_end.clamp(at, ks.len().max(at)).min(ks.len());
             let end = end.max(at.min(ks.len()));
-            out.push(Uc { ch: u.ch, keys: ks[at.min(ks.len())..end].iter().collect() });
+            out.push(Uc { ch: u.ch, keys: ks[at.min(ks.len())..end].iter().collect(), word: u.word });
             at = end;
         }
         out.extend(self.tail.iter().cloned());
@@ -417,6 +430,8 @@ impl Composer {
     /// 見えている表記のまま直す状態にする。after_chosen なら、選んでいる文節の後ろにカーソルを置く。
     /// 違えば、一覧を開く前のカーソルの所に置く。
     pub(super) fn edit_shown(&mut self, after_chosen: bool) {
+        // 声の入った文では、後から変換し直せるように、読みを控える
+        let words = if self.spoken.is_some() { self.keep_shown() } else { Vec::new() };
         let fixed = self.fixed_text();
         let (text, at) = match self.conv.take() {
             Some(c) => {
@@ -440,7 +455,86 @@ impl Composer {
         };
         self.fixed.clear();
         self.preview = None;
-        self.put_units(text.chars().map(|ch| Uc { ch, keys: String::new() }).collect(), Some(at));
+        debug_assert!(words.is_empty() || words.iter().map(|u| u.ch).eq(text.chars()), "{words:?} {text}");
+        let units = if words.iter().map(|u| u.ch).eq(text.chars()) { words } else { text.chars().map(Uc::new).collect() };
+        self.put_units(units, Some(at));
+    }
+
+    /// いま見えている表記を、語ごとに読みを控えた字にする。見えている形と並びは変えない。
+    fn keep_shown(&mut self) -> Vec<Uc> {
+        // 控える語。読みを控えない字は Err
+        let mut out: Vec<Result<Heard, Uc>> = Vec::new();
+        let own = self.units();
+        let now = self.whole(&own);
+        let mut at = 0;
+        let spoken = self.spoken.as_ref();
+        // 元の読みの n 字が、表記 text・読み reading で見えている
+        let mut put = |out: &mut Vec<Result<Heard, Uc>>, text: &str, reading: &str, n: usize| {
+            let was = spoken.and_then(|s| s.words(&now, at, at + n)).unwrap_or_default();
+            at += n;
+            if !was.is_empty() && was.iter().map(|w| w.text.as_str()).collect::<String>() == text {
+                out.extend(was.iter().cloned().map(Ok));
+            } else if !text.is_empty() {
+                let (lid, rid) = (was.first().map_or(0, |w| w.lid), was.last().map_or(0, |w| w.rid));
+                out.push(Ok(Heard { text: text.into(), reading: reading.into(), lid, rid, others: Vec::new() }));
+            }
+        };
+        let len = |s: &str| s.chars().count();
+        for f in &self.fixed {
+            put(&mut out, &f.text, &f.reading(), f.units.len());
+        }
+        if let Some(c) = &self.conv {
+            let said = match c.selected() {
+                Some(s) if c.predict => s.fixed.clone(),
+                _ => self.selected_reading(),
+            };
+            put(&mut out, &c.text, &said, c.used);
+            for r in c.rest().into_iter().flatten() {
+                put(&mut out, &r.surface, &r.reading, len(&r.reading));
+            }
+        } else if let Some(p) = &self.preview {
+            for r in p {
+                put(&mut out, &r.surface, &r.reading, len(&r.reading));
+            }
+        } else {
+            let split = !self.tail.is_empty();
+            let (head, tail) = own.split_at(self.head.units.len());
+            let join = |v: &[(String, String)]| v.iter().map(|x| x.1.as_str()).collect::<String>();
+            let mut side = |out: &mut Vec<Result<Heard, Uc>>, live: &Option<String>, segs: &[(String, String)], units: &[Uc]| match live {
+                Some(l) if join(segs) == *l => segs.iter().for_each(|(r, s)| put(out, s, r, len(r))),
+                Some(l) => put(out, l, &units.iter().map(|u| u.ch).collect::<String>(), units.len()),
+                None => out.extend(units.iter().map(|u| Err(Uc { word: u.word, ..Uc::new(u.ch) }))),
+            };
+            match &self.live {
+                // 打ちかけの字まで含むカタカナ語
+                Some(l) if self.live_whole => side(&mut out, &self.live, &[(text::to_hiragana(l), l.clone())], head),
+                _ => {
+                    side(&mut out, &self.live, if split { &self.split_segs.0 } else { &self.live_segs }, head);
+                    out.extend(self.head.shown_pending().chars().map(|c| Err(Uc::new(c))));
+                }
+            }
+            side(&mut out, &self.tail_live, &self.split_segs.1, tail);
+        }
+        out.into_iter().flat_map(|w| w.map_or_else(|u| vec![u], |w| self.keep(w))).collect()
+    }
+
+    /// 選ぶのをやめた時、声の入った文を、見えていた表記のまま直す状態に戻す。cursor は読みでの区切りの位置。
+    fn leave_heard(&mut self, cursor: Option<usize>) -> bool {
+        let units = self.units();
+        let (now, base) = (self.whole(&units), self.fixed_len());
+        let Some(words) = self.spoken.as_ref().and_then(|s| s.words(&now, base, now.len())).map(<[Heard]>::to_vec) else { return false };
+        let cursor = cursor.filter(|c| *c < units.len());
+        let (mut out, mut at, mut end) = (Vec::new(), None, 0);
+        for w in words {
+            end += w.said().chars().count();
+            out.extend(self.keep(w));
+            if at.is_none() && cursor.is_some_and(|c| end >= c) {
+                at = Some(out.len());
+            }
+        }
+        self.put_units(out, at);
+        self.reconv = Some(ReconvEdit::Typing(Instant::now()));
+        true
     }
 
     /// 読みを入れ直す。cursor より後ろはカーソルの後ろに置く。
@@ -451,7 +545,9 @@ impl Composer {
         for u in &v[..at] {
             self.head.keys.push_str(&u.keys);
             n += u.keys.chars().count();
-            self.head.units.push(Unit::new(u.ch, n));
+            let mut unit = Unit::new(u.ch, n);
+            unit.word = u.word;
+            self.head.units.push(unit);
         }
         self.tail = v[at..].to_vec();
         self.clear_live();
@@ -508,8 +604,21 @@ impl Composer {
             return;
         }
         let before = if selecting { String::new() } else { self.shown().0 };
-        let len = self.first_clause_len(&units[at..], &before, svc);
-        let mut cut = Cut { fixed: self.fixed.clone(), units: units.clone(), cursor: self.sign().2, reconv: self.reconv, after: Default::default() };
+        let len = self.first_clause_len(&units, at, &before, svc);
+        let mut cut = Cut {
+            fixed: self.fixed.clone(),
+            units: units.clone(),
+            cursor: self.sign().2,
+            reconv: self.reconv,
+            spoken: self.spoken.clone(),
+            heard: selecting && self.heard_clauses(&units, 0, units.len()).is_some(),
+            after: Default::default(),
+        };
+        // 残りの声の文は、聞き取った表記のまま残す
+        let from = self.fixed_len() + at;
+        if let Some(s) = self.spoken.as_ref().and_then(|s| s.without(from, from + len)) {
+            self.spoken = Some(s);
+        }
         units.drain(at..at + len);
         self.conv = None;
         if !self.reconv_editing() {
@@ -531,14 +640,16 @@ impl Composer {
         }
     }
 
-    /// 読みを変換した時の、先頭の候補の長さ。before は、読みの前に見えている未確定の文。
-    fn first_clause_len(&self, units: &[Uc], before: &str, svc: &mut Services) -> usize {
+    /// 読みの at 字目から後ろを変換した時の、先頭の候補の長さ。before は、その前に見えている未確定の文。
+    fn first_clause_len(&self, units: &[Uc], at: usize, before: &str, svc: &mut Services) -> usize {
+        let heard = self.heard_clauses(units, at, units.len());
+        let units = &units[at..];
         let r: String = units.iter().map(|u| u.ch).collect();
         let left = self.ctx_left(svc.left) + before;
         let right = svc.right;
         let items = with_ctx(svc, &left, right, |s| {
             s.typed = None;
-            let clauses = split_clauses(s, s.left.to_string(), &r, None, None, true);
+            let clauses = heard.unwrap_or_else(|| split_clauses(s, s.left.to_string(), &r, None, None, true));
             list::build(s, units, &clauses, false, false)
         });
         items.iter().find(|c| c.kind == CandKind::Normal).map_or(units.len(), |c| c.used).clamp(1, units.len())
@@ -554,9 +665,12 @@ impl Composer {
         self.conv = None;
         self.preview = None;
         self.fixed = c.fixed;
+        self.spoken = c.spoken;
         self.reconv = c.reconv.filter(|r| matches!(r, ReconvEdit::Moved | ReconvEdit::Deleted(_) | ReconvEdit::Typing(_)));
         self.put_units(c.units, Some(c.cursor));
-        self.update_live(svc);
+        if !c.heard || !self.leave_heard(Some(c.cursor)) {
+            self.update_live(svc);
+        }
         true
     }
 
@@ -576,7 +690,7 @@ impl Composer {
         if let Some(c) = self.conv.as_ref().filter(|c| !c.predict && at == n && c.used >= n && voicing::on_surface(&c.text)) {
             // 打ったキーは、1字の候補の時だけ残す
             let keys: String = if c.text.chars().nth(1).is_none() { units.iter().map(|u| u.keys.as_str()).collect() } else { String::new() };
-            units = c.text.chars().map(|ch| Uc { ch, keys: String::new() }).collect();
+            units = c.text.chars().map(Uc::new).collect();
             units[0].keys = keys;
             at = units.len();
         }
@@ -584,7 +698,7 @@ impl Composer {
         let Some((cut, put)) = voicing::next(&text, svc.cfg.voicing_all) else { return false };
         // 打ったキーは、かなを打った時のまま残す
         let mut keys = units[at - cut].keys.clone();
-        let put: Vec<Uc> = put.into_iter().map(|ch| Uc { ch, keys: std::mem::take(&mut keys) }).collect();
+        let put: Vec<Uc> = put.into_iter().map(|ch| Uc { keys: std::mem::take(&mut keys), ..Uc::new(ch) }).collect();
         let to = at - cut + put.len();
         units.splice(at - cut..at, put);
         self.conv = None;
@@ -596,7 +710,12 @@ impl Composer {
     /// 打ちかけの文のカーソルの所に空白を入れる。候補を選んでいる時は、選んだ文節に決めて、そのすぐ後ろに入れる。
     pub(super) fn insert_space(&mut self, c: char, svc: &mut Services) {
         let mut at = 0;
-        if self.is_converting() {
+        if self.spoken.is_some() && (self.is_converting() || self.preview.is_some()) {
+            // 声の入った文は、見えている表記のまま直す
+            self.edit_shown(true);
+            self.reconv = Some(ReconvEdit::Typing(Instant::now()));
+            at = self.head.units.len();
+        } else if self.is_converting() {
             self.pick(svc);
             self.conv = None;
         } else {
@@ -606,7 +725,7 @@ impl Composer {
             at = self.head.units.len();
         }
         let mut units = self.units();
-        units.insert(at.min(units.len()), Uc { ch: c, keys: " ".into() });
+        units.insert(at.min(units.len()), Uc { keys: " ".into(), ..Uc::new(c) });
         self.put_units(units, Some(at + 1));
         self.update_live(svc);
     }
@@ -646,6 +765,7 @@ impl Composer {
         let keys_whole = self.keys();
         let live = self.shown_live();
         self.head.flush(svc.table);
+        self.unglue(svc);
         let units = self.units();
         let n = units.len();
         if n == 0 {
@@ -690,9 +810,10 @@ impl Composer {
     pub(super) fn start_preview(&mut self, svc: &mut Services) {
         let keys = self.keys();
         self.head.flush(svc.table);
+        self.unglue(svc);
         let keys = keys.or_else(|| self.keys());
         let units = self.units();
-        if units.is_empty() {
+        if units.is_empty() || self.preview.is_some() {
             return;
         }
         self.preview = Some(self.convert_units(&units, units.len(), keys, None, svc));
@@ -707,6 +828,9 @@ impl Composer {
         live: Option<(String, Vec<(String, String)>)>,
         svc: &mut Services,
     ) -> Vec<Clause> {
+        if let Some(c) = self.heard_clauses(units, 0, t).filter(|_| live.is_none()) {
+            return c;
+        }
         let r: String = units[..t].iter().map(|u| u.ch).collect();
         let after: String = units[t..].iter().map(|u| u.ch).collect::<String>() + svc.right;
         svc.typed = None;
@@ -774,9 +898,7 @@ impl Composer {
     /// units は一覧を作った読み、first は1番目の候補。
     fn heard_rows(&self, units: &[Uc], first: &Cand) -> Option<Vec<Cand>> {
         let s = self.spoken.as_ref()?;
-        let mut now: Vec<char> = self.fixed.iter().flat_map(|f| f.units.iter().map(|u| u.ch)).collect();
-        let from = now.len();
-        now.extend(units.iter().map(|u| u.ch));
+        let (now, from) = (self.whole(units), self.fixed_len());
         // 1番目の候補と同じ範囲 (短い文は文全体、長い文は先頭の文節) を選び直す
         let used = first.used;
         let new = s.others(&now, from, from + used).into_iter().take(misheard::MOST);
@@ -788,8 +910,8 @@ impl Composer {
     /// 1段目で選んでいる語に決めて、2段目 (その語の変換の候補) を開く。1段目でなければfalse。
     fn choose_heard(&mut self, svc: &mut Services) -> bool {
         self.settle(svc);
+        let from = self.fixed_len();
         let Some(conv) = self.conv.as_mut().filter(|c| c.hearing()) else { return false };
-        let from: usize = self.fixed.iter().map(|f| f.units.len()).sum();
         let old = conv.clone();
         let mut own = self.units();
         let after = own.split_off(old.used.min(own.len()));
@@ -806,7 +928,7 @@ impl Composer {
         let text = back.conv.text.clone();
         let Some(spoken) = self.spoken.as_ref().and_then(|s| s.choose(from, from + back.conv.used, &text, &said)) else { return false };
         back.spoken = self.spoken.replace(spoken);
-        let mut units: Vec<Uc> = said.chars().map(|ch| Uc { ch, keys: String::new() }).collect();
+        let mut units: Vec<Uc> = said.chars().map(Uc::new).collect();
         units.extend(after);
         let mut clauses = vec![Clause { reading: said, surface: text }];
         // 区切りを自分で動かした所は、その長さのまま変換する
@@ -852,6 +974,8 @@ impl Composer {
         let left = self.ctx_left(svc.left);
         let units = self.units();
         let page = svc.cfg.page_size.max(1);
+        let base = self.fixed_len();
+        let now = self.whole(&units);
         let Some(conv) = self.conv.as_mut() else { return };
         // 選んだ行が見えるように、見えている先頭を1行ずつずらす
         let l = &mut conv.list;
@@ -871,8 +995,9 @@ impl Composer {
         if used >= conv.n || conv.rest().is_some() {
             return;
         }
-        let rest = match conv.clause_at(used) {
-            Some(i) => conv.clauses[i..].to_vec(),
+        let heard = || self.spoken.as_ref().and_then(|s| s.clauses(&now, base + used, now.len()));
+        let rest = match conv.clause_at(used).map(|i| conv.clauses[i..].to_vec()).or_else(heard) {
+            Some(v) => v,
             None => {
                 let r: String = units[used..].iter().map(|u| u.ch).collect();
                 let l = format!("{left}{}", conv.text);
@@ -1003,7 +1128,12 @@ impl Composer {
     /// 「ー」は確定せず、いまの語の続きとして読みに足す (本家2.873と同じ。「'」はAZIKの長音)。
     pub(super) fn commit_then_type(&mut self, c: char, shift: bool, svc: &mut Services) {
         if matches!(c, 'ー' | '-' | '\'' | '’' | '‘') {
+            if self.spoken.is_some() && (self.conv.is_some() || self.preview.is_some()) {
+                self.edit_shown(false);
+                self.reconv = Some(ReconvEdit::Typing(Instant::now()));
+            }
             self.leave();
+            self.preview = None;
             self.type_char(c, shift, svc);
             return;
         }
@@ -1045,6 +1175,7 @@ impl Composer {
             // 打ちかけのnは「ん」にしない (本家と同じ)
             self.head.freeze_pending(svc.table);
             self.unfix_all();
+            self.unglue(svc);
             let units = self.units();
             if units.is_empty() {
                 return;
@@ -1067,6 +1198,7 @@ impl Composer {
         if none_left {
             self.unfix_all();
         }
+        self.unglue(svc);
         let units = self.units();
         if units.is_empty() {
             return;
@@ -1155,6 +1287,7 @@ impl Composer {
     fn commit_full_roman(&mut self, svc: &mut Services) {
         self.conv = None;
         self.head.freeze_pending(svc.table);
+        self.unglue(svc);
         let units = self.units();
         self.learn_fixed(svc);
         let out = self.fixed_text() + &text::full_width(&roman_of(&units).to_lowercase());
@@ -1536,9 +1669,14 @@ impl Composer {
                 if (!svc.cfg.live || undone) && conv.aligned && self.tail.is_empty() {
                     // ライブ変換がオフの時は、変換した形だけを見せる段に戻る。確定を取り消した文は、戻した形に戻る
                     self.preview = Some(conv.clauses);
+                    if self.spoken.is_some() {
+                        self.reconv = Some(ReconvEdit::Typing(Instant::now()));
+                    }
                     return;
                 }
-                self.update_live(svc);
+                if !self.leave_heard(conv.cursor) {
+                    self.update_live(svc);
+                }
             }
             Op::Backspace => {
                 self.leave();
@@ -1652,7 +1790,7 @@ fn learnable(conv: &Conv, units: &[Uc], svc: &mut Services) -> Option<(String, S
 }
 
 /// 打ったキーと読み (英字の打ち分け・打ち間違いの直し用)。
-fn typed_of(units: &[Uc]) -> Option<Typed> {
+pub(super) fn typed_of(units: &[Uc]) -> Option<Typed> {
     let mut keys = String::new();
     let mut ends = Vec::with_capacity(units.len());
     for u in units {

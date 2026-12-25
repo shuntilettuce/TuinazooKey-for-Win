@@ -1,0 +1,34 @@
+# 声: 今日は晴れです/まる/改行/いいですか/はてな
+# 間を空けて言った「まる」「かいぎょう」「はてな」。初めは音の辞書を作るので長く待つ
+wait 1500
+key ctrl+shift+8
+wait 20000
+key ctrl+shift+8
+wait 1500
+show
+key ENTER
+wait 400
+expect 今日は晴れです。\nいいですか？
+# 改行の入った文も、続けて打って直せる
+clear
+type a
+key ctrl+shift+8
+wait 13000
+key ESC
+wait 500
+show
+key LEFT
+wait 200
+key BACK
+wait 300
+key ENTER
+wait 300
+expect あ今日は晴れです。\nいいです？
+# 直前の文を戻し、別の所をクリックして終わらせても、改行は残る
+clear
+set tool! cmd 音声入力の履歴
+wait 400
+show
+complete
+wait 400
+expect 今日は晴れです。\nいいですか？

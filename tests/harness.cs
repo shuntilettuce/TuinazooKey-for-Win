@@ -224,6 +224,15 @@ class Harness
                     case "settext": arg = arg.Replace("\\n", "\r\n"); box.Text = arg; box.CaretIndex = arg.Length; break;
                     case "caret": box.CaretIndex = int.Parse(arg); break;
                     case "selectall": box.SelectAll(); break;
+                    // 文の中をクリックした時と同じに、入力欄の側から未確定の文を終わらせる
+                    case "complete":
+                    {
+                        var any = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public;
+                        object ed = typeof(System.Windows.Controls.Primitives.TextBoxBase).GetProperty("TextEditor", any).GetValue(box, null);
+                        object ts = ed.GetType().GetProperty("TextStore", any).GetValue(ed, null);
+                        ts.GetType().GetMethod("CompleteComposition", any).Invoke(ts, null);
+                        break;
+                    }
                     case "set": { int q = arg.IndexOf(' '); setting(arg.Substring(0, q), arg.Substring(q + 1)); } break;
                     case "wait": timer.Interval = TimeSpan.FromMilliseconds(int.Parse(arg)); break;
                 }

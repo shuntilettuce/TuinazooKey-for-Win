@@ -61,7 +61,8 @@ impl Speech {
         v.get(v.len() / 10).copied().unwrap_or(-45.0).clamp(-75.0, -45.0) + 12.0
     }
 
-    /// from 以降で声のある最初と最後のフレーム。物音のような短い物 (60ミリ秒未満) は数えない
+    /// from 以降の、初めの1区切りで声のある最初と最後のフレーム。物音のような短い物 (60ミリ秒未満) は数えない。
+    /// モデルを読み終わるまでの録音は一度に届くので、途中に長い間があればそこまでを見る
     fn voiced(&self, from: usize, to: usize) -> Option<(usize, usize)> {
         let th = self.threshold();
         let (mut first, mut last, mut run) = (None, 0, 0);
@@ -70,6 +71,8 @@ impl Speech {
             if run >= 3 {
                 first.get_or_insert(i - 2);
                 last = i;
+            } else if first.is_some() && i - last > ms(PAUSE_MS) {
+                break;
             }
         }
         first.map(|f| (f, last))
@@ -138,7 +141,11 @@ impl Speech {
 
     /// 録音を終えた。残りを聞き取って、全部の語を返す。
     pub fn finish(&mut self, ear: &mut dyn FnMut(&[f32]) -> Vec<Word>) -> Vec<Word> {
-        self.close(self.level.len(), ear);
+        let n = self.level.len();
+        while let Some((_, last)) = self.voiced(self.from, n).filter(|v| n - v.1 > ms(PAUSE_MS)) {
+            self.close(last + 1 + ms(MARGIN_MS), ear);
+        }
+        self.close(n, ear);
         std::mem::take(&mut self.done)
     }
 
@@ -147,14 +154,19 @@ impl Speech {
     }
 }
 
-/// 句読点の読み上げを記号にする。「まる」「てん」は、前後に間を置いて言った時だけ。
+/// 句読点と改行の読み上げを記号にする。文の中でも使う語は、前後に間を置いて言った時だけ。
+/// 「はてな」は、「ですか、はてな」のように「か」の後で終わる時も「？」にする。
 fn spoken_marks(mut words: Vec<Word>) -> Vec<Word> {
     let mark = |s: &str| Word { text: s.into(), reading: s.into(), ..Word::default() };
+    const ALONE: [(&str, &str); 4] = [("まる", "。"), ("てん", "、"), ("はてな", "？"), ("かいぎょう", "\n")];
     let all: String = words.iter().map(|w| w.reading.as_str()).collect();
-    match all.as_str() {
-        "まる" => return vec![mark("。")],
-        "てん" => return vec![mark("、")],
-        _ => {}
+    if let Some((_, m)) = ALONE.iter().find(|(k, _)| *k == all) {
+        return vec![mark(m)];
+    }
+    if let [.., ask, last] = words.as_mut_slice() {
+        if last.reading == "はてな" && ask.reading.ends_with('か') {
+            *last = mark("？");
+        }
     }
     const MARKS: [(&str, &str); 7] = [("くてん", "。"), ("とうてん", "、"), ("びっくりまーく", "！"), ("かんたんふ", "！"), ("はてなまーく", "？"), ("くえすちょんまーく", "？"), ("ぎもんふ", "？")];
     let mut i = 0;
@@ -225,6 +237,11 @@ mod tests {
         assert_eq!(text(&spoken_marks(w("すごい|びっくり|まーく"))), "すごい！");
         assert_eq!(text(&spoken_marks(w("まる"))), "。");
         assert_eq!(text(&spoken_marks(w("まる|い"))), "まるい");
+        assert_eq!(text(&spoken_marks(w("はて|な"))), "？");
+        assert_eq!(text(&spoken_marks(w("いい|です|か|はてな"))), "いいですか？");
+        assert_eq!(text(&spoken_marks(w("はてな|ぶろぐ"))), "はてなぶろぐ");
+        assert_eq!(text(&spoken_marks(w("かいぎょう"))), "\n");
+        assert_eq!(text(&spoken_marks(w("かいぎょう|する"))), "かいぎょうする");
     }
 
     /// 間を置いても、前の区切りの語が残る。無音だけなら何も聞き取らない
@@ -248,6 +265,24 @@ mod tests {
         s.push(&sound(&[('a', 3000)]));
         assert!(!s.step(&mut |_| panic!("無音を聞き取った")));
         assert!(s.finish(&mut |_| panic!("無音を聞き取った")).is_empty());
+    }
+
+    /// 録音が一度に届いても、間で区切って聞き取る
+    #[test]
+    fn late_sound_is_split_at_pauses() {
+        let plan = [('a', 500), ('b', 1000), ('a', 1500), ('b', 400), ('a', 1500), ('b', 1000), ('a', 100)];
+        for steps in [0, 9] {
+            let mut s = Speech::default();
+            let mut ear = |p: &[f32]| {
+                assert!(p.len() * 1000 / RATE <= 1000 + 2 * MARGIN_MS);
+                w("声")
+            };
+            s.push(&sound(&plan));
+            for _ in 0..steps {
+                s.step(&mut ear);
+            }
+            assert_eq!(text(&s.finish(&mut ear)), "声声声");
+        }
     }
 
     /// 間を置かずに話し続けても、1度に聞き取る長さが伸び続けない

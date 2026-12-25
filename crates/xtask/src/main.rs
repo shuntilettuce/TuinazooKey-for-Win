@@ -1103,7 +1103,8 @@ fn speak(text: &str, wav: &Path) -> bool {
     const PS: &str = "Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; \
         $v = $s.GetInstalledVoices() | Where-Object { $_.VoiceInfo.Culture.Name -eq 'ja-JP' } | Select-Object -First 1; if (-not $v) { exit 1 }; \
         $s.SelectVoice($v.VoiceInfo.Name); $f = New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(16000, 'Sixteen', 'Mono'); \
-        $s.SetOutputToWaveFile($env:TZK_SAY_WAV, $f); $s.Speak($env:TZK_SAY_TEXT); $s.Dispose()";
+        $s.SetOutputToWaveFile($env:TZK_SAY_WAV, $f); $p = New-Object System.Speech.Synthesis.PromptBuilder; foreach ($t in $env:TZK_SAY_TEXT.Split('/')) { $p.AppendText($t); $p.AppendBreak([TimeSpan]::FromSeconds(1.2)) }; \
+        $s.Speak($p); $s.Dispose()";
     let ran = std::process::Command::new("powershell").args(["-NoProfile", "-Command", PS]).env("TZK_SAY_WAV", wav).env("TZK_SAY_TEXT", text).status();
     ran.is_ok_and(|s| s.success()) && wav.exists()
 }
@@ -1142,7 +1143,7 @@ fn test_ui(args: &[String]) -> R {
     std::fs::create_dir_all(&snap).map_err(e)?;
     let log = std::env::temp_dir().join("tuinazookey.log");
     let _ = std::fs::remove_file(&log);
-    // 「# 声: 文」のある台本は、マイクの代わりに合成した声を聞かせる
+    // 「# 声: 文」のある台本は、マイクの代わりに合成した声を聞かせる。「/」で間を置く
     let body = std::fs::read_to_string(&script).map_err(e)?;
     if let Some(text) = body.lines().find_map(|l| l.strip_prefix("# 声: ")) {
         let wav = user.join("voice.wav");

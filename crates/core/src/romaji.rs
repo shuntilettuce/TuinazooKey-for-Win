@@ -485,12 +485,14 @@ pub struct Unit {
     seg: u32,
     /// 大文字の後に、表を通さず入れた英字か
     raw: bool,
+    /// 表記のまま持っている語の番号 (compose.rsのUcと同じ。無ければ0)
+    pub word: u32,
 }
 
 impl Unit {
     /// compose.rs が読みを直接入れる時の字。表の照合には使わない。
     pub fn new(ch: char, keys_end: usize) -> Unit {
-        Unit { ch, keys_end, frozen: true, seg: NO_SEG, raw: false }
+        Unit { ch, keys_end, frozen: true, seg: NO_SEG, raw: false, word: 0 }
     }
 }
 
@@ -557,7 +559,7 @@ impl Romaji {
         for ((ch, seg), end) in chars.into_iter().zip(segs).zip(ends) {
             let ke = end.max(prev);
             prev = ke;
-            self.units.push(Unit { ch, keys_end: ke, frozen: false, seg, raw: false });
+            self.units.push(Unit { ch, keys_end: ke, frozen: false, seg, raw: false, word: 0 });
         }
     }
 
@@ -624,7 +626,7 @@ impl Romaji {
             self.flush_pending_to_units();
             let ke = self.clamp_keys_end(keys.saturating_sub(trailing));
             for &ch in &chars[..body_len] {
-                self.units.push(Unit { ch, keys_end: ke, frozen: false, seg, raw: false });
+                self.units.push(Unit { ch, keys_end: ke, frozen: false, seg, raw: false, word: 0 });
             }
         }
         if trailing > 0 {
@@ -677,7 +679,7 @@ impl Romaji {
                 } else {
                     self.flush_pending_to_units();
                     let ke = self.clamp_keys_end(keys);
-                    self.units.push(Unit { ch: c, keys_end: ke, frozen: false, seg, raw: false });
+                    self.units.push(Unit { ch: c, keys_end: ke, frozen: false, seg, raw: false, word: 0 });
                 }
             }
             Piece::Sep => {}
@@ -698,7 +700,7 @@ impl Romaji {
         if self.latin && c.is_ascii_lowercase() {
             self.flush_pending_to_units();
             let keys = self.keys.chars().count();
-            self.units.push(Unit { ch: c, keys_end: keys, frozen: true, seg: NO_SEG, raw: true });
+            self.units.push(Unit { ch: c, keys_end: keys, frozen: true, seg: NO_SEG, raw: true, word: 0 });
             return;
         }
         self.latin = c.is_ascii_uppercase();
@@ -717,7 +719,7 @@ impl Romaji {
         self.keys.push(c);
         let keys = self.keys.chars().count();
         self.flush_pending_to_units();
-        self.units.push(Unit { ch: c, keys_end: keys, frozen: true, seg: NO_SEG, raw: false });
+        self.units.push(Unit { ch: c, keys_end: keys, frozen: true, seg: NO_SEG, raw: false, word: 0 });
     }
 
     fn feed(&mut self, t: &Table, c: char) {
@@ -736,7 +738,7 @@ impl Romaji {
             self.pending.pop();
             let keys = self.keys.chars().count();
             let ke = self.clamp_keys_end(keys);
-            self.units.push(Unit { ch: 'ん', keys_end: ke, frozen: false, seg, raw: false });
+            self.units.push(Unit { ch: 'ん', keys_end: ke, frozen: false, seg, raw: false, word: 0 });
             let gseg = self.new_seg(keys.saturating_sub(1));
             self.pending.push('n');
             self.pending_segs.push(gseg);
@@ -855,7 +857,7 @@ impl Romaji {
             for ((ch, s), end) in chars.into_iter().zip(segs).zip(ends) {
                 let ke = end.max(prev);
                 prev = ke;
-                self.units.push(Unit { ch, keys_end: ke, frozen: s == seg, seg: s, raw: false });
+                self.units.push(Unit { ch, keys_end: ke, frozen: s == seg, seg: s, raw: false, word: 0 });
             }
         }
         for u in self.units.iter_mut().rev() {

@@ -1,0 +1,47 @@
+# 声: 点検をします
+# 打ちかけの文に声を足して、2段で選び直す。初めは音の辞書を作るので長く待つ
+wait 1500
+set dict_arrow 0
+type sorede
+hold CTRL
+wait 14000
+release CTRL
+wait 1500
+show
+key SPACE
+wait 500
+show
+key SPACE
+wait 400
+show
+key ENTER
+wait 500
+show
+key ESC
+wait 300
+key ESC
+wait 300
+show
+# 続けて打った字も、一緒に選び直せる
+type ne
+wait 300
+key SPACE
+wait 500
+show
+key ENTER
+wait 300
+key ENTER
+wait 300
+expect それで点検をしますね
+clear
+# 聞き取り中のCtrl+Shift+スペースは、聞き取った文の後ろに全角の空白を入れる
+key ctrl+shift+8
+wait 4500
+key ctrl+shift+SPACE
+wait 500
+show
+type ne
+wait 200
+key ENTER
+wait 300
+expect 点検をします　ね
