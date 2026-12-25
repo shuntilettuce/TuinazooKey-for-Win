@@ -1,0 +1,45 @@
+# Releaseに置いた物へ、前の版から更新できるかを確かめる。使う人と同じ道で、GitHubから実際に落とす。
+# 公開する前は、プレリリースとして置いてから流す (前の版の更新の確認には出ない)。
+name: 公開した版への更新の試験
+
+on:
+  workflow_dispatch:
+
+jobs:
+  update:
+    name: ${{ matrix.from }}から更新する
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { by: dialog, from: 0.2.5 }
+          - { by: updater, from: 0.2.5 }
+          - { by: dialog, from: 0.2.4 }
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $r = '${{ github.repository }}'
+          $all = @(gh api "repos/$r/releases?per_page=30" | ConvertFrom-Json)
+          $new = $all | Where-Object { -not $_.draft } | Select-Object -First 1
+          gh release download v${{ matrix.from }}-win -R $r --pattern '*-win64.zip' --dir rel\a
+          gh release download $new.tag_name -R $r --pattern '*-win64.zip' --dir rel\b
+          Expand-Archive (Get-Item rel\a\*.zip) rel\old
+          Expand-Archive (Get-Item rel\b\*.zip) rel\new
+          $more = @{}
+          if ($new.prerelease) {
+            $new.prerelease = $false
+            [IO.File]::WriteAllText("$pwd\rel\list.json", (ConvertTo-Json $all -Depth 20))
+            $more = @{ List = "$pwd\rel\list.json"; Table = "https://github.com/$r/releases/download/$($new.tag_name)/latest.tsv" }
+          }
+          .\tests\update-live.ps1 -By ${{ matrix.by }} -Old "$pwd\rel\old" -New "$pwd\rel\new" -Out "$pwd\rel\out" @more
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: result-live-${{ matrix.by }}-${{ matrix.from }}
+          path: rel/out
+          retention-days: 7
