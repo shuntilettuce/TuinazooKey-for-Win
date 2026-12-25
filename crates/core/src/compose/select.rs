@@ -156,7 +156,7 @@ pub(super) struct Fixed {
     units: Vec<Uc>,
     conv: Box<Conv>,
     learn: Option<(String, String)>,
-    /// 聞き違いの候補を選んだ時の、その語の読み (ほかの時は空)
+    /// 声の1段目で別の聞き方を選んだ時の、その語の読み (ほかの時は空)
     said: String,
 }
 
@@ -203,7 +203,7 @@ pub(super) struct Conv {
     pub text: String,
     pub used: usize,
     note: String,
-    /// 聞き違いの候補を選んでいる時の、その語の読み (ほかの時は空)
+    /// 声の1段目で別の聞き方を選んでいる時の、その語の読み (ほかの時は空)
     said: String,
     /// 選んだ候補の後ろの読みの変換 (候補の字数ごと)
     rests: Vec<(usize, Vec<Clause>)>,
@@ -213,6 +213,21 @@ pub(super) struct Conv {
     dive: Vec<List>,
     /// 出ている予測から選んでいる (Tab)。打っている文はそのまま見せる
     pub predict: bool,
+    /// 声で入れた文の1段目 (どの語として聞き取ったか) を選んでいる時の、2段目に出す一覧
+    normal: Option<List>,
+    /// 声で入れた文の2段目を選んでいる時の、1段目の姿
+    back: Option<Box<Back>>,
+}
+
+/// 声で入れた文の2段目に進む前の姿。
+#[derive(Clone, Debug)]
+struct Back {
+    conv: Conv,
+    /// 選んだ所の、元の読み
+    units: Vec<Uc>,
+    /// 選んだ語の読みの字数
+    len: usize,
+    spoken: Option<misheard::Spoken>,
 }
 
 impl Conv {
@@ -230,6 +245,11 @@ impl Conv {
 
     fn selected_kind(&self) -> CandKind {
         self.selected().map(|c| c.kind).unwrap_or_default()
+    }
+
+    /// 声で入れた文の1段目を選んでいるか。
+    pub fn hearing(&self) -> bool {
+        self.normal.is_some()
     }
 
     /// 選んでいる文字種の形の番号 (下から数える)。形の行でなければ0
@@ -712,13 +732,12 @@ impl Composer {
             s.typed = typed;
             list::build(s, &units[..t], &clauses, edited, undone && aligned && self.fixed.is_empty())
         });
-        self.add_misheard(&units[..t], &mut items);
         if self.reconv.is_some() && !undone && svc.cfg.paraphrase {
             items.push(Cand::special(REWRITE, CandKind::Rewrite));
         }
         // カーソルが途中にある時は、選んでいる間はカーソルを終わりに置いて考える
         if !self.tail.is_empty() {
-            self.put_units(units, None);
+            self.put_units(units.clone(), None);
         }
         self.clear_live();
         self.preview = None;
@@ -726,12 +745,15 @@ impl Composer {
         let sel = items.iter().position(|c| c.kind == CandKind::Normal).unwrap_or_else(|| snap_sel(&items, 0));
         let first = items.iter().find(|c| c.kind == CandKind::Normal).cloned().unwrap_or_else(|| Cand::plain("").used(t));
         let old = old_kana(&self.units());
+        let mut list = List { items, sel, top: 0 };
+        let heard = self.heard_rows(&units[..t], &first);
+        let normal = heard.map(|items| std::mem::replace(&mut list, List { items, sel: 0, top: 0 }));
         self.conv = Some(Conv {
             clauses,
             aligned,
             n,
             cursor,
-            list: List { items, sel, top: 0 },
+            list,
             raised: 0,
             old,
             text: first.text,
@@ -742,27 +764,87 @@ impl Composer {
             folder: None,
             dive: Vec::new(),
             predict: false,
+            normal,
+            back: None,
         });
         self.settle(svc);
     }
 
-    /// 声で入れた文なら、1番目の候補の後ろに聞き違いの候補を入れる。units は一覧を作った読み。
-    fn add_misheard(&self, units: &[Uc], items: &mut Vec<Cand>) {
-        let Some(s) = &self.spoken else { return };
-        let Some(i) = items.iter().position(|c| c.kind == CandKind::Normal) else { return };
+    /// 声で入れた文の1段目の行: 聞き取ったままの形と、音の近い別の聞き方。迷いの無かった所ではNone (そのまま2段目を出す)。
+    /// units は一覧を作った読み、first は1番目の候補。
+    fn heard_rows(&self, units: &[Uc], first: &Cand) -> Option<Vec<Cand>> {
+        let s = self.spoken.as_ref()?;
         let mut now: Vec<char> = self.fixed.iter().flat_map(|f| f.units.iter().map(|u| u.ch)).collect();
         let from = now.len();
         now.extend(units.iter().map(|u| u.ch));
         // 1番目の候補と同じ範囲 (短い文は文全体、長い文は先頭の文節) を選び直す
-        let used = items[i].used;
-        let new: Vec<Cand> = s
-            .others(&now, from, from + used)
-            .into_iter()
-            .filter(|(t, _)| !items.iter().any(|c| c.text == *t && c.used == used))
-            .take(misheard::MOST)
-            .map(|(t, r)| Cand { fixed: r, ..Cand::plain(t).used(used) })
-            .collect();
-        items.splice(i + 1..i + 1, new);
+        let used = first.used;
+        let new = s.others(&now, from, from + used).into_iter().take(misheard::MOST);
+        let mut rows = vec![first.clone()];
+        rows.extend(new.map(|(t, r)| Cand { fixed: r, ..Cand::plain(t).used(used) }));
+        (rows.len() > 1).then_some(rows)
+    }
+
+    /// 1段目で選んでいる語に決めて、2段目 (その語の変換の候補) を開く。1段目でなければfalse。
+    fn choose_heard(&mut self, svc: &mut Services) -> bool {
+        self.settle(svc);
+        let Some(conv) = self.conv.as_mut().filter(|c| c.hearing()) else { return false };
+        let from: usize = self.fixed.iter().map(|f| f.units.len()).sum();
+        let old = conv.clone();
+        let mut own = self.units();
+        let after = own.split_off(old.used.min(own.len()));
+        let len = if old.said.is_empty() { own.len() } else { old.said.chars().count() };
+        let mut back = Back { conv: old, units: own, len, spoken: self.spoken.clone() };
+        let said = back.conv.said.clone();
+        if said.is_empty() {
+            // 聞き取ったままの語: 一覧はもう出来ている
+            let conv = self.conv.as_mut().unwrap();
+            conv.list = conv.normal.take().unwrap();
+            conv.back = Some(Box::new(back));
+            return true;
+        }
+        let text = back.conv.text.clone();
+        let Some(spoken) = self.spoken.as_ref().and_then(|s| s.choose(from, from + back.conv.used, &text, &said)) else { return false };
+        back.spoken = self.spoken.replace(spoken);
+        let mut units: Vec<Uc> = said.chars().map(|ch| Uc { ch, keys: String::new() }).collect();
+        units.extend(after);
+        let mut clauses = vec![Clause { reading: said, surface: text }];
+        // 区切りを自分で動かした所は、その長さのまま変換する
+        let edited = back.conv.cursor.is_some_and(|c| c < back.conv.n);
+        if !edited {
+            clauses.extend(back.conv.rest().cloned().unwrap_or_default());
+        }
+        self.conv = None;
+        self.put_units(units, None);
+        self.open(clauses, edited.then_some(len), !edited, edited, svc);
+        if let Some(conv) = self.conv.as_mut() {
+            // 短くなって文全体を1つで選ぶ形に変わった時も、1段目は繰り返さない
+            if let Some(l) = conv.normal.take() {
+                conv.list = l;
+            }
+            conv.back = Some(Box::new(back));
+        }
+        true
+    }
+
+    /// 2段目から1段目に戻る。2段目でなければfalse。
+    fn unchoose_heard(&mut self, svc: &mut Services) -> bool {
+        let Some(b) = self.conv.as_mut().and_then(|c| c.back.take()) else { return false };
+        let mut units = b.units;
+        units.extend(self.units().split_off(b.len));
+        self.spoken = b.spoken;
+        let same = b.conv.n == units.len();
+        self.put_units(units, None);
+        if same {
+            self.conv = Some(b.conv);
+        } else {
+            // 決めた後に打ち足していた: 変換し直す
+            let units = self.units();
+            self.conv = None;
+            let clauses = self.convert_units(&units, units.len(), None, None, svc);
+            self.open(clauses, None, true, false, svc);
+        }
+        true
     }
 
     /// 選んでいる行に合わせて、表記と、その後ろの変換をそろえる。
@@ -783,7 +865,7 @@ impl Composer {
             conv.text = c.text.clone();
             conv.used = c.used.clamp(1, conv.n.max(1));
             conv.note = c.note.clone();
-            conv.said = if c.note.is_empty() && !conv.predict { c.fixed.clone() } else { String::new() };
+            conv.said = if conv.hearing() { c.fixed.clone() } else { String::new() };
         }
         let used = conv.used;
         if used >= conv.n || conv.rest().is_some() {
@@ -1034,6 +1116,7 @@ impl Composer {
             self.commit_full_roman(svc);
             return;
         }
+        self.choose_heard(svc);
         let units = self.units();
         let Some(conv) = self.conv.as_mut() else { return };
         let now = conv.form();
@@ -1159,6 +1242,8 @@ impl Composer {
             folder: None,
             dive: Vec::new(),
             predict: true,
+            normal: None,
+            back: None,
         });
         self.settle(svc);
     }
@@ -1219,6 +1304,7 @@ impl Composer {
             self.conv = None;
             self.open_select(0, svc);
         }
+        let opened = self.choose_heard(svc);
         let Some(conv) = self.conv.as_ref() else { return false };
         if !english && conv.selected().map(|c| c.note == THESAURUS_NOTE).unwrap_or(false) {
             return self.dive_synonym(svc);
@@ -1250,7 +1336,12 @@ impl Composer {
             any.get_or_insert(conv.list.items.len());
             conv.list.items.push(c);
         }
-        let Some(at) = any else { return false };
+        let Some(at) = any else {
+            if opened {
+                self.unchoose_heard(svc);
+            }
+            return false;
+        };
         conv.list.sel = at;
         self.settle(svc);
         true
@@ -1321,6 +1412,7 @@ impl Composer {
             // 「！」「？」の後のスペース2回目: 確定して全角スペース (Mac版の設定)
             Op::Space(false)
                 if svc.cfg.space2
+                    && !conv.hearing()
                     && conv.cursor.is_none()
                     && conv.list.sel == conv.raised
                     && (conv.text.clone() + &conv.rest_text()).ends_with(['！', '？', '!', '?']) =>
@@ -1336,7 +1428,7 @@ impl Composer {
             }
             Op::Space(_) | Op::Next | Op::Prev => {
                 let back = matches!(o, Op::Space(true) | Op::Prev);
-                let turns = conv.folder.is_some();
+                let turns = conv.folder.is_some() || conv.hearing();
                 if back {
                     // 1番目より上は、歴史的仮名遣いと文字種の形を1つずつ出す
                     let above = conv.list.items[..conv.list.sel.min(last + 1)].iter().any(selectable);
@@ -1362,13 +1454,17 @@ impl Composer {
                     conv.list.sel -= page;
                     conv.list.top = conv.list.top.saturating_sub(page).min(conv.list.sel);
                     conv.list.sel = snap_sel(&conv.list.items, conv.list.sel);
-                } else if conv.folder.is_none() && conv.dive.is_empty() {
+                } else if conv.folder.is_none() && conv.dive.is_empty() && !conv.hearing() {
                     conv.raise_form(FORMS, &units);
                 } else {
                     conv.list.sel = snap_sel(&conv.list.items, 0);
                 }
             }
             Op::Head => {
+                // 声で入れた文で語を選び直していた時は、元の語に戻しながら最初の文節まで戻る
+                if conv.back.is_some() || self.fixed.iter().any(|f| f.conv.back.is_some()) {
+                    while self.unchoose_heard(svc) || self.pop_fixed() {}
+                }
                 // 最初の文節の1番目の候補へ
                 if let Some(first) = self.fixed.first() {
                     let mut c = *first.conv.clone();
@@ -1404,7 +1500,7 @@ impl Composer {
                 _ => self.pick(svc),
             },
             Op::Left | Op::Back => {
-                if self.close_folder() {
+                if self.close_folder() || self.unchoose_heard(svc) {
                     return;
                 }
                 if !self.fixed.is_empty() {
@@ -1423,6 +1519,7 @@ impl Composer {
                 }
                 // 言い換え案のパネルは、文書に出す側 (TSF) が開く
                 CandKind::Rewrite => {}
+                _ if self.choose_heard(svc) => {}
                 _ => self.finish(svc),
             },
             Op::Escape => {
@@ -1430,7 +1527,7 @@ impl Composer {
                     conv.list = l;
                     return;
                 }
-                if self.close_folder() {
+                if self.close_folder() || self.unchoose_heard(svc) {
                     return;
                 }
                 let conv = self.leave().unwrap();
@@ -1490,7 +1587,11 @@ impl Composer {
                 self.close_folder();
             }
             CandKind::Header | CandKind::Rewrite => {}
-            CandKind::Normal => self.pick(svc),
+            CandKind::Normal => {
+                if !self.choose_heard(svc) {
+                    self.pick(svc);
+                }
+            }
         }
     }
 
@@ -1499,8 +1600,8 @@ impl Composer {
         let units = self.units();
         let reading = self.selected_reading();
         let conv = self.conv.as_mut().unwrap();
-        // 聞き違いの候補の並びは聞こえ方で決まるので、順位は付けない
-        if conv.folder.is_some() || !conv.dive.is_empty() || conv.selected_kind() != CandKind::Normal || !conv.said.is_empty() {
+        // 1段目の並びは聞こえ方で決まるので、順位は付けない
+        if conv.folder.is_some() || !conv.dive.is_empty() || conv.selected_kind() != CandKind::Normal || conv.hearing() {
             return;
         }
         let (cur, used) = (conv.text.clone(), conv.used);

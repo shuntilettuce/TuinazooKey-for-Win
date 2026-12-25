@@ -236,7 +236,7 @@ pub struct Cand {
     pub children: Vec<Cand>,
     /// 読みの先頭から何字ぶんの候補か (入力の芯の中だけで使う)
     pub used: usize,
-    /// もしかしての候補の、直した読み (分からなければ空)。聞き違いを直す候補 (注釈なし) と予測では、その語の読み
+    /// もしかしての候補の、直した読み (分からなければ空)。声の1段目の候補と予測では、その語の読み
     pub fixed: String,
 }
 
@@ -776,7 +776,10 @@ impl Composer {
                 top: c.list.top,
                 page_size: cfg.page_size.max(1),
                 title: self.selected_reading(),
-                foot: self.foot.clone(),
+                foot: match c.hearing() && self.foot.is_empty() {
+                    true => format!("『{}』　Enter：この語の変換候補を開く", self.selected_reading()),
+                    false => self.foot.clone(),
+                },
                 grouped: cfg.group_cands,
                 kind: ListKind::Convert,
             });

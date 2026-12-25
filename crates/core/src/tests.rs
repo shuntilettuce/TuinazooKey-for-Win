@@ -2009,8 +2009,13 @@ fn mac_select_4() {
     mac_select(3);
 }
 
+#[test]
+fn fuzz_voice() {
+    fuzz(1, true);
+}
+
 /// でたらめなキーの並びで、落ちないことと、見えている形が崩れないことを確かめる。TZK_FUZZ=回数で増やせる
-fn fuzz(part: u64) {
+fn fuzz(part: u64, voice: bool) {
     ENGINE_NO.set(part as usize);
     let runs: u64 = std::env::var("TZK_FUZZ").ok().and_then(|s| s.parse().ok()).unwrap_or(40);
     for i in 0..runs {
@@ -2038,8 +2043,20 @@ fn fuzz(part: u64) {
         const WORDS: [&str; 22] = [
             "kyou", "ha", "ame", "watasi", "no", "neko", "10", "12+3", "1000001", "tenki", "arufa", "nn", "n", "k", "sh", "iphone", "A", "!", "?", ",", ".", "arigatou",
         ];
+        // 声で入れた文 (長い文・短い文)
+        const HEARD: [&str; 3] = [
+            "結末/けつまつ//結末>月末>げつまつ>900/結末に>月末は>げつまつわ>2000|に/に/k|道具/どうぐ//道具>寓話>ぐうわ>700/道具>同僚>どうりょう>800|の/の/k|経験/けいけん//経験>点検>てんけん>300|を/を/k|し/し/k|ます/ます/k/ます>ました>ました>400|。/。/k",
+            "経験/けいけん//経験>点検>てんけん>300|中/ちゅう|です/です/k/です>でした>でした>600",
+            "道具/どうぐ|は/は/k|経験/けいけん//経験>点検>てんけん>300|で/で/k|結末/けつまつ//結末>今日>きょう>900|ですか/ですか/k|？/？/k",
+        ];
         let mut log = String::new();
         for _ in 0..30 {
+            if voice && r.c.is_empty() {
+                let h = rnd(3) as usize;
+                log += &format!(" 声{h}");
+                r.hear(HEARD[h]);
+                r.key(Key::Space);
+            }
             let before = r.view();
             let conv = before.cands.is_some();
             let shift = Mods { shift: true, ctrl: false };
@@ -2105,7 +2122,8 @@ fn fuzz(part: u64) {
             }
             // 選んでいる間の移動では、読みは変わらない
             let moves = matches!(k, Key::Space | Key::Up | Key::Down | Key::Left | Key::Right | Key::PageUp | Key::PageDown | Key::Escape) && !m.ctrl;
-            if conv && predict.is_none() && moves && v.cands.is_some() && r.out == out {
+            // (声の1段目に戻る時は、元の読みに戻る)
+            if conv && predict.is_none() && moves && v.cands.is_some() && r.out == out && !voice {
                 assert_eq!(v.reading, before.reading, "読み {}", at());
             }
         }
@@ -2114,22 +2132,22 @@ fn fuzz(part: u64) {
 
 #[test]
 fn fuzz_1() {
-    fuzz(0);
+    fuzz(0, false);
 }
 
 #[test]
 fn fuzz_2() {
-    fuzz(1);
+    fuzz(1, false);
 }
 
 #[test]
 fn fuzz_3() {
-    fuzz(2);
+    fuzz(2, false);
 }
 
 #[test]
 fn fuzz_4() {
-    fuzz(3);
+    fuzz(3, false);
 }
 
 /// 選ぶ時のキーごとの時間。TZK_ZENZ=1で、zenzの選び直しが済んだ後と、済む前のスペースも測る
@@ -2549,60 +2567,138 @@ fn heard_text_is_editable() {
     assert_eq!(r.out, "明日は雨が降ります。");
 }
 
-/// 聞き違いの候補は、普通の候補の2番目から並ぶ。選ぶと、その語の読みも替わり、後ろの文はそのまま残る
+fn rows(r: &Rig) -> Vec<String> {
+    r.view().cands.unwrap().items.iter().map(|c| c.text.clone()).collect()
+}
+
+/// 声で入れた文は2段で選ぶ。1段目はどの語として聞き取ったか、2段目はその語の変換の候補。後ろの文はそのまま残る
 #[test]
 fn misheard_words_are_offered() {
-    const LONG: &str = "結末/けつまつ//結末>月末>げつまつ>900/結末>血祭り>ちまつり>5000/結末に>月末は>げつまつわ>2000|に/に/k|道具/どうぐ//道具>同僚>どうりょう>700|の/の/k|経験/けいけん//経験>点検>てんけん>300|を/を/k|し/し/k|ます/ます/k";
-    // (表記, 聞き違いを直した読み)
-    let cands = |r: &Rig| -> Vec<(String, String)> { r.view().cands.unwrap().items.iter().map(|c| (c.text.clone(), c.fixed.clone())).collect() };
+    const LONG: &str = "結末/けつまつ//結末>月末>げつまつ>900/結末>血祭り>ちまつり>5000/結末に>月末は>げつまつわ>2000/結末>月松>げつまつ>3000|に/に/k|道具/どうぐ//道具>同僚>どうりょう>700|の/の/k|経験/けいけん//経験>点検>てんけん>300|を/を/k|し/し/k|ます/ます/k";
     let mut r = Rig::new();
     r.hear(LONG);
     r.key(Key::Space);
-    let v = cands(&r);
-    assert_eq!(v[0].0, "結末に");
-    // 近い順。助詞の付いた文節の形になる
-    let want = [("月末に", "げつまつに"), ("月末は", "げつまつわ"), ("血祭りに", "ちまつりに")].map(|(s, r)| (s.to_string(), r.to_string()));
-    assert_eq!(v[1..4], want, "{v:?}");
-    assert_eq!(v[4].1, "");
-    // 印は付けない
-    assert!(r.view().cands.unwrap().items[..4].iter().all(|c| c.note.is_empty()));
+    // 1段目は聞き取りの候補だけ。近い順で、助詞の付いた文節の形になる。同じ読みは1つだけ
+    assert_eq!(rows(&r), ["結末に", "月末に", "月末は", "血祭りに"]);
+    let v = r.view().cands.unwrap();
+    assert!(v.items.iter().all(|c| c.note.is_empty()) && v.foot.starts_with("『けつまつに』"), "{v:?}");
     r.key(Key::Space);
     assert_eq!(r.view().text, "月末に道具の経験をします");
     assert_eq!(r.view().cands.unwrap().title, "げつまつに");
+    // Enterで2段目。その語の読みの変換になり、1番目は選んだ語
+    r.key(Key::Enter);
+    assert_eq!((r.out.as_str(), r.view().text.as_str()), ("", "月末に道具の経験をします"));
+    let two = rows(&r);
+    assert!(two[0] == "月末に" && two.len() > 3 && !two.contains(&"結末に".to_string()) && !two.contains(&"月末は".to_string()), "{two:?}");
+    assert_eq!(r.view().cands.unwrap().foot, "");
+    // Escと←では、1段目に戻る
+    for k in [Key::Escape, Key::Left] {
+        r.key(k);
+        assert_eq!((rows(&r).len(), r.view().cands.unwrap().sel), (4, 1));
+        assert_eq!(r.view().text, "月末に道具の経験をします");
+        r.key(Key::Enter);
+        assert_eq!(rows(&r), two);
+    }
+    // 次の文節は、その文節の1段目から始まる
     r.key(Key::Right);
-    // 次の文節は、その文節の候補だけになる
-    assert_eq!(r.view().text, "月末に道具の経験をします");
-    assert_eq!(cands(&r)[1], ("同僚の".into(), "どうりょうの".into()));
+    assert_eq!(rows(&r), ["道具の", "同僚の"]);
+    // 1段目のまま次の文節へも進める
     r.key(Key::Right);
-    let v = cands(&r);
-    assert_eq!((v[0].0.as_str(), v[1].0.as_str()), ("経験をします", "点検をします"));
-    // 戻って選び直しても、選んだ形が残っている
+    assert_eq!(rows(&r), ["経験をします", "点検をします"]);
+    // 戻っても、選んだ形が残っている
     r.key(Key::Left);
     r.key(Key::Left);
-    assert_eq!(r.view().text, "月末に道具の経験をします");
+    assert_eq!((r.view().text.as_str(), rows(&r)), ("月末に道具の経験をします", two));
     r.key(Key::Right);
     r.key(Key::Right);
+    // 数字キーは、1段目でも2段目でも見えている行に決める
     r.key(Key::Char('2'));
+    assert_eq!((r.out.as_str(), r.view().text.as_str()), ("", "月末に道具の点検をします"));
+    assert_eq!(rows(&r)[0], "点検をします");
     r.key(Key::Enter);
     assert_eq!(r.out, "月末に道具の点検をします");
     assert_eq!(r.c.last_reading(), "げつまつにどうぐのてんけんをします");
-    // 聞き違いの直しは、かなの変換には学習しない
-    assert!(r.hist.get("けつまつに").is_empty() && r.hist.get("げつまつに").is_empty());
+    // 聞き違えた読みには学習しない
+    assert!(r.hist.get("けつまつに").is_empty() && r.hist.get("けいけんをします").is_empty());
 }
 
-/// 短い文は、文全体を1つの候補として選ぶ。読みを変えた所の聞き違いは出さない
+/// 語を選び直した後でも、先頭に戻るキーで元の聞き取りに戻る
+#[test]
+fn misheard_words_go_back_to_the_head() {
+    let mut r = Rig::new();
+    // 2つ目の語は、読みの字数が変わらない
+    r.hear("結末/けつまつ//結末>月末>げつまつ>900|に/に/k|道具/どうぐ//道具>寓話>ぐうわ>700|の/の/k|経験/けいけん//経験>点検>てんけん>300|を/を/k|し/し/k|ます/ます/k");
+    r.key(Key::Space);
+    r.key(Key::Char('2'));
+    r.key(Key::Right);
+    r.key(Key::Char('2'));
+    assert_eq!(r.view().text, "月末に寓話の経験をします");
+    r.key_m(Key::Char('a'), Mods { shift: false, ctrl: true });
+    assert_eq!(r.view().text, "結末に道具の経験をします");
+    assert_eq!((rows(&r), r.view().cands.unwrap().sel), (vec!["結末に".to_string(), "月末に".into()], 0));
+    r.key(Key::Enter);
+    r.key(Key::Enter);
+    assert_eq!((r.out.as_str(), r.c.last_reading()), ("結末に道具の経験をします", "けつまつにどうぐのけいけんをします"));
+}
+
+/// 短い文は、文全体で選ぶ
 #[test]
 fn misheard_words_in_short_text() {
+    const SHORT: &str = "経験/けいけん//経験>点検>てんけん>300|中/ちゅう|です/です/k/です>でした>でした>600";
     let mut r = Rig::new();
-    r.hear("経験/けいけん//経験>点検>てんけん>300|中/ちゅう|です/です/k/です>でした>でした>600");
+    r.hear(SHORT);
     r.key(Key::Space);
-    let v = r.view().cands.unwrap();
-    let at = v.items.iter().filter(|c| !c.fixed.is_empty()).map(|c| c.text.as_str()).collect::<Vec<_>>();
-    assert_eq!(at, ["点検中です", "経験中でした"]);
-    r.key(Key::Space);
-    assert_eq!(r.view().text, "点検中です");
+    assert_eq!(rows(&r), ["経験中です", "点検中です", "経験中でした"]);
+    // 1段目は端で回る (かなや英数の形は2段目に出る)
+    r.key(Key::Up);
+    assert_eq!(r.view().text, "経験中でした");
+    r.key(Key::Down);
+    r.key(Key::PageUp);
+    assert_eq!((rows(&r).len(), r.view().text.as_str()), (3, "経験中です"));
+    r.key(Key::Down);
+    r.key(Key::Enter);
     r.key(Key::Enter);
     assert_eq!((r.out.as_str(), r.c.last_reading()), ("点検中です", "てんけんちゅうです"));
+
+    // 1段目で続けて打つと、見えている形で確定する
+    let mut r = Rig::new();
+    r.hear(SHORT);
+    r.key(Key::Space);
+    r.key(Key::Space);
+    r.typ("ne");
+    assert_eq!((r.out.as_str(), r.c.last_reading()), ("点検中です", "てんけんちゅうです"));
+
+    // 文字種のキーは、選んでいる語の読みを変える
+    let mut r = Rig::new();
+    r.hear(SHORT);
+    r.key(Key::Space);
+    r.key(Key::Space);
+    r.key(Key::F(7));
+    assert_eq!(r.view().text, "テンケンチュウデス");
+    r.key(Key::Escape);
+    assert_eq!(rows(&r).len(), 3);
+
+    // 2段目で選んだ物は、その語の読みで学習する
+    let mut r = Rig::new();
+    r.hear("経験/けいけん//経験>点検>てんけん>300");
+    r.key(Key::Space);
+    r.key(Key::Char('2'));
+    r.key(Key::Space);
+    let picked = r.view().text;
+    r.key(Key::Enter);
+    assert_eq!(r.out, picked);
+    assert!(r.hist.get("てんけん").contains(&picked) && r.hist.get("けいけん").is_empty());
+}
+
+/// 迷いの無かった所や、読みを変えた所では、1段目を出さずに変換の候補を出す
+#[test]
+fn sure_words_skip_the_first_step() {
+    let mut r = Rig::new();
+    r.hear("経験/けいけん");
+    r.key(Key::Space);
+    assert!(rows(&r).len() > 2 && r.view().cands.unwrap().foot.is_empty());
+    r.key(Key::Enter);
+    assert_eq!(r.out, "経験");
 
     let mut r = Rig::new();
     r.hear("経験/けいけん//経験>点検>てんけん>300");
@@ -2610,7 +2706,7 @@ fn misheard_words_in_short_text() {
     r.key(Key::Backspace);
     r.key(Key::Space);
     if let Some(v) = r.view().cands {
-        assert!(v.items.iter().all(|c| c.fixed.is_empty()));
+        assert!(v.foot.is_empty() && v.items.iter().all(|c| c.text != "点検"));
     }
 }
 

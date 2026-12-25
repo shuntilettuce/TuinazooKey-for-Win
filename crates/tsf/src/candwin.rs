@@ -515,8 +515,6 @@ fn redraw() {
             Some(c) if c.kind == CandKind::Folder => "Enter／→／↓：フォルダを開く".into(),
             Some(c) if c.kind == CandKind::CloseFolder => "Enter／Esc／←：フォルダを閉じる".into(),
             Some(c) if c.kind == CandKind::Rewrite => "Enter：書き換えする".into(),
-            // 声の聞き違いを直す候補
-            Some(c) if c.note.is_empty() && !c.fixed.is_empty() => format!("『{}』の変換候補です", c.fixed),
             // 再変換した文では、どの行でも言い換え案を出せる
             Some(_) if v.items.iter().any(|c| c.kind == CandKind::Rewrite) => "Ctrl+Shift+5：言い換え案".into(),
             Some(c) if c.learned => FOOT_LEARNED.into(),
