@@ -1,6 +1,7 @@
 //! テキストサービス本体。キーを受けて `tzk_core::Composer` に渡し、TSFのコンポジションとして文書に出す。
 
 use std::cell::RefCell;
+use std::rc::Rc;
 use std::time::Instant;
 use windows::core::{implement, ComObject, IUnknownImpl, Interface, Result, BSTR, GUID, VARIANT};
 use windows::Win32::Foundation::{BOOL, E_FAIL, E_INVALIDARG, FALSE, LPARAM, POINT, RECT, TRUE, WPARAM};
@@ -60,6 +61,39 @@ struct State {
     tools: Option<crate::tools::ToolList>,
     /// 最後に分かった未確定文字列の位置 (画面の座標)。確定した後の知らせをここに出す
     last_anchor: Option<RECT>,
+    /// 最後に書いた入力欄と、そこへまだ書けていない分
+    unsent: Option<(ITfContext, Rc<RefCell<Unsent>>)>,
+}
+
+/// 入力欄へ書く頼みのうち、まだ届いていない分。
+/// 同期の編集を断られると、頼みは入力欄が空くまで待たされ、後から頼んだ物が先に通ることもある。
+/// 古い文で上書きしないように、書くのは最新の頼みだけにし、確定した文はまとめて渡す。
+#[derive(Default)]
+struct Unsent {
+    /// 最新の頼みの番号
+    seq: u64,
+    /// まだ書けていない、確定した文
+    commit: Option<String>,
+    waiting: bool,
+}
+
+impl Unsent {
+    fn push(&mut self, commit: Option<&str>) -> u64 {
+        if let Some(t) = commit {
+            self.commit.get_or_insert_with(String::new).push_str(t);
+        }
+        self.waiting = true;
+        self.seq += 1;
+        self.seq
+    }
+
+    /// 番号seqの頼みの番が来た。最新なら、いま書く確定した文を返す。Noneなら書かない。
+    fn take(&mut self, seq: u64) -> Option<Option<String>> {
+        (self.seq == seq).then(|| {
+            self.waiting = false;
+            self.commit.take()
+        })
+    }
 }
 
 #[implement(
@@ -99,14 +133,19 @@ impl ITfEditSession_Impl for Edit_Impl {
 fn edit(ctx: &ITfContext, tid: u32, write: bool, f: impl FnOnce(u32) -> Result<()> + 'static) -> Result<()> {
     let s: ITfEditSession = Edit { f: RefCell::new(Some(Box::new(f))) }.into();
     let rw = if write { TF_ES_READWRITE } else { TF_ES_READ };
-    let hr = unsafe { ctx.RequestEditSession(tid, &s, TF_ES_SYNC | rw)? };
+    let name = if write { "write" } else { "read" };
+    let failed = |e: windows::core::Error| {
+        crate::diag(&format!("edit: {name} failed {:?}", e.code()));
+        e
+    };
+    let hr = unsafe { ctx.RequestEditSession(tid, &s, TF_ES_SYNC | rw) }.map_err(failed)?;
     // キーの処理の外 (候補のクリックなど) では、同期の編集を断るアプリがある。その時は非同期で頼み直す
     if hr == TF_E_SYNCHRONOUS {
-        crate::diag("edit: sync refused (TF_E_SYNCHRONOUS), async retry");
-        let hr = unsafe { ctx.RequestEditSession(tid, &s, TF_ES_ASYNCDONTCARE | rw)? };
+        let hr = unsafe { ctx.RequestEditSession(tid, &s, TF_ES_ASYNCDONTCARE | rw) }.map_err(failed)?;
+        crate::diag(&format!("edit: {name} sync refused (TF_E_SYNCHRONOUS), async retry {hr:?}"));
         return hr.ok();
     }
-    hr.ok()
+    hr.ok().map_err(failed)
 }
 
 /// キーの処理の外から、非同期の編集セッションだけを頼む。
@@ -716,6 +755,11 @@ impl TextService {
         }
         let tid = this.st.borrow().tid;
         let cfg = shared::config();
+        let slot = this.unsent(ctx);
+        // 前の頼みがまだ届いていない。選び直しは、届いてから次に打った時にする
+        if gate.is_some() && slot.borrow().waiting {
+            return Ok(());
+        }
         let (commit, view, frozen) = {
             let mut st = this.st.borrow_mut();
             let c = st.composer.take_commit();
@@ -752,12 +796,17 @@ impl TextService {
         let view2 = view.clone();
         let commit_text = commit.clone();
         let sink: ITfCompositionSink = this.to_interface();
+        // 選び直し (gate) は番号を取らない。届くまでに次のキーが来たら、gateの方で捨てる
+        let seq = if gate.is_none() || commit.is_some() { slot.borrow_mut().push(commit.as_deref()) } else { slot.borrow().seq };
+        let s2 = slot.clone();
         let write = move |ec: u32| -> Result<()> {
             if let Some(g) = gate {
                 if refine::current_gen() != g {
                     return Ok(());
                 }
             }
+            let Some(commit) = s2.borrow_mut().take(seq) else { return Ok(()) };
+            stuck::arrived();
             let r = unsafe { me.write(ec, &c2, &sink, commit.as_deref(), &view2)? };
             a2.set(r);
             if gate.is_some() {
@@ -765,10 +814,13 @@ impl TextService {
             }
             Ok(())
         };
-        if async_only {
-            edit_async(ctx, tid, true, write)?;
-        } else {
-            edit(ctx, tid, true, write)?;
+        let asked = if async_only { edit_async(ctx, tid, true, write) } else { edit(ctx, tid, true, write) };
+        if let Err(e) = asked {
+            let _ = slot.borrow_mut().take(seq);
+            return Err(e);
+        }
+        if gate.is_none() && slot.borrow().waiting {
+            stuck::watch(slot);
         }
         if let Some(r) = anchor.get() {
             this.st.borrow_mut().last_anchor = Some(r);
@@ -811,6 +863,19 @@ impl TextService {
             }
         }
         Ok(())
+    }
+
+    /// この入力欄へまだ書けていない分。入力欄が変わったら新しく始める。
+    fn unsent(&self, ctx: &ITfContext) -> Rc<RefCell<Unsent>> {
+        let mut st = self.st.borrow_mut();
+        match &st.unsent {
+            Some((c, u)) if c == ctx => u.clone(),
+            _ => {
+                let u = Rc::<RefCell<Unsent>>::default();
+                st.unsent = Some((ctx.clone(), u.clone()));
+                u
+            }
+        }
     }
 
     fn refine_apply(this: &ComObject<TextService>, gen: u64) {
@@ -1044,6 +1109,61 @@ unsafe fn anchor_rect(ctx: &ITfContext, ec: u32, r: &ITfRange, at: usize, retry:
 mod undo;
 pub mod voice;
 
+/// 頼んだ文が入力欄へ届かないままなら、利用者に知らせる。
+/// 非同期で頼み直した文はふつうすぐに届くので、1秒待っても届かない時だけ知らせる。
+mod stuck {
+    use super::*;
+    use std::cell::Cell;
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
+
+    const WAIT_MS: u32 = 1000;
+
+    thread_local! {
+        static SLOT: RefCell<Option<Rc<RefCell<Unsent>>>> = const { RefCell::new(None) };
+        static TIMER: Cell<usize> = const { Cell::new(0) };
+        static TOLD: Cell<bool> = const { Cell::new(false) };
+    }
+
+    pub fn watch(slot: Rc<RefCell<Unsent>>) {
+        SLOT.set(Some(slot));
+        if TIMER.get() == 0 && !TOLD.get() {
+            TIMER.set(unsafe { SetTimer(None, 0, WAIT_MS, Some(tick)) });
+        }
+    }
+
+    /// 届いた。
+    pub fn arrived() {
+        stop();
+        if TOLD.take() {
+            crate::diag("edit: arrived after all");
+        }
+    }
+
+    /// 届いていない事を知らせてあるか。
+    pub fn told() -> bool {
+        TOLD.get()
+    }
+
+    pub fn stop() {
+        let t = TIMER.replace(0);
+        if t != 0 {
+            unsafe {
+                let _ = KillTimer(None, t);
+            }
+        }
+    }
+
+    unsafe extern "system" fn tick(_: HWND, _: u32, _: usize, _: u32) {
+        stop();
+        if SLOT.take().is_some_and(|s| s.borrow().waiting) {
+            crate::diag("edit: still waiting");
+            TOLD.set(true);
+            crate::maki::say(if voice::just_put() { voice::LOST } else { "文字が入力欄に届いていません。ほかの入力欄を選ぶか、Win+Spaceで入力方式を選び直してください" });
+        }
+    }
+}
+
 /// 位置をすぐ教えないアプリ (Discord phoenix・Firefox) で、少し待って取り直す。
 mod pos_retry {
     use super::*;
@@ -1264,6 +1384,7 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
         let me = self.to_object();
         TextService::end_composition(&me, true);
         voice::stop_timer();
+        stuck::stop();
         let (tm, tid, tmc, oc, lb) = {
             let st = self.st.borrow();
             (st.tm.clone(), st.tid, st.tm_cookie, st.open_cookie, st.langbar.clone())
@@ -2541,5 +2662,28 @@ pub fn word_move(next: bool, select: bool) {
     seq.push(key(VK_CONTROL, true, false));
     unsafe {
         SendInput(&seq, std::mem::size_of::<INPUT>() as i32);
+    }
+}
+
+#[cfg(test)]
+mod unsent_tests {
+    use super::Unsent;
+
+    /// 待たされた古い頼みは書かず、確定した文は最新の頼みがまとめて1度だけ書く
+    #[test]
+    fn only_the_latest_request_writes() {
+        let mut u = Unsent::default();
+        let a = u.push(None);
+        let b = u.push(Some("今日は"));
+        let c = u.push(Some("晴れ"));
+        let d = u.push(None);
+        assert!(u.waiting);
+        assert_eq!(u.take(a), None);
+        assert_eq!(u.take(d), Some(Some("今日は晴れ".into())));
+        assert!(!u.waiting);
+        assert_eq!(u.take(b), None);
+        assert_eq!(u.take(c), None);
+        let e = u.push(None);
+        assert_eq!(u.take(e), Some(None));
     }
 }

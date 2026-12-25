@@ -20,6 +20,8 @@ const TWICE: Duration = Duration::from_millis(500);
 /// 始まり・仕上げがこれより長く続いていたら、切り替えの操作で終わらせる
 const STUCK: Duration = Duration::from_secs(3);
 const TICK_MS: u32 = 30;
+/// 聞き取った文が入力欄に届いていない時の知らせ
+pub const LOST: &str = "音声入力：文が入力欄に届いていません。入力欄を選び直し、入力メニューの「音声入力の履歴（直前）を未確定文へ戻す」で戻せます";
 
 #[derive(Default)]
 struct Voice {
@@ -43,6 +45,8 @@ struct Voice {
 thread_local! {
     static V: RefCell<Voice> = RefCell::default();
     static TIMER: Cell<usize> = const { Cell::new(0) };
+    /// 聞き取った文を未確定の文にした時
+    static PUT_AT: Cell<Option<Instant>> = const { Cell::new(None) };
     /// Ctrlを押している間に、マウスのボタンかホイールを使った
     static MOUSE: Cell<bool> = const { Cell::new(false) };
 }
@@ -61,6 +65,11 @@ pub fn on() -> bool {
 fn inline(me: &ComObject<TextService>) -> bool {
     let quiet = with(|v| v.ptt && v.text.is_empty());
     !quiet || !me.st.borrow().composer.is_empty()
+}
+
+/// 聞き取った文を未確定の文にしたばかりか。
+pub fn just_put() -> bool {
+    PUT_AT.get().is_some_and(|t| t.elapsed() < Duration::from_secs(3))
 }
 
 fn mark() -> &'static str {
@@ -178,14 +187,16 @@ fn ask(me: &ComObject<TextService>, what: u8) {
         v.text = text;
         (before, changed)
     });
-    if changed || nt == note::PUT {
-        show(me, was_inline || nt == note::PUT);
-    }
+    let shown = !(changed || nt == note::PUT) || show(me, was_inline || nt == note::PUT);
     if ph == phase::IDLE {
         with(|v| v.ptt = false);
     }
+    if nt == note::PUT {
+        PUT_AT.set(Some(Instant::now()));
+    }
     let say = crate::maki::say;
     match nt {
+        note::PUT if !shown || stuck::told() => say(LOST),
         note::PUT => say("音声入力：未確定文にしました（直して確定できます）"),
         note::NOTHING => say("音声入力：取り消しました"),
         note::PREPARING if !with(|v| std::mem::replace(&mut v.told, true)) => say("音声入力：初めて使う準備をしています（10秒ほど）。声は録音しています"),
@@ -198,20 +209,27 @@ fn ask(me: &ComObject<TextService>, what: u8) {
     }
 }
 
-/// いまの様子を出す。cleanは、文書に出した印を消す必要がある時。
-fn show(me: &ComObject<TextService>, clean: bool) {
+/// いまの様子を出す。cleanは、文書に出した印を消す必要がある時。入力欄に断られたらfalse。
+fn show(me: &ComObject<TextService>, clean: bool) -> bool {
     let ctx = with(|v| v.ctx.clone());
     if clean || (on() && inline(me)) {
         if let Some(ctx) = ctx {
             if let Err(e) = TextService::flush(me, &ctx) {
                 log(&format!("voice show error {e:?}"));
+                return false;
             }
         }
-        return;
+        return true;
     }
     let mut v = View::default();
     insert(&mut v, mark());
     crate::maki::monitor(&v);
+    true
+}
+
+/// 書けない所か。ブラウザーは、ページの中の入力欄を選んでいない間こう答える。
+fn read_only(ctx: &ITfContext) -> bool {
+    unsafe { ctx.GetStatus() }.is_ok_and(|s| s.dwDynamicFlags & TF_SD_READONLY != 0)
 }
 
 fn start(ptt: bool) {
@@ -225,6 +243,9 @@ fn start(ptt: bool) {
         return refuse("音声入力：入力欄が見つかりません");
     };
     let tid = me.st.borrow().tid;
+    if read_only(&ctx) {
+        return refuse("音声入力：入力欄が見つかりません");
+    }
     if secret(&ctx, tid) {
         return refuse("音声入力：パスワード入力中は開始しません");
     }
@@ -280,6 +301,9 @@ pub fn recall() {
         return crate::maki::say("音声入力：入力欄が見つかりません");
     };
     let tid = me.st.borrow().tid;
+    if read_only(&ctx) {
+        return crate::maki::say("音声入力：入力欄が見つかりません");
+    }
     if secret(&ctx, tid) {
         return crate::maki::say("音声入力の履歴：パスワード入力中は戻しません");
     }

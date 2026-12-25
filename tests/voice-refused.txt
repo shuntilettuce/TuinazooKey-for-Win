@@ -1,0 +1,71 @@
+# 声: 今日はいい天気です。
+# 入力欄が書き込みを受け付けない時に、声と打った文をなくさない。初めは音の辞書を作るので長く待つ
+wait 1500
+# 入力欄を選んでいない時は始めない
+readonly on
+wait 300
+hold CTRL
+wait 1500
+set tool! voice
+release CTRL
+wait 300
+set tool! cmd 音声入力の履歴
+wait 300
+readonly off
+wait 300
+# 聞き取っている途中から受け付けなくなり、終わってから戻る
+hold CTRL
+wait 16000
+set tool! voice
+show
+refuse on
+release CTRL
+wait 2500
+set tool! voice
+show
+refuse off
+# 次のキーで、聞き取った文がそのキーの分まで1度だけ入る
+type ne
+wait 600
+show
+key ENTER
+wait 300
+expect 今日はいい天気ですね
+clear
+# 打った文も同じ。待たされた古い文が、後から上書きしない
+type a
+wait 300
+refuse on
+type i
+key ENTER
+type u
+wait 1500
+show
+refuse off
+type e
+wait 600
+show
+key ENTER
+wait 600
+expect 愛上
+clear
+# 受け付けないまま終わった声の文は、履歴から戻せる
+hold CTRL
+wait 4500
+refuse on
+release CTRL
+wait 1500
+key ESC
+wait 200
+key ESC
+wait 200
+refuse off
+wait 300
+clear
+wait 300
+set tool! cmd 音声入力の履歴
+wait 500
+show
+key ENTER
+wait 300
+expect 今日はいい天気です

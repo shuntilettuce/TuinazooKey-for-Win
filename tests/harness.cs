@@ -233,6 +233,19 @@ class Harness
                         ts.GetType().GetMethod("CompleteComposition", any).Invoke(ts, null);
                         break;
                     }
+                    // 書けない欄にする・戻す
+                    case "readonly": box.IsReadOnly = arg == "on"; break;
+                    // 入力欄が書き込みを待たせたまま返さない状態にする・戻す (ブラウザーで起きた形)
+                    case "refuse":
+                    {
+                        var any = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public;
+                        object ed = typeof(System.Windows.Controls.Primitives.TextBoxBase).GetProperty("TextEditor", any).GetValue(box, null);
+                        object ts = ed.GetType().GetProperty("TextStore", any).GetValue(ed, null);
+                        var pending = ts.GetType().GetField("_pendingAsyncLockFlags", any);
+                        pending.SetValue(ts, Enum.ToObject(pending.FieldType, arg == "on" ? 6 : 0));
+                        ts.GetType().GetField("_textChangeReentrencyCount", any).SetValue(ts, arg == "on" ? 1 : 0);
+                        break;
+                    }
                     case "set": { int q = arg.IndexOf(' '); setting(arg.Substring(0, q), arg.Substring(q + 1)); } break;
                     case "wait": timer.Interval = TimeSpan.FromMilliseconds(int.Parse(arg)); break;
                 }
