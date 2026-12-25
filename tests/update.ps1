@@ -1,4 +1,4 @@
-﻿# 前の版 (0.2.4) を入れたPCを今の版に更新して確かめる。GitHubの試験機で流す。
+﻿# 前の版を入れたPCを今の版に更新して確かめる。GitHubの試験機で流す。
 #   update.ps1 -By <更新の道> -Old <前の版の一式> -Package <今の版の一式> -Xtask <xtask.exe> -Out <結果のフォルダ>
 #   setup    設定の「更新を確認」と同じ道。前の版がzipを展開し、今の版のインストーラーを動かす
 #   updater  前の版の tuinazookey-update.exe。前の版のコードで登録を切り替えるので、今の版の単体試験では分からない
@@ -108,12 +108,14 @@ Check '設定と登録した単語が残る' ((Get-Content "$user\settings.tsv" 
 # ---- Windowsの登録が指す、前の版のフォルダ
 Say "  Windowsの登録: $(Reg 'HKLM' '')"
 function Fixed { (Same "$app\$from\tuinazookey.dll" "$Package\tuinazookey.dll") -and (Same "$app\$from\x86\tuinazookey.dll" "$Package\x86\tuinazookey.dll") }
-if ($By -eq 'setup') {
+# 0.2.5からは更新プログラムもその場で直す
+$now = $By -eq 'setup' -or [version]$from -ge [version]'0.2.5'
+if ($now) {
     Check 'Windowsの登録が指すDLLが今の版になる' (Fixed)
     Say "  更新の後の変換プロセス: $(Hosts)"
     Check '変換プロセスは今の版の1つだけ' ("$(Hosts)" -eq $to)
 } else {
-    # 前の版の更新プログラムは直さない。更新の後に開いたアプリが起動する、今の版の変換プロセスが直す
+    # 0.2.4までの更新プログラムは直さない。更新の後に開いたアプリが起動する、今の版の変換プロセスが直す
     Check '直す前は前の版' (-not (Fixed))
     Start-Process "$app\$to\tuinazookey-host.exe" -WorkingDirectory $app
     Check 'Windowsの登録が指すDLLが今の版になる' (Until 60 { Fixed })
@@ -125,7 +127,7 @@ Check '前の版のDLLにも答える' ($names -contains $from)
 
 # ---- 開いたままのアプリは、更新と後片付けの後も打てる
 Check '開いたままのアプリが終わりまで進む' (Until 150 { $open.HasExited })
-if ($By -eq 'setup') { Check '開いたままのアプリも、今の版の変換プロセスを使う' ("$(Hosts)" -eq $to) }
+if ($now) { Check '開いたままのアプリも、今の版の変換プロセスを使う' ("$(Hosts)" -eq $to) }
 Copy-Item "$tmp\tuinazookey.log" "$Out\tuinazookey.log" -ErrorAction SilentlyContinue
 Get-Content "$Out\open.log" -Encoding utf8 | Where-Object { $_ -match 'PASS|FAIL|RESULT|timeout' } | ForEach-Object { Say "  $_" }
 Check '開いたままのアプリで打てる' ($open.HasExited -and $open.ExitCode -eq 0)

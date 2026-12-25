@@ -26,8 +26,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download v0.2.4-win -R ${{ github.repository }} --pattern 'tuinazookey-v0.2.4-win64.zip' --dir rel
-          Expand-Archive rel\tuinazookey-v0.2.4-win64.zip rel\x
+          gh release download v0.2.5-win -R ${{ github.repository }} --pattern 'tuinazookey-v0.2.5-win64.zip' --dir rel
+          Expand-Archive rel\tuinazookey-v0.2.5-win64.zip rel\x
           Copy-Item rel\x\assets . -Recurse
           # 音声入力のモデルが入った版を公開するまでは、同じモデルを使うshunti IMEの配布物から取る
           if (-not (Test-Path assets\voice)) {
@@ -85,7 +85,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        by: [setup, updater]
+        include:
+          - { by: setup, from: 0.2.5 }
+          - { by: updater, from: 0.2.5 }
+          # 0.2.4の更新プログラムは、Windowsの登録が指す古い版を直さない。0.2.5を飛ばす人の形
+          - { by: updater, from: 0.2.4 }
     runs-on: windows-2022
     timeout-minutes: 20
     steps:
@@ -97,13 +101,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download v0.2.4-win -R ${{ github.repository }} --pattern 'tuinazookey-v0.2.4-win64.zip' --dir rel
-          Expand-Archive rel\tuinazookey-v0.2.4-win64.zip rel\old
+          gh release download v${{ matrix.from }}-win -R ${{ github.repository }} --pattern 'tuinazookey-v${{ matrix.from }}-win64.zip' --dir rel
+          Expand-Archive rel\tuinazookey-v${{ matrix.from }}-win64.zip rel\old
           .\tests\update.ps1 -By ${{ matrix.by }} -Old "$pwd\rel\old" -Package "$pwd\rel\package" -Xtask "$pwd\rel\xtask\xtask.exe" -Out "$pwd\rel\out"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: result-update-${{ matrix.by }}
+          name: result-update-${{ matrix.by }}-${{ matrix.from }}
           path: rel/out
           retention-days: 7
 
