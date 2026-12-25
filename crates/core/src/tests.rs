@@ -2553,23 +2553,26 @@ fn heard_text_is_editable() {
 #[test]
 fn misheard_words_are_offered() {
     const LONG: &str = "結末/けつまつ//結末>月末>げつまつ>900/結末>血祭り>ちまつり>5000/結末に>月末は>げつまつわ>2000|に/に/k|道具/どうぐ//道具>同僚>どうりょう>700|の/の/k|経験/けいけん//経験>点検>てんけん>300|を/を/k|し/し/k|ます/ます/k";
-    let cands = |r: &Rig| -> Vec<(String, String)> { r.view().cands.unwrap().items.iter().map(|c| (c.text.clone(), c.note.clone())).collect() };
+    // (表記, 聞き違いを直した読み)
+    let cands = |r: &Rig| -> Vec<(String, String)> { r.view().cands.unwrap().items.iter().map(|c| (c.text.clone(), c.fixed.clone())).collect() };
     let mut r = Rig::new();
     r.hear(LONG);
     r.key(Key::Space);
     let v = cands(&r);
     assert_eq!(v[0].0, "結末に");
     // 近い順。助詞の付いた文節の形になる
-    let want = ["月末に", "月末は", "血祭りに"].map(|s| (s.to_string(), "聞き違い".to_string()));
+    let want = [("月末に", "げつまつに"), ("月末は", "げつまつわ"), ("血祭りに", "ちまつりに")].map(|(s, r)| (s.to_string(), r.to_string()));
     assert_eq!(v[1..4], want, "{v:?}");
-    assert_ne!(v[4].1, "聞き違い");
+    assert_eq!(v[4].1, "");
+    // 印は付けない
+    assert!(r.view().cands.unwrap().items[..4].iter().all(|c| c.note.is_empty()));
     r.key(Key::Space);
     assert_eq!(r.view().text, "月末に道具の経験をします");
     assert_eq!(r.view().cands.unwrap().title, "げつまつに");
     r.key(Key::Right);
     // 次の文節は、その文節の候補だけになる
     assert_eq!(r.view().text, "月末に道具の経験をします");
-    assert_eq!(cands(&r)[1], ("同僚の".into(), "聞き違い".into()));
+    assert_eq!(cands(&r)[1], ("同僚の".into(), "どうりょうの".into()));
     r.key(Key::Right);
     let v = cands(&r);
     assert_eq!((v[0].0.as_str(), v[1].0.as_str()), ("経験をします", "点検をします"));
@@ -2594,7 +2597,7 @@ fn misheard_words_in_short_text() {
     r.hear("経験/けいけん//経験>点検>てんけん>300|中/ちゅう|です/です/k/です>でした>でした>600");
     r.key(Key::Space);
     let v = r.view().cands.unwrap();
-    let at = v.items.iter().filter(|c| c.note == "聞き違い").map(|c| c.text.as_str()).collect::<Vec<_>>();
+    let at = v.items.iter().filter(|c| !c.fixed.is_empty()).map(|c| c.text.as_str()).collect::<Vec<_>>();
     assert_eq!(at, ["点検中です", "経験中でした"]);
     r.key(Key::Space);
     assert_eq!(r.view().text, "点検中です");
@@ -2607,7 +2610,7 @@ fn misheard_words_in_short_text() {
     r.key(Key::Backspace);
     r.key(Key::Space);
     if let Some(v) = r.view().cands {
-        assert!(v.items.iter().all(|c| c.note != "聞き違い"));
+        assert!(v.items.iter().all(|c| c.fixed.is_empty()));
     }
 }
 

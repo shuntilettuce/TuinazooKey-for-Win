@@ -345,7 +345,7 @@ const PREDICTIONS: usize = 3;
 /// 予測を出し始める読みの字数 (本家と同じ)
 const PREDICT_FROM: usize = 2;
 
-const ONCE: [&str; 9] = ["計算", "式と答え", "郵便番号", "日付", "時刻", "数字表記", "乱数", MAYBE_NOTE, MISHEARD_NOTE];
+const ONCE: [&str; 8] = ["計算", "式と答え", "郵便番号", "日付", "時刻", "数字表記", "乱数", MAYBE_NOTE];
 
 impl Composer {
     /// 変換の左の文脈 (確定済みの文と、選び終えた文節)。
@@ -760,7 +760,7 @@ impl Composer {
             .into_iter()
             .filter(|(t, _)| !items.iter().any(|c| c.text == *t && c.used == used))
             .take(misheard::MOST)
-            .map(|(t, r)| Cand { fixed: r, ..Cand::with(t, MISHEARD_NOTE).used(used) })
+            .map(|(t, r)| Cand { fixed: r, ..Cand::plain(t).used(used) })
             .collect();
         items.splice(i + 1..i + 1, new);
     }
@@ -783,7 +783,7 @@ impl Composer {
             conv.text = c.text.clone();
             conv.used = c.used.clamp(1, conv.n.max(1));
             conv.note = c.note.clone();
-            conv.said = if c.note == MISHEARD_NOTE { c.fixed.clone() } else { String::new() };
+            conv.said = if c.note.is_empty() && !conv.predict { c.fixed.clone() } else { String::new() };
         }
         let used = conv.used;
         if used >= conv.n || conv.rest().is_some() {
@@ -1530,7 +1530,8 @@ impl Composer {
 
 /// 学習する組 (読み, 表記)。はじめから見えていた形のまま決めた時は、前に学習した語だけを覚え直す。
 fn learnable(conv: &Conv, units: &[Uc], svc: &mut Services) -> Option<(String, String)> {
-    if conv.predict || ONCE.contains(&conv.note.as_str()) || conv.text.is_empty() {
+    // 聞き違えた読みと正しい語の組は覚えない (かなの変換が崩れる)
+    if conv.predict || ONCE.contains(&conv.note.as_str()) || conv.text.is_empty() || !conv.said.is_empty() {
         return None;
     }
     // 一覧の上に出した形で学習するのは、語を丸ごとカタカナにした時だけ

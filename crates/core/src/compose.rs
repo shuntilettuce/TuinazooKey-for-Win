@@ -198,8 +198,6 @@ pub struct Typed {
 pub const VARIANT_NOTE: &str = "異体字・旧字体";
 /// 打ち間違いを直した候補の印
 pub const MAYBE_NOTE: &str = "もしかして";
-/// 声の聞き違いを直す候補の印
-pub const MISHEARD_NOTE: &str = "聞き違い";
 /// Ctrl+Shift+Eで足した英語の候補の印 (候補ウィンドウが「半角」を足して「英語 ・ 半角」と出す)
 pub const ENGLISH_NOTE: &str = "英語";
 /// Ctrl+Shift+Aで足したシソーラスの候補の印 (Mac版は朱の字で出す)
@@ -238,7 +236,7 @@ pub struct Cand {
     pub children: Vec<Cand>,
     /// 読みの先頭から何字ぶんの候補か (入力の芯の中だけで使う)
     pub used: usize,
-    /// もしかしての候補の、直した読み (分からなければ空)。聞き違いの候補と予測では、その語の読み
+    /// もしかしての候補の、直した読み (分からなければ空)。聞き違いを直す候補 (注釈なし) と予測では、その語の読み
     pub fixed: String,
 }
 
