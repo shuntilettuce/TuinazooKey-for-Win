@@ -9,6 +9,7 @@ pub mod data;
 pub mod dates;
 pub mod extras;
 pub mod pos;
+pub mod kakizome;
 pub mod keymap;
 pub mod meaning;
 pub mod preset;

@@ -262,6 +262,11 @@ impl Data {
         v
     }
 
+    /// 旧字体・異体字の字を含むか。
+    pub fn has_variant(&self, surface: &str) -> bool {
+        surface.chars().any(|c| self.variant_chars.contains(&c))
+    }
+
     /// 表記の中の字を異体字・旧字体にしたもの (1字ずつ替えた形と、全部替えた形)。
     pub fn variant_forms(&self, surface: &str) -> Vec<String> {
         self.variant_forms_of(surface, false)

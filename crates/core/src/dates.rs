@@ -122,7 +122,7 @@ pub fn era(date: Date) -> Option<(&'static str, i32)> {
 fn date_for(reading: &str) -> Option<Date> {
     let base = today();
     let d = match reading {
-        "きょう" | "今日" => base,
+        "きょう" | "今日" | "ひづけ" => base,
         "あした" | "あす" | "明日" => add_days(base, 1),
         "きのう" | "さくじつ" | "昨日" => add_days(base, -1),
         "おととい" => add_days(base, -2),

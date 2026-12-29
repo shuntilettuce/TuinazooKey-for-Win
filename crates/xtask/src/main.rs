@@ -906,9 +906,13 @@ fn package() -> R {
     copy(&top.join("assets/zenz/ggml-model-Q5_K_M.gguf"), &out.join("assets/zenz/ggml-model-Q5_K_M.gguf"))?;
     for ent in std::fs::read_dir(top.join("data")).map_err(e)?.flatten() {
         let name = ent.file_name().to_string_lossy().to_string();
-        if name != "tuinazookey_kanjivg.tsv" {
+        if name != "tuinazookey_kanjivg.tsv" && name != "fonts" {
             copy(&ent.path(), &out.join("data").join(&name))?;
         }
+    }
+    // 書き初めの筆のフォントと、それぞれの許諾
+    for f in ["YuJishi-Regular.ttf", "OFL-YuJishi.txt", "YujiSyuku-Regular.ttf", "OFL-YujiSyuku.txt", "kouzan-mouhitsu.ttf", "kouzan-mouhitsu-license.txt"] {
+        copy(&top.join("data/fonts").join(f), &out.join("data/fonts").join(f))?;
     }
     copy(&r.join("MANUAL.md"), &out.join("MANUAL.md"))?;
     copy(&r.join("crates/tsf/data/NOTICE.txt"), &out.join("NOTICE-KanjiVG.txt"))?;

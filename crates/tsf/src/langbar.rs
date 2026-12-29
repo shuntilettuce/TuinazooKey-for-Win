@@ -75,7 +75,7 @@ const M_CMD: u32 = 100;
 const CMDS: &[&str] = &[
     "学習", "いい感じ変換", "単語登録", "再変換", "シソーラス", "英語変換", "TEXT加工", "言い換え", "加工を戻す", "文字数", "絵文字", "手書き", "虎の巻", "続きを書く",
     "付箋", "付箋に送る", "付箋へ移動", "巻物", "巻物の位置", "巻物の効果音", "巻物の中央", "巻物を消さない", "ポモドーロ", "ポモドーロ停止", "設定", "GitHub", "道具の一覧", "次の単語へ", "前の単語へ", "次の単語まで選択", "前の単語まで選択", "入門パックの一覧",
-    "音声入力", "音声入力の履歴",
+    "音声入力", "音声入力の履歴", "書き初め",
 ];
 
 fn cmd_index(name: &str) -> u32 {
@@ -105,6 +105,7 @@ const MENU: &[&[(&str, &str, &str)]] = &[
         ("続きを書く", "続きを書く", "Ctrl+Alt+Shift+5"),
     ],
     &[("付箋", "付箋", "Ctrl+Shift+Q"), ("付箋に送る", "選択テキストを付箋に送る", "Ctrl+Shift+9"), ("付箋へ移動", "選択テキストを付箋へ移動", "Ctrl+Shift+0")],
+    &[("書き初め", "🌅 書き初めをする 🎍", "")],
     &[
         ("巻物", "巻物：表示を切り替える", "Ctrl+Shift+T"),
         ("巻物の位置", "巻物：位置をデフォルトに戻す", "Ctrl+Shift+1"),
@@ -266,6 +267,10 @@ fn items(svc: &TextService) -> Vec<(u32, u32, String)> {
         }
         add(m, M_CMD + cmd_index("単語登録"), 0, "単語登録…\tCtrl+Shift+F5");
         for group in MENU {
+            // 書き初めは、設定で出さないようにできる
+            if group[0].0 == "書き初め" && !bool_of("kakizome_menu", true) {
+                continue;
+            }
             add(m, 0, TF_LBMENUF_SEPARATOR, "");
             for (name, text, key) in group.iter() {
                 let label = if text.is_empty() { crate::commands::label(name) } else { text.to_string() };

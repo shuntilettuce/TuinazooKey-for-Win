@@ -37,7 +37,6 @@ clear
 set show_postal 1
 type 1000001
 key SPACE
-key 6
 expect 東京都千代田区千代田
 key ENTER
 clear

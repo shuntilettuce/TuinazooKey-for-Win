@@ -1,0 +1,56 @@
+# 書き初め: 選んだ文から開く。改行はそのまま行になる
+settext 謹賀新年
+selectall
+set tool! cmd 書き初め
+wait 500
+set tool! kakizome name 鬼瓦ついな
+clear
+set tool! kakizome type
+wait 300
+expect 謹賀新年／「Xに投稿」で画像をコピーして投稿画面を開けます。保存先はピクチャの「TuinazooKey書き初め」フォルダです。
+clear
+# 保存とコピー
+set tool! kakizome press 0
+set tool! kakizome type
+wait 300
+show
+clear
+set tool! kakizome press 1
+set tool! kakizome type
+wait 300
+expect 謹賀新年／画像をコピーしました。貼り付けて使えます。
+clear
+# 多すぎる言葉
+set tool! kakizome words 一\n二\n三\n四\n五
+set tool! kakizome type
+wait 300
+expect 一二三四五／8文字×4行（32文字）までです。少し短くしてください（いま 5 文字）。
+clear
+# 筆に無い字
+set tool! kakizome brush 1
+set tool! kakizome words 春😀
+set tool! kakizome type
+wait 300
+expect 春😀／「😀」は筆フォントに字が無いため、通常のフォントで描いています。
+clear
+set tool! kakizome press 4
+wait 200
+# 閉じた後は空から始まる。変換中の文から開くと、未確定の文はそのまま残る
+set tool! cmd 書き初め
+wait 300
+set tool! kakizome type
+wait 300
+expect 言葉を入れてください。選択した文や変換中の文からも開けます。
+clear
+type kyouhaiitenkidesu
+wait 300
+set tool! cmd 書き初め
+wait 300
+type ne
+wait 300
+key ENTER
+expect 今日はいい天気ですね
+clear
+set tool! kakizome type
+wait 300
+show

@@ -1,18 +1,20 @@
-//! 候補の一覧を作る (本家2.797の並び)。
+//! 候補の一覧を作る (本家2.877の並び)。
 //!
 //! 読み全体を1つで選ぶ時 (短い文・区切りを動かした時) は、
 //!   全体の変換 → カタカナ・ひらがな → 読みの先頭の一部の語 (長い順)
 //! 長い文の時は、先頭の文節の候補を前に足す。
-//! 顔文字・英字と、その後ろの文字種の形は、読み全体が当たった時だけ前に出る。「きのう」などの日付は2番目から並ぶ。
+//! ギリシャ文字・顔文字と、その後ろの文字種の形は、普通の変換を1画面ほど並べた後に置く。「きのう」などの日付は2番目から並ぶ。
 
 use super::*;
 use crate::template;
 
 /// 読み全体を1つで選ぶ字数。これより長い文は先頭の文節から選ぶ
 /// (本家の46文の記録: 11字までの文はほとんどが全体、12字の「今日はいい天気ですね」からは文節)
-const WHOLE_LEN: usize = 11;
+pub(super) const WHOLE_LEN: usize = 11;
 /// 先頭の文節の候補の数
 const FIRSTS: usize = 5;
+/// 旧字体・異体字でも、この回数だけ選んだ語は普通の語と同じに扱う (本家2.877)
+const OLD_FORM_KEEP: u32 = 3;
 /// 罫線を出す読み・注釈と、入れる位置 (前に置くほかの候補の数)
 const RULED_READING: &str = "けいせん";
 /// 踊り字の候補 (本家2.873と同じ読みと並び)。
@@ -25,11 +27,13 @@ const ITERATION: [(&str, &[&str]); 4] = [
 pub(super) const RULED_NOTE: &str = "罫線";
 pub(super) const DATE_NOTE: &str = "日付";
 const RULED_AT: usize = 7;
+/// 顔文字・ギリシャ文字の前に並べる、普通の変換の数 (本家2.877の「ねこ」)
+const BEFORE_FACES: usize = 9;
 /// 先頭の一部の語を引く長さの上限
 const PREFIX_LEN: usize = 10;
 
 /// 読み (units) の候補の一覧。clauses はいま見えている変換、edited は区切りを自分で動かしたか。
-/// keep なら、いま見えている形をそのまま1番目に置く (確定を取り消した文)。
+/// keep なら、いま見えている形をそのまま1番目に置く (確定を取り消した文と、声で入れた文)。
 /// `svc.left`・`svc.right` はこの読みの左右の文にしておく。
 pub(super) fn build(svc: &mut Services, units: &[Uc], clauses: &[Clause], edited: bool, keep: bool) -> Vec<Cand> {
     let reading: String = units.iter().map(|u| u.ch).collect();
@@ -102,6 +106,36 @@ fn raise(v: &mut Vec<Cand>, at: usize, c: Cand) -> bool {
     true
 }
 
+/// 「新字体を優先する」で後ろに回す表記か。旧字体・異体字を含み、順位を上げた語・登録した語・3回選んだ語ではない物。
+pub(super) fn old_form(svc: &Services, reading: &str, s: &str) -> bool {
+    svc.cfg.new_kanji
+        && svc.data.has_variant(s)
+        && svc.hist.rank(reading, s) <= 0
+        && svc.hist.count(reading, s) < OLD_FORM_KEEP
+        && !svc.user.iter().any(|w| w.reading == reading && w.surface == s)
+}
+
+/// 旧字体・異体字を含む候補を、同じ長さの候補の後ろへ回す (本家2.877)。shown はいま見えている形で、動かさない。
+fn new_forms_first(svc: &Services, chars: &[char], shown: &str, v: &mut [Cand]) {
+    if !svc.cfg.new_kanji {
+        return;
+    }
+    let mut lens: Vec<usize> = v.iter().map(|c| c.used).collect();
+    lens.sort_unstable();
+    lens.dedup();
+    for u in lens {
+        let rd: String = chars.iter().take(u).collect();
+        let at: Vec<usize> = (0..v.len()).filter(|&i| v[i].used == u && v[i].text != shown).collect();
+        let (new, old): (Vec<Cand>, Vec<Cand>) = at.iter().map(|&i| v[i].clone()).partition(|c| !old_form(svc, &rd, &c.text));
+        if old.is_empty() || new.is_empty() {
+            continue;
+        }
+        for (i, c) in at.into_iter().zip(new.into_iter().chain(old)) {
+            v[i] = c;
+        }
+    }
+}
+
 fn raw(svc: &mut Services, units: &[Uc], reading: &str, clauses: &[Clause], edited: bool, keep: bool) -> Vec<Cand> {
     let cfg = svc.cfg;
     let data = svc.data;
@@ -127,13 +161,15 @@ fn raw(svc: &mut Services, units: &[Uc], reading: &str, clauses: &[Clause], edit
             push(&mut v, Cand::plain(s).used(n));
         }
         if cfg.learn {
-            if let Some(s) = learned.first() {
+            if let Some(s) = learned.iter().find(|s| !old_form(svc, reading, s)) {
                 push(&mut v, Cand::plain(s.clone()).used(n));
             }
         }
     }
     let mut firsts: Vec<Cand> = Vec::new();
     let mut words: Vec<Cand> = Vec::new();
+    let mut faces_at = 1;
+    let chars: Vec<char> = reading.chars().collect();
     if let Some(e) = svc.engine.as_deref_mut() {
         if !right.is_empty() {
             e.set_right_ctx(right);
@@ -204,6 +240,7 @@ fn raw(svc: &mut Services, units: &[Uc], reading: &str, clauses: &[Clause], edit
             push(&mut v, c.used(n));
         }
         drop_mixed_junk(&mut v);
+        faces_at = v.len().min(BEFORE_FACES);
         // 提案の口に出たものを候補に戻す (日付・住所は自前で出すので入れない)
         for (k, s) in sugg {
             match k {
@@ -234,7 +271,6 @@ fn raw(svc: &mut Services, units: &[Uc], reading: &str, clauses: &[Clause], edit
             }
         }
         // 読みの先頭の一部の語 (長い順)。先頭の文節の長さは、語をつないだ形も出す
-        let chars: Vec<char> = reading.chars().collect();
         for m in (1..n.min(PREFIX_LEN + 1)).rev() {
             if voicing::is_mark(chars[m]) {
                 continue;
@@ -256,6 +292,11 @@ fn raw(svc: &mut Services, units: &[Uc], reading: &str, clauses: &[Clause], edit
     } else {
         push(&mut v, Cand::plain(top.clone()).used(n));
     }
+    new_forms_first(svc, &chars, &top, &mut v);
+    new_forms_first(svc, &chars, &first.0, &mut firsts);
+    new_forms_first(svc, &chars, "", &mut words);
+    // 顔文字・ギリシャ文字を差し込む所。この後に足した候補の分も後ろへずれるよう、直前の候補を覚えておく
+    let mark = v.get(faces_at.saturating_sub(1)).map(|c| c.text.clone());
     // 先頭の候補が絵文字なら、最初の文字の候補の後ろへ下げる
     if cfg.demote_emoji && v.len() > 1 && symbolic(&v[0].text) && !symbolic(reading) && !learned.contains(&v[0].text) {
         if let Some(i) = v.iter().position(|c| !symbolic(&c.text)) {
@@ -263,17 +304,13 @@ fn raw(svc: &mut Services, units: &[Uc], reading: &str, clauses: &[Clause], edit
             v.insert(0, c);
         }
     }
-    // 1番目の候補のすぐ後ろ: 計算の答え・住所・単位・絵文字
+    // 1番目の候補のすぐ後ろ: 計算の答え・単位・絵文字
     let mut near: Vec<Cand> = Vec::new();
     if cfg.show_calc {
         if let Some(r) = calc::evaluate(reading) {
             near.push(Cand::with(r.clone(), "計算"));
             near.push(Cand::with(format!("{}={}", text::half_width(reading).trim_end_matches('='), r), "式と答え"));
         }
-    }
-    if cfg.show_postal && is_postal_reading(reading) {
-        let digits: String = text::half_width(reading).chars().filter(|c| *c != '-').collect();
-        near.extend(data.postal(&digits).into_iter().map(|a| Cand::with(a, "郵便番号")));
     }
     if cfg.show_numbers {
         near.extend(crate::extras::unit_candidates(reading).into_iter().map(|s| Cand::with(s, "単位")));
@@ -287,21 +324,6 @@ fn raw(svc: &mut Services, units: &[Uc], reading: &str, clauses: &[Clause], edit
     for c in near {
         if raise(&mut v, at, c.used(n)) {
             at += 1;
-        }
-    }
-    if cfg.show_genre {
-        if let Some(ws) = data.genre.get(reading) {
-            // 本家と同じく、読み全体がジャンル辞書の語と一致したら、その語を注釈つきで1番目から並べる
-            // (ほうそうし→方相氏、あみ→Amy。普通の変換で1番目に出た語でも注釈を付けて上に置く)。
-            // 前に選んで1番目に来ている語があれば、その後ろに置く。ライブ変換には混ぜない
-            let mut words: Vec<Cand> = Vec::new();
-            for w in ws {
-                let note = if w.hint.is_empty() { w.genre.to_string() } else { format!("{}・{}", w.genre, w.hint) };
-                push(&mut words, Cand::with(w.surface.clone(), note).used(n));
-            }
-            v.retain(|c| !words.iter().any(|w| c.text == w.text && c.used == n));
-            let at = usize::from(v.first().is_some_and(|c| c.used == n && learned.contains(&c.text)));
-            v.splice(at..at, words);
         }
     }
     // 先頭の文節の候補は、いま見えている物を1番目に、ほかは長い順
@@ -330,6 +352,29 @@ fn raw(svc: &mut Services, units: &[Uc], reading: &str, clauses: &[Clause], edit
             i += 1;
         }
     }
+    if cfg.show_genre {
+        if let Some(ws) = data.genre.get(reading) {
+            // 本家と同じく、読み全体がジャンル辞書の語と一致したら、その語を注釈つきで1番目から並べる
+            // (ほうそうし→方相氏、あみ→Amy。普通の変換で1番目に出た語でも注釈を付けて上に置く)。
+            // 11文字を超える読みや英字で終わる読み (うぇいw→www) でも、先頭の文節の候補より前に出す (本家2.877)。
+            // 前に選んで1番目に来ている語があれば、その後ろに置く。ライブ変換には混ぜない
+            let mut words: Vec<Cand> = Vec::new();
+            for w in ws {
+                let note = if w.hint.is_empty() { w.genre.to_string() } else { format!("{}・{}", w.genre, w.hint) };
+                push(&mut words, Cand::with(w.surface.clone(), note).used(n));
+            }
+            v.retain(|c| !words.iter().any(|w| c.text == w.text && c.used == n));
+            // 普通の変換にも出ていた語の旧字体の形 (ことまち橫丁) は、辞書の語のすぐ後ろに残さず一覧の後ろへ回す
+            let old: Vec<String> = words.iter().flat_map(|w| data.variant_forms(&w.text)).collect();
+            let (mut back, rest): (Vec<Cand>, Vec<Cand>) = v.into_iter().partition(|c| c.used == n && c.note == VARIANT_NOTE && old.contains(&c.text));
+            v = rest;
+            v.append(&mut back);
+            // 「きょう」などの日付の読みでは、普通の変換と日付を先にする (妖怪辞書の「蟜」を1番目に出さない)
+            let after = v.first().is_some_and(|c| c.used == n && learned.contains(&c.text)) || !crate::dates::relative_candidates(reading).is_empty();
+            let at = usize::from(after).min(v.len());
+            v.splice(at..at, words);
+        }
+    }
     if cfg.show_dates {
         // 時刻は5番目に1つ。ほかの書き方は変換の後ろに置く
         let mut times = crate::extras::time_candidates(reading).into_iter().map(|s| Cand::with(s, "時刻").used(n));
@@ -344,20 +389,42 @@ fn raw(svc: &mut Services, units: &[Uc], reading: &str, clauses: &[Clause], edit
         }
     }
     if cfg.show_numbers {
-        let (front, rest) = calc::number_forms_split(reading);
-        // 打ったままの数字の前に、漢数字・大字などが並ぶ (本家と同じ)
-        for (i, s) in front.into_iter().enumerate() {
-            raise(&mut v, i, Cand::with(s, "数字表記").used(n));
+        let (mut front, mut rest) = calc::number_forms_split(reading);
+        if front.is_empty() {
+            (front, rest) = calc::english_number_forms(reading);
         }
-        for s in rest {
-            push(&mut v, Cand::with(s, "数字表記").used(n));
+        // 漢数字・大字などが、打ったままの数字と普通の変換の前に並ぶ (本家と同じ)
+        for (i, (s, note)) in front.into_iter().enumerate() {
+            raise(&mut v, i, Cand::with(s, note).used(n));
+        }
+        for (s, note) in rest {
+            push(&mut v, Cand::with(s, note).used(n));
         }
     }
-    // 英字・顔文字は一覧の前に出し、その後ろに文字種の形が続く
+    // 郵便番号の住所は1番目から並べ、すぐ後ろに半角と全角の数字を続ける (本家2.877)
+    if cfg.show_postal && is_postal_reading(reading) {
+        let half = text::half_width(reading);
+        let digits: String = half.chars().filter(|c| *c != '-').collect();
+        let mut at = 0;
+        for a in data.postal(&digits) {
+            raise(&mut v, at, Cand::with(a, "郵便番号").used(n));
+            at += 1;
+        }
+        if at > 0 {
+            for s in [half.clone(), text::full_width(&half)] {
+                if let Some(i) = v.iter().position(|c| c.used == n && c.text == s) {
+                    let c = v.remove(i);
+                    v.insert(at, c);
+                    at += 1;
+                }
+            }
+        }
+    }
+    // ギリシャ文字・顔文字は普通の変換の後ろに置き、その後ろに文字種の形が続く (本家2.877)
     let mut front: Vec<Cand> = Vec::new();
     if cfg.show_letters {
         if let Some(ls) = data.letters.get(reading) {
-            // 本家はギリシャ文字だけが前に出る。英字は1番目の候補の後ろに置く
+            // 英字は1番目の候補の後ろに置く
             let (greek, latin): (Vec<_>, Vec<_>) = ls.iter().partition(|s| s.chars().all(|c| ('Α'..='ω').contains(&c)));
             for s in greek {
                 push(&mut front, Cand::with(s.clone(), letter_note(s)).used(n));
@@ -378,9 +445,12 @@ fn raw(svc: &mut Services, units: &[Uc], reading: &str, clauses: &[Clause], edit
         for c in select::forms(units) {
             push(&mut front, c);
         }
-        // 前に出た形は、後ろの一覧からは外さない (本家と同じく、普通の変換は形の後ろにそのまま並ぶ)
-        front.append(&mut v);
-        v = front;
+        // 先に普通の変換として出ている物は、そこに残す
+        let at = mark.and_then(|m| v.iter().position(|c| c.used == n && c.text == m)).map_or(0, |i| i + 1);
+        front.retain(|c| !v[..at].iter().any(|x| x.used == n && x.text == c.text));
+        v.retain(|c| c.used != n || !front.iter().any(|x| x.text == c.text));
+        let at = at.min(v.len());
+        v.splice(at..at, front);
     }
     // 踊り字は数字と同じく、その組だけが一覧の前に並ぶ
     let hira = text::to_hiragana(reading);

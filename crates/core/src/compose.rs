@@ -67,6 +67,8 @@ pub struct Config {
     pub show_kaomoji: bool,
     pub show_genre: bool,
     pub show_variants: bool,
+    /// 新字体を優先する: 旧字体・異体字を含む候補を後ろへ回す (本家2.877)
+    pub new_kanji: bool,
     pub show_letters: bool,
     pub show_numbers: bool,
     pub show_calc: bool,
@@ -129,6 +131,7 @@ impl Default for Config {
             show_kaomoji: true,
             show_genre: true,
             show_variants: true,
+            new_kanji: true,
             show_letters: true,
             show_numbers: true,
             show_calc: true,
@@ -1628,6 +1631,8 @@ impl Composer {
                     self.reset();
                 }
             }
+            // 変換した形だけを見せている間のTabは、スペースと同じ (本家2.877)
+            Op::Tab(false) if preview => self.open_select(0, svc),
             Op::Tab(back) => self.start_predict(if back { self.pred.len().saturating_sub(1) } else { 0 }, svc),
             Op::Row(i) => {
                 self.start_predict(i, svc);
@@ -2161,7 +2166,8 @@ fn split_clauses(
 fn favorite(svc: &mut Services, c: &mut Clause) {
     // 学習: 読みが同じ文節は、前に選んだ表記にする
     if svc.cfg.learn {
-        if let Some(s) = svc.hist.get(&c.reading).first() {
+        // 旧字体・異体字の語は、何度か選ぶまで1番目の変換にしない (新字体を優先する)
+        if let Some(s) = svc.hist.get(&c.reading).iter().find(|s| !list::old_form(svc, &c.reading, s)) {
             c.surface = s.clone();
         }
     }

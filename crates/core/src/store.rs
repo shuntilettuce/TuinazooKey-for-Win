@@ -21,9 +21,14 @@ pub struct History {
     /// 順位の段と、登録した順の番号
     ranks: HashMap<(String, String), (i32, u32)>,
     rank_seq: u32,
+    /// 旧字体・異体字を含む語を選んだ回数
+    counts: HashMap<(String, String), u32>,
     path: Option<PathBuf>,
     stamp: Option<(SystemTime, u64)>,
 }
+
+/// 回数を覚えておく語の数。
+const COUNTS: usize = 500;
 
 /// 順位の段の範囲。
 pub const RANK_MAX: i32 = 2;
@@ -48,6 +53,7 @@ impl History {
         self.stamp = mtime(p);
         self.map.clear();
         self.ranks.clear();
+        self.counts.clear();
         let Ok(body) = std::fs::read_to_string(p) else { return };
         let mut lines = 0;
         for l in body.lines() {
@@ -62,7 +68,12 @@ impl History {
                         Self::put_rank(&mut self.ranks, &mut self.rank_seq, r, s, level);
                     }
                 }
+                (Some("+"), Some(r), Some(s)) => {
+                    let n = it.next().and_then(|x| x.parse::<u32>().ok()).unwrap_or(1);
+                    Self::put_count(&mut self.counts, r, s, n);
+                }
                 (Some("-"), Some(r), Some(s)) => {
+                    self.counts.remove(&(r.to_string(), s.to_string()));
                     if let Some(v) = self.map.get_mut(r) {
                         v.retain(|x| x != s);
                     }
@@ -72,7 +83,7 @@ impl History {
             }
         }
         // 長くなったら詰めて書き直す
-        if lines > 4 * (self.map.len() + self.ranks.len()).max(500) {
+        if lines > 4 * (self.map.len() + self.ranks.len() + self.counts.len()).max(500) {
             let mut out = String::new();
             for (r, v) in &self.map {
                 for s in v.iter().rev() {
@@ -81,6 +92,9 @@ impl History {
             }
             for (r, s, level) in self.ranked() {
                 out.push_str(&format!("=\t{r}\t{s}\t{level}\n"));
+            }
+            for ((r, s), n) in &self.counts {
+                out.push_str(&format!("+\t{r}\t{s}\t{n}\n"));
             }
             let tmp = p.with_extension("tmp");
             if std::fs::write(&tmp, out).is_ok() {
@@ -154,8 +168,34 @@ impl History {
         if v.len() == before {
             return false;
         }
+        self.counts.remove(&(reading.to_string(), surface.to_string()));
         self.append(&format!("-\t{reading}\t{surface}\n"));
         true
+    }
+
+    fn put_count(counts: &mut HashMap<(String, String), u32>, r: &str, s: &str, n: u32) {
+        let key = (r.to_string(), s.to_string());
+        if counts.len() >= COUNTS && !counts.contains_key(&key) {
+            return;
+        }
+        let c = counts.entry(key).or_default();
+        *c = c.saturating_add(n);
+    }
+
+    /// この語を選んだ回数 (旧字体・異体字を含む語だけを数える)。
+    pub fn count(&self, reading: &str, surface: &str) -> u32 {
+        if self.counts.is_empty() {
+            return 0;
+        }
+        self.counts.get(&(reading.to_string(), surface.to_string())).copied().unwrap_or(0)
+    }
+
+    pub fn add_count(&mut self, reading: &str, surface: &str) {
+        if reading.is_empty() || surface.is_empty() || reading.contains('\t') || surface.contains('\t') {
+            return;
+        }
+        Self::put_count(&mut self.counts, reading, surface, 1);
+        self.append(&format!("+\t{reading}\t{surface}\n"));
     }
 
     /// 候補の順位の段 (0 = 標準)。

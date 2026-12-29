@@ -415,6 +415,7 @@ pub fn config() -> Config {
     c.show_kaomoji = bool_of("show_kaomoji", true);
     c.show_genre = bool_of("show_genre", true);
     c.show_variants = bool_of("show_variants", true);
+    c.new_kanji = bool_of("new_kanji", true);
     c.show_letters = bool_of("show_letters", true);
     c.show_numbers = bool_of("show_numbers", true);
     c.show_calc = bool_of("show_calc", true);

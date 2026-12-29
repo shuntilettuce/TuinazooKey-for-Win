@@ -1,6 +1,6 @@
 合成音声辞書 (data/tuinazookey_gousei.tsv) の権利表記
 
-単語募集ページ https://kisaragi-an.com/gousei-jisho.html のフッターの全文を転記しています (2026-12-24時点)。
+単語募集ページ https://kisaragi-an.com/gousei-jisho.html のフッターの全文を転記しています (2026-12-30時点)。
 単語データのライセンスは CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/deed.ja)、クレジット表記は「合成音声辞書プロジェクト」です。Windows版では変更していません。
 
 スペシャルサンクス: Apple-cat 様、えそらび 様、あやかわ豊香🌸 様、ゆきニキ 様、右魔ライト 様、うどんの切れ端 様、飛行式のてぃー 様、VOCALOMAKETS 様、株式会社エーアイ 様、元就（緋惺公式） 様、kenchan（和音マコ配布代行） 様、社畜あしえくん（葦江音綺公式） 様、ANDERSONTART（樋辻澪公式） 様

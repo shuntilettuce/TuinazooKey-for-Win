@@ -893,12 +893,11 @@ pub fn text_format_face(dw: &IDWriteFactory, family: &str, size: f32, bold: bool
     }
 }
 
-/// 既定のブラウザで開く。
-pub fn open_url(url: &str) {
+/// 既定のブラウザで開く。開けなければfalse。
+pub fn open_url(url: &str) -> bool {
     let u = windows::core::HSTRING::from(url);
-    unsafe {
-        windows::Win32::UI::Shell::ShellExecuteW(None, w!("open"), &u, None, None, SW_SHOWNORMAL);
-    }
+    // 32以下は失敗
+    unsafe { windows::Win32::UI::Shell::ShellExecuteW(None, w!("open"), &u, None, None, SW_SHOWNORMAL).0 as isize > 32 }
 }
 
 /// 文字列をクリップボードに入れる。

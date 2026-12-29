@@ -1422,6 +1422,7 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
         crate::toast::destroy();
         crate::canvas::destroy();
         crate::notes::destroy();
+        crate::kakizome::destroy();
         crate::dictui::destroy();
         crate::tableui::destroy();
         crate::rankui::destroy();
@@ -2295,6 +2296,38 @@ pub fn maki_action(name: &'static str) {
     .into();
     unsafe {
         let _ = ctx.RequestEditSession(tid, &s, TF_ES_ASYNCDONTCARE | TF_ES_READWRITE);
+    }
+}
+
+/// 書き初めを開く。打っている途中の文か、選んでいる文を言葉に入れる。入力先が無くても、空で開ける。
+pub fn open_kakizome() {
+    let Some(me) = CURRENT.with(|c| c.borrow().clone()) else {
+        crate::kakizome::open("", false);
+        return;
+    };
+    if !me.st.borrow().composer.is_empty() {
+        let view = me.st.borrow().composer.view(&shared::config());
+        crate::kakizome::open(if view.text.is_empty() { &view.reading } else { &view.text }, true);
+        return;
+    }
+    let (tm, tid) = {
+        let st = me.st.borrow();
+        (st.tm.clone(), st.tid)
+    };
+    let ctx = tm.as_ref().and_then(|tm| unsafe { tm.GetFocus().ok().and_then(|d| d.GetTop().ok()) });
+    let asked = ctx.is_some_and(|ctx| {
+        let c2 = ctx.clone();
+        let s: ITfEditSession = Edit {
+            f: RefCell::new(Some(Box::new(move |ec: u32| {
+                crate::kakizome::open_later(unsafe { TextService::selected(&c2, ec) }.0);
+                Ok(())
+            }))),
+        }
+        .into();
+        unsafe { ctx.RequestEditSession(tid, &s, TF_ES_ASYNCDONTCARE | TF_ES_READ).is_ok_and(|r| r.is_ok()) }
+    });
+    if !asked {
+        crate::kakizome::open("", false);
     }
 }
 

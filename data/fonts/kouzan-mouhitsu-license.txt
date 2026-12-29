@@ -1,0 +1,6 @@
+衡山毛筆フォント 出典メモ
+配布元：武蔵システム https://opentype.jp/kouzanmouhitufont.htm
+取得日：2026-12-23（KouzanMouhituFont.zip より取得し、kouzan-mouhitsu.ttf として配置）
+揮毫：青柳衡山
+ライセンス：著作権放棄・完全フリー（配布元の文面に基づく。商用利用可、収録・再配布も自由と案内されている）
+PostScript名：KouzanBrushFont

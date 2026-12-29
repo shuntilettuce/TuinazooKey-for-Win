@@ -29,15 +29,16 @@ Tuinazookey for Windowsは、macOSの日本語IME"TuinazooKey"の非公式Window
 | `data/tuinazookey_synonyms.tsv` (類語) | 本家TuinazooKeyより。元は日本語WordNet (NICT、Francis Bondほか) | 日本語WordNetライセンス (`NOTICE-dictionaries.txt`)。広告や宣伝にNICTの名を使いません |
 | `data/tuinazookey_emoji*.tsv` (絵文字) | 本家TuinazooKeyより。元はUnicodeの絵文字データ (emoji-test.txt)・CLDRの日本語注釈 | Unicode License V3 (`NOTICE-third-party.txt`) |
 | `data/tuinazookey_literature.tsv` (ジャンル辞書の文学) | 青空文庫「公開中 作家別作品一覧：全て 拡張版」書誌CSV (https://www.aozora.gr.jp/) | CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/deed.ja)。本家TuinazooKeyが書誌CSVを加工したもの (著者の役割を持つ人物に絞り、ほかのジャンル辞書と重なる20件を除外)。Windows版では変更していません |
-| `data/tuinazookey_gousei.tsv` (ジャンル辞書の合成音声、1,674語) | 本家TuinazooKeyの合成音声辞書。合成音声辞書プロジェクト、©【鬼っ子ハンターついなちゃん】プロジェクト。Special thanks：Apple-cat 様、えそらび 様、あやかわ豊香🌸 様、ゆきニキ 様、右魔ライト 様、うどんの切れ端 様、飛行式のてぃー 様、VOCALOMAKETS 様、株式会社エーアイ 様、元就（緋惺公式） 様、kenchan（和音マコ配布代行） 様、社畜あしえくん（葦江音綺公式） 様、ANDERSONTART（樋辻澪公式） 様。単語募集ページ：https://kisaragi-an.com/gousei-jisho.html | 単語データはCC BY 4.0 (クレジット表記：合成音声辞書プロジェクト)、ライセンス本文は https://creativecommons.org/licenses/by/4.0/deed.ja 。Windows版では変更していません。収録したキャラクター名・ソフトウェア名・製品名などは各権利者の商標または登録商標です。権利表記は単語募集ページのとおりで、全文を`NOTICE-gousei.txt`に転記しています |
+| `data/tuinazookey_gousei.tsv` (ジャンル辞書の合成音声、1,679語) | 本家TuinazooKeyの合成音声辞書。合成音声辞書プロジェクト、©【鬼っ子ハンターついなちゃん】プロジェクト。Special thanks：Apple-cat 様、えそらび 様、あやかわ豊香🌸 様、ゆきニキ 様、右魔ライト 様、うどんの切れ端 様、飛行式のてぃー 様、VOCALOMAKETS 様、株式会社エーアイ 様、元就（緋惺公式） 様、kenchan（和音マコ配布代行） 様、社畜あしえくん（葦江音綺公式） 様、ANDERSONTART（樋辻澪公式） 様。単語募集ページ：https://kisaragi-an.com/gousei-jisho.html | 単語データはCC BY 4.0 (クレジット表記：合成音声辞書プロジェクト)、ライセンス本文は https://creativecommons.org/licenses/by/4.0/deed.ja 。Windows版では変更していません。収録したキャラクター名・ソフトウェア名・製品名などは各権利者の商標または登録商標です。権利表記は単語募集ページのとおりで、全文を`NOTICE-gousei.txt`に転記しています |
 | `data/tuinazookey_tuina.tsv`・`data/tuinazookey_housoushi.tsv`・`data/tuinazookey_anthropology.tsv` (ジャンル辞書のついなちゃん・方相氏／追儺式／節分・文化人類学) | 本家TuinazooKeyのジャンル辞書 | 作者の許可による。ついなちゃん辞書のキャラクターに関わる語は、上のとおりMITの対象外です |
+| `data/tuinazookey_yokai.tsv` (ジャンル辞書の妖怪、2,753語) | 本家TuinazooKeyより。妖怪辞書の出典の一つは、国際日本文化研究センター「怪異・妖怪伝承データベース」です。 (https://www.nichibun.ac.jp/YoukaiDB/) | 本家の作者が同センターから収録の許可を得たもので、Windows版では作者の許可を得て使用しています。変更していません |
+| `data/fonts/YuJishi-Regular.ttf` (書き初めの勇獅子の筆) | 勇獅子、Copyright 2025 Rwi/@rwiiug (https://r-wings.wixsite.com/home) | SIL Open Font License 1.1 (`data/fonts/OFL-YuJishi.txt`)。変更していません |
+| `data/fonts/YujiSyuku-Regular.ttf` (書き初めの凛とした筆) | Yuji Syuku、Copyright 2021 The Yuji Project Authors (https://github.com/Kinutafontfactory/Yuji) | SIL Open Font License 1.1 (`data/fonts/OFL-YujiSyuku.txt`)。変更していません |
+| `data/fonts/kouzan-mouhitsu.ttf` (書き初めの衡山の筆) | 衡山毛筆フォント、揮毫：青柳衡山 (https://opentype.jp/kouzanmouhitufont.htm) | 著作権放棄のフリーフォント。商用利用・収録・再配布は自由とされています (`data/fonts/kouzan-mouhitsu-license.txt`)。変更していません |
 | `data/tuinazookey_postal.tsv` (郵便番号) | 本家TuinazooKeyより。元は日本郵便の郵便番号データ (https://www.post.japanpost.jp/zipcode/download.html) | 日本郵便は郵便番号データの著作権を主張しないとしています |
 | `crates/core/data/romaji_tables.tsv`・`crates/core/data/tuinazik_pack.tsv`・`data/tuinazookey_tips*.txt`・`data/tuinazookey_kaomoji.tsv`・`data/tuinazookey_letters.tsv`・`data/tuinazookey_proofread.tsv`・`data/tuinazookey_variants.tsv`・`crates/tsf/res` (ローマ字の表・こつ・顔文字・英字・校正・異体字の表・アイコンと絵) | 本家TuinazooKey (作者の許可を得て使用) | TuinazooKeyプロジェクトの変更部分としてMIT License。キャラクター・マークは上のとおりMITの対象外 |
 | Rustのクレート`windows`ほか (windows-rs) | Microsoft | MIT (`NOTICE-third-party.txt`) |
-
-
-- 妖怪辞書: 出典の一つは国際日本文化研究センター「怪異・妖怪伝承データベース」。本家TuinazooKeyが同センターから収録の許可を得たもの
-- 民俗学辞書の神名: 出典の一つは國學院大學『古典文化学』事業 神名データベース (読みは『古事記』に基づくもの)。本家TuinazooKeyが同大学から収録の許可を得たもの
+本家のジャンル辞書のうち、民俗学は同梱していません。
 
 ## Releaseに添付するもの (リポジトリには入れない)
 

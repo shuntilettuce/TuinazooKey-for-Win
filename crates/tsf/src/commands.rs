@@ -105,6 +105,7 @@ pub fn run(name: &str) {
         "手書き" => crate::canvas::toggle(),
         "虎の巻" => crate::toranomaki::toggle(),
         "付箋" => crate::notes::toggle(),
+        "書き初め" => crate::service::open_kakizome(),
         "巻物" => crate::maki::toggle(),
         "巻物の位置" => crate::maki::reset_position(),
         "巻物の効果音" => {
@@ -137,7 +138,9 @@ pub fn run(name: &str) {
             }
         }
         // Mac版はazooKey-Desktopを開くが、Windows版はこのリポジトリを開く
-        "GitHub" => crate::ui::open_url("https://github.com/shuntilettuce/TuinazooKey-for-Win"),
+        "GitHub" => {
+            crate::ui::open_url("https://github.com/shuntilettuce/TuinazooKey-for-Win");
+        }
         _ => {}
     }
 }

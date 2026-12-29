@@ -1190,9 +1190,8 @@ fn group_cands_emoji_folder() {
     r.key(Key::Space);
     let cv = r.view().cands.unwrap();
     assert!(cv.grouped);
-    let folder_i = cv.items.iter().position(|c| c.kind == CandKind::Folder).expect("フォルダ項目が無い");
+    let folder_i = cv.items.iter().position(|c| c.kind == CandKind::Folder && c.text.starts_with("顔文字（")).expect("フォルダ項目が無い");
     let folder = &cv.items[folder_i];
-    assert!(folder.text.starts_with("顔文字（"), "{}", folder.text);
     let n = folder.children.len();
     assert!(n >= 2);
     assert!(!cv.items.iter().any(|c| c.kind == CandKind::Normal && matches!(c.note.as_str(), "絵文字" | "顔文字")));
@@ -1548,6 +1547,216 @@ fn genre_word_first_like_official() {
         let items = r.view().cands.unwrap().items;
         assert_eq!(items[0].text, want, "{keys}: {items:?}");
         assert!(items[0].note.starts_with(genre), "{keys}: {:?}", items[0]);
+    }
+}
+
+/// ライブ変換の後にSpaceを押した時の候補の文字。
+fn listed(r: &mut Rig, keys: &str) -> Vec<String> {
+    r.typ(keys);
+    r.key(Key::Space);
+    r.view().cands.unwrap().items.into_iter().map(|c| c.text).collect()
+}
+
+/// 妖怪辞書の語も、読みが一致したら1番目に出る。短い読みで普通の変換を置き換えることはない
+#[test]
+fn yokai_words() {
+    for (keys, want) in [("tukumogami", "付喪神"), ("ipponndatara", "一本だたら"), ("nue", "鵺")] {
+        let mut r = Rig::new();
+        let items = listed(&mut r, keys);
+        assert_eq!(items[0], want, "{keys}: {items:?}");
+        assert!(r.view().cands.unwrap().items[0].note.starts_with("妖怪"));
+    }
+    // ライブ変換には混ぜない。Spaceを押した時は、本家と同じくこちらが先に出る
+    for (keys, word) in [("kara", "何羅"), ("hou", "鵬"), ("tennkenn", "天犬")] {
+        let mut r = Rig::new();
+        r.typ(keys);
+        assert_ne!(r.view().text, word);
+        r.key(Key::Space);
+        assert_eq!(r.view().text, word);
+    }
+    // 日付の読みでは、普通の変換と日付が先
+    let mut r = Rig::new();
+    let items = listed(&mut r, "kyou");
+    assert_eq!(items[0], "今日");
+    assert_eq!(r.view().cands.unwrap().items[1].note, "日付");
+    assert!(items.contains(&"蟜".to_string()));
+}
+
+/// 長い読みや英字で終わる読みでも、ジャンル辞書の語は1回目のスペースで出る (本家2.877の記録)
+#[test]
+fn long_genre_words_come_first() {
+    for (keys, want) in [
+        ("uxeiw", "www"),
+        ("huraddouzzumonnsuta-", "フラッドウッズモンスター"),
+        ("takahasinorokubeenotanukituki", "高橋の六兵衛の狸憑き"),
+        ("mousoukannsyoudaisyourennmei", "妄想感傷代償連盟"),
+        ("bokuranozyuurokubittosennsou", "ぼくらの16bit戦争"),
+        ("sakamotoryuumonnbunnko", "阪本龍門文庫"),
+        ("mari-esupurireonnwarurasu", "マリー・エスプリ・レオン・ワルラス"),
+        ("tatesyakainoninngennkannkei", "タテ社会の人間関係"),
+        ("bunnkaisonnsyoukougunn", "文化依存症候群"),
+        ("kotomatiyokotyou", "ことまち横丁"),
+        ("tekitou", "擲桃"),
+    ] {
+        let mut r = Rig::new();
+        r.typ(keys);
+        r.key(Key::Space);
+        assert_eq!(r.view().text, want, "{keys}");
+        // 旧字体の形 (ことまち橫丁) は、辞書の語のすぐ後ろに出さない
+        r.key(Key::Space);
+        assert!(!r.view().text.contains('橫'), "{keys}");
+    }
+    let mut r = Rig::new();
+    r.cfg.show_genre = false;
+    r.typ("sakamotoryuumonnbunnko");
+    r.key(Key::Space);
+    assert_eq!(r.view().text, "坂本龍門文庫");
+}
+
+/// 郵便番号の住所は1番目で、半角と全角の数字、漢数字と続く (本家2.877で住所の検索をオンにした時の記録)
+#[test]
+fn address_comes_first() {
+    let mut r = Rig::new();
+    r.cfg.show_postal = true;
+    let items = listed(&mut r, "1000001");
+    assert_eq!(items[..5], ["東京都千代田区千代田", "1000001", "１０００００１", "百万一", "壱佰萬壱"], "{items:?}");
+}
+
+/// 数字と、英語の数の読みの候補 (本家2.877)
+#[test]
+fn number_candidates() {
+    let mut r = Rig::new();
+    let items = listed(&mut r, "123");
+    assert_eq!(items[..8], ["百二十三", "壱佰弐拾参", "一二三", "壱弐参", "CXXIII", "ＣＸＸＩＩＩ", "１２３", "123"], "{items:?}");
+    assert_eq!(r.view().cands.unwrap().items[1].note, "数字表記（大字）");
+    r.key(Key::Enter);
+    assert_eq!(r.out, "百二十三");
+    assert!(r.hist.get("123").is_empty());
+
+    let mut r = Rig::new();
+    r.cfg.live = false;
+    r.typ("wann");
+    r.key(Key::Space);
+    let first = r.view().text;
+    assert_ne!(first, "１");
+    r.key(Key::Space);
+    let items: Vec<String> = r.view().cands.unwrap().items.into_iter().map(|c| c.text).collect();
+    assert_eq!(items[..4], ["１", "Ｉ", "一", "壱"], "{items:?}");
+    let at = |s: &str| items.iter().position(|x| x == s).unwrap_or_else(|| panic!("{s}: {items:?}"));
+    assert!(at(&first) < at("Ⅰ") && at("Ⅰ") < at("①") && at("①") < at("one") && at("one") < at("話"), "{items:?}");
+
+    // 設定で切れる
+    let mut r = Rig::new();
+    r.cfg.show_numbers = false;
+    let items = listed(&mut r, "wann");
+    assert!(!items.contains(&"壱".to_string()), "{items:?}");
+}
+
+/// 顔文字・ギリシャ文字は、普通の変換を1画面ほど並べた後に出る (本家2.877)
+#[test]
+fn faces_after_conversions() {
+    for (keys, word, face) in [("neko", "猫", "(=^・^=)"), ("arufa", "アルファ", "α"), ("arigatou", "有難う", "m(_ _)m")] {
+        let mut r = Rig::new();
+        let items = listed(&mut r, keys);
+        let at = |s: &str| items.iter().position(|x| x == s).unwrap_or_else(|| panic!("{s}: {items:?}"));
+        assert!(at(word) < at(face) && at(face) <= 24, "{items:?}");
+        assert_eq!(items.iter().filter(|s| *s == face).count(), 1);
+    }
+}
+
+/// 候補を選んでいる間のTabとShift+Tab (本家2.877)
+#[test]
+fn tab_moves_in_list() {
+    let mut r = Rig::new();
+    r.typ("kannji");
+    r.key(Key::Space);
+    let sel = |r: &Rig| r.view().cands.unwrap().sel;
+    assert_eq!(sel(&r), 0);
+    r.key(Key::Tab);
+    r.key(Key::Tab);
+    assert_eq!(sel(&r), 2);
+    r.key_m(Key::Tab, SHIFT);
+    r.key_m(Key::Tab, SHIFT);
+    let n = r.view().cands.unwrap().items.len();
+    r.key_m(Key::Tab, SHIFT);
+    assert_eq!((sel(&r), r.view().cands.unwrap().items.len()), (0, n));
+    // ライブ変換を切っている時の、変換した形だけを見せている間はスペースと同じ
+    let mut r = Rig::new();
+    r.cfg.live = false;
+    r.typ("kannji");
+    r.key(Key::Space);
+    r.key(Key::Tab);
+    assert_eq!(r.view().cands.unwrap().sel, 0);
+    assert!(r.view().cands.unwrap().items.len() > 5);
+}
+
+/// 新字体を優先する (本家2.877): 旧字体の語は後ろへ回し、3回選ぶか、順位を上げるか、登録したら普通の語と同じに扱う
+#[test]
+fn new_kanji_first() {
+    let at = |items: &[String], s: &str| items.iter().position(|x| x == s).unwrap_or_else(|| panic!("{s}: {items:?}"));
+    let mut r = Rig::new();
+    let items = listed(&mut r, "sawada");
+    assert!(at(&items, "沢田") < at(&items, "澤田"), "{items:?}");
+    let pick = |r: &mut Rig| {
+        r.out.clear();
+        r.typ("sawada");
+        r.key(Key::Space);
+        for _ in 0..200 {
+            if r.view().text == "澤田" {
+                break;
+            }
+            r.key(Key::Space);
+        }
+        r.key(Key::Enter);
+        assert_eq!(r.out, "澤田");
+        r.out.clear();
+    };
+    let first = |r: &mut Rig| {
+        r.typ("sawada");
+        r.key(Key::Space);
+        let t = r.view().text;
+        r.key(Key::Escape);
+        r.key(Key::Escape);
+        r.key(Key::Escape);
+        assert!(r.view().text.is_empty());
+        t
+    };
+    let mut r = Rig::new();
+    for n in 1..=3 {
+        pick(&mut r);
+        assert_eq!(r.hist.count("さわだ", "澤田"), n);
+        let t = first(&mut r);
+        assert_eq!(t == "澤田", n >= 3, "{n}回");
+    }
+    // 切れば、1回で覚える
+    let mut r = Rig::new();
+    r.cfg.new_kanji = false;
+    pick(&mut r);
+    assert_eq!(first(&mut r), "澤田");
+    // 順位を上げた語
+    let mut r = Rig::new();
+    r.hist.set_rank("さわだ", "澤田", 1);
+    assert_eq!(first(&mut r), "澤田");
+}
+
+/// 再変換した文を、F6やCtrl+Jでひらがなにして、そのまま確定できる (本家2.877)
+#[test]
+fn reconvert_then_hiragana() {
+    for f6 in [true, false] {
+        for space in [true, false] {
+            let mut r = reconv_rig(1000);
+            if space {
+                r.key(Key::Space);
+            }
+            if f6 {
+                r.key(Key::F(6));
+            } else {
+                r.key_m(Key::Char('j'), Mods { shift: false, ctrl: true });
+            }
+            assert_eq!(r.view().text, "きょうはいいてんきです");
+            r.key(Key::Enter);
+            assert_eq!(r.out, "きょうはいいてんきです", "f6={f6} space={space}");
+        }
     }
 }
 
@@ -2699,6 +2908,8 @@ fn misheard_words_in_short_text() {
     r.key(Key::Char('2'));
     r.key(Key::Space);
     let picked = r.view().text;
+    // 決めた語が1番目に残る (同じ読みの妖怪辞書の「天犬」を先に出さない)
+    assert_eq!(r.view().cands.unwrap().items[0].text, "点検");
     r.key(Key::Enter);
     assert_eq!(r.out, picked);
     assert!(r.hist.get("てんけん").contains(&picked) && r.hist.get("けいけん").is_empty());
@@ -3079,9 +3290,8 @@ fn dates_come_after_the_first_candidate() {
         r.typ(typed);
         r.key(Key::Space);
         let c = r.view().cands.unwrap();
-        // 「きょう」はジャンル辞書のKYOが1番目で、その上に辞書の見出しが付く
         let at = c.items.iter().position(|c| c.kind == CandKind::Folder).unwrap();
-        assert_eq!((at, c.items[at].text.as_str()), (if typed == "kyou" { 2 } else { 1 }, format!("日付（{}件）", want.len()).as_str()), "{typed}");
+        assert_eq!((at, c.items[at].text.as_str()), (1, format!("日付（{}件）", want.len()).as_str()), "{typed}");
         assert!(c.items[at].children.iter().all(|c| c.note == "日付"));
         // スペースではフォルダに入らず、↓で開く
         r.key(Key::Down);

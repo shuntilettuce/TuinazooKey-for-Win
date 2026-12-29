@@ -368,7 +368,12 @@ const PREDICTIONS: usize = 3;
 /// 予測を出し始める読みの字数 (本家と同じ)
 const PREDICT_FROM: usize = 2;
 
-const ONCE: [&str; 8] = ["計算", "式と答え", "郵便番号", "日付", "時刻", "数字表記", "乱数", MAYBE_NOTE];
+const ONCE: [&str; 7] = ["計算", "式と答え", "郵便番号", "日付", "時刻", "乱数", MAYBE_NOTE];
+
+/// 学習しない候補の注釈か。数字表記は「数字表記（漢数字）」のように種類が続く
+fn once(note: &str) -> bool {
+    ONCE.contains(&note) || note.starts_with("数字表記")
+}
 
 impl Composer {
     /// 変換の左の文脈 (確定済みの文と、選び終えた文節)。
@@ -754,7 +759,7 @@ impl Composer {
             return;
         }
         for (r, s) in self.fixed.iter().filter_map(|f| f.learn.as_ref()) {
-            svc.hist.record(r, s);
+            remember(svc, r, s);
         }
     }
 
@@ -852,9 +857,11 @@ impl Composer {
         let after: String = units[t..].iter().map(|u| u.ch).collect::<String>() + svc.right;
         let typed = typed_of(&units[..t]);
         let undone = matches!(self.reconv, Some(ReconvEdit::Undone(_)));
+        // 声で入れた短い文は、聞き取った語を1番目に置く (ジャンル辞書の同じ読みの語などを先に出さない)
+        let heard = self.spoken.is_some() && (clauses.len() == 1 || t <= list::WHOLE_LEN || svc.data.genre.contains_key(&units[..t].iter().map(|u| u.ch).collect::<String>()));
         let mut items = with_ctx(svc, &left, &after, |s| {
             s.typed = typed;
-            list::build(s, &units[..t], &clauses, edited, undone && aligned && self.fixed.is_empty())
+            list::build(s, &units[..t], &clauses, edited, heard || (undone && aligned && self.fixed.is_empty()))
         });
         if self.reconv.is_some() && !undone && svc.cfg.paraphrase {
             items.push(Cand::special(REWRITE, CandKind::Rewrite));
@@ -1109,7 +1116,7 @@ impl Composer {
         let units = self.units();
         if svc.cfg.learn {
             if let Some((r, s)) = learnable(&conv, &units[..conv.used.min(units.len())], svc) {
-                svc.hist.record(&r, &s);
+                remember(svc, &r, &s);
             }
         }
         let out = format!("{}{}{}", self.fixed_text(), conv.text, conv.rest_text());
@@ -1527,6 +1534,12 @@ impl Composer {
         let conv = self.conv.as_mut().unwrap();
         let kind = conv.selected_kind();
         let last = conv.list.items.len().saturating_sub(1);
+        // 候補を選んでいる間は、Tabで次、Shift+Tabで前の候補へ (本家2.877)。一番上では動かない
+        let o = match o {
+            Op::Tab(false) => Op::Next,
+            Op::Tab(true) if conv.list.items[..conv.list.sel.min(last + 1)].iter().any(selectable) => Op::Prev,
+            o => o,
+        };
         match o {
             Op::Char(c @ '1'..='9', _) => {
                 let k = c as usize - '1' as usize;
@@ -1767,10 +1780,18 @@ impl Composer {
     }
 }
 
+/// 選んだ組を覚える。旧字体・異体字を含む語は、選んだ回数も数える (「新字体を優先する」の例外になる)
+fn remember(svc: &mut Services, reading: &str, surface: &str) {
+    svc.hist.record(reading, surface);
+    if svc.data.has_variant(surface) {
+        svc.hist.add_count(reading, surface);
+    }
+}
+
 /// 学習する組 (読み, 表記)。はじめから見えていた形のまま決めた時は、前に学習した語だけを覚え直す。
 fn learnable(conv: &Conv, units: &[Uc], svc: &mut Services) -> Option<(String, String)> {
     // 聞き違えた読みと正しい語の組は覚えない (かなの変換が崩れる)
-    if conv.predict || ONCE.contains(&conv.note.as_str()) || conv.text.is_empty() || !conv.said.is_empty() {
+    if conv.predict || once(&conv.note) || conv.text.is_empty() || !conv.said.is_empty() {
         return None;
     }
     // 一覧の上に出した形で学習するのは、語を丸ごとカタカナにした時だけ
