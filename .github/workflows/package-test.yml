@@ -26,8 +26,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download v0.2.6-win -R ${{ github.repository }} --pattern 'tuinazookey-v0.2.6-win64.zip' --dir rel
-          Expand-Archive rel\tuinazookey-v0.2.6-win64.zip rel\x
+          gh release download v0.2.7-win -R ${{ github.repository }} --pattern 'tuinazookey-v0.2.7-win64.zip' --dir rel
+          Expand-Archive rel\tuinazookey-v0.2.7-win64.zip rel\x
           Copy-Item rel\x\assets . -Recurse
       - run: rustup target add i686-pc-windows-msvc aarch64-pc-windows-msvc
       - run: cargo build --release -p xtask
@@ -60,6 +60,10 @@ jobs:
           path: rel
       - shell: pwsh
         run: .\tests\package.ps1 -Package "$pwd\rel\package" -Xtask "$pwd\rel\xtask\xtask.exe" -Out "$pwd\rel\out" -Parallel 2
+      - name: 更新のお知らせ
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: .\tests\update-notice.ps1 -Bin "$pwd\rel\package"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -75,10 +79,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { by: setup, from: 0.2.6 }
-          - { by: updater, from: 0.2.6 }
-          # 0.2.4の更新プログラムは、Windowsの登録が指す古い版を直さない。0.2.5と0.2.6を飛ばす人の形
+          - { by: setup, from: 0.2.7 }
+          - { by: updater, from: 0.2.7 }
+          # 0.2.4の更新プログラムは、Windowsの登録が指す古い版を直さない。間の版を飛ばす人の形
           - { by: updater, from: 0.2.4 }
+          - { by: updater, from: 0.2.2 }
     runs-on: windows-2022
     timeout-minutes: 20
     steps:

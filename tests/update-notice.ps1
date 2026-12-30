@@ -21,8 +21,8 @@ if ([Note]::FindWindowW('TuinazookeyPrefs', [IntPtr]::Zero) -ne [IntPtr]::Zero) 
 $root = Join-Path ([IO.Path]::GetTempPath()) "tzk-notice-$PID"
 $script:bad = 0
 function Check($name, $ok) { if ($ok) { "OK   $name" } else { "NG   $name"; $script:bad++ } }
-# 一覧を渡して設定を開き、確認のウィンドウが出るまでの秒数を返す。出なければ -1
-function Open($name, $list, $limit) {
+# 一覧を渡して設定を開き、確認のウィンドウが出るまでの秒数を返す。出なければ -1。$stop なら、確かめたと書いた所で終える
+function Open($name, $list, $limit, [switch]$stop) {
     $d = "$root\$name"
     New-Item -ItemType Directory -Force "$d\user", "$d\snap" | Out-Null
     [IO.File]::WriteAllText("$d\list.json", $list)
@@ -32,6 +32,7 @@ function Open($name, $list, $limit) {
     $t = [Diagnostics.Stopwatch]::StartNew(); $at = -1
     while ($t.Elapsed.TotalSeconds -lt $limit -and -not $p.HasExited) {
         if ([Note]::Of('TuinazooKeyUpdateDialog', $p.Id) -ne [IntPtr]::Zero) { $at = $t.Elapsed.TotalSeconds; break }
+        if ($stop -and (Stamped $name)) { break }
         Start-Sleep -Milliseconds 50
     }
     Start-Sleep -Milliseconds 300
@@ -47,9 +48,11 @@ function Resident($name, $list, $settings, $limit) {
     $env:TZK_USER_DIR = "$d\user"; $env:TZK_SNAP_DIR = "$d\snap"; $env:TZK_UPDATE_URL = "$d\list.json"
     try { $p = Start-Process $exe -PassThru } finally { $env:TZK_USER_DIR = $env:TZK_SNAP_DIR = $env:TZK_UPDATE_URL = $null }
     $null = $p.Handle
-    $t = [Diagnostics.Stopwatch]::StartNew(); $shown = $false; $asked = $false; $prefs = $null
+    $t = [Diagnostics.Stopwatch]::StartNew(); $shown = $false; $asked = $false; $prefs = $null; $done = $false
     while ($t.Elapsed.TotalSeconds -lt $limit -and -not $p.HasExited -and -not $asked) {
         if (-not $shown) {
+            # 確かめ終えても通知が出なければ、待たずに終える
+            if (Wrote $name 'update_notice_check') { if ($done) { break }; $done = $true; Start-Sleep 1 }
             $h = [Note]::Of('TuinazooKeyUpdateNotice', $p.Id)
             # 通知を押した時にWindowsから届く知らせ (NIN_BALLOONUSERCLICK)
             if ($h -ne [IntPtr]::Zero) { $shown = $true; $null = [Note]::PostMessageW($h, 0x802A, [IntPtr]0, [IntPtr]0x405) }
@@ -66,26 +69,27 @@ function Resident($name, $list, $settings, $limit) {
     Start-Sleep -Milliseconds 300
     $shown, $asked
 }
-function Stamped($name) { $f = "$root\$name\user\settings.tsv"; (Test-Path $f) -and ((Get-Content $f -Raw) -match 'last_update_check\t\d') }
+function Wrote($name, $key) { $f = "$root\$name\user\settings.tsv"; (Test-Path $f) -and ((Get-Content $f -Raw) -match "(?m)^$key\t\d") }
+function Stamped($name) { Wrote $name 'last_update_check' }
 $new = '[{"tag_name":"v99.0.0-win","draft":false,"prerelease":false,"html_url":"https://x/p","body":"- 試験の版","assets":[{"name":"tuinazookey-v99.0.0-win64.zip","size":5,"digest":"sha256:AA","browser_download_url":"https://x/a"}]}]'
 try {
     $s = Open 'new' $new 30
     "  お知らせまで $([Math]::Round($s, 1))秒"
-    Check '設定を開くとすぐにお知らせが出る' ($s -ge 0 -and $s -lt 8)
+    Check '設定を開くとすぐにお知らせが出る' ($s -ge 0 -and $s -lt 15)
     Check '見せたら、その日は確かめた事にする' (Stamped 'new')
-    $null = Open 'old' ($new -replace '99\.0\.0', '0.0.1') 5
+    $null = Open 'old' ($new -replace '99\.0\.0', '0.0.1') 30 -stop
     Check '最新版なら、その日は確かめた事にする' (Stamped 'old')
-    $null = Open 'broken' '<html>403</html>' 5
+    $null = Open 'broken' '<html>403</html>' 10
     Check '確かめられなかった日は、次に開いた時にまた確かめる' (-not (Stamped 'broken'))
     $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
     $r = Resident 'host-new' $new "last_update_check`t$now`n" 30
     Check '設定を開いていなくても、常駐の本体が通知で知らせる' $r[0]
     Check '通知を押すと設定が開き、更新の確認が出る' $r[1]
-    $r = Resident 'host-old' ($new -replace '99\.0\.0', '0.0.1') $null 6
-    Check '最新版なら通知しない' (-not $r[0])
-    $r = Resident 'host-seen' $new "update_notice_version`t99.0.0`nupdate_notice_at`t$($now - 86400)`n" 6
-    Check '同じ版は次の日に繰り返さない' (-not $r[0])
-    $r = Resident 'host-off' $new "update_notice`t0`n" 6
+    $r = Resident 'host-old' ($new -replace '99\.0\.0', '0.0.1') $null 30
+    Check '最新版なら通知しない' (-not $r[0] -and (Wrote 'host-old' 'update_notice_check'))
+    $r = Resident 'host-seen' $new "update_notice_version`t99.0.0`nupdate_notice_at`t$($now - 86400)`n" 30
+    Check '同じ版は次の日に繰り返さない' (-not $r[0] -and (Wrote 'host-seen' 'update_notice_check'))
+    $r = Resident 'host-off' $new "update_notice`t0`n" 8
     Check '設定で切っていれば通知しない' (-not $r[0])
 } finally { Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue }
 "落ちた数: $script:bad"

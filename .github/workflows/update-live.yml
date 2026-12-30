@@ -4,17 +4,18 @@ name: 公開した版への更新の試験
 
 on:
   workflow_dispatch:
+    inputs:
+      matrix:
+        description: 更新の道 (dialog・updater) と前の版
+        default: '[{"by":"dialog","from":"0.2.7"},{"by":"updater","from":"0.2.7"},{"by":"dialog","from":"0.2.4"},{"by":"dialog","from":"0.2.2"}]'
 
 jobs:
   update:
-    name: ${{ matrix.from }}から更新する
+    name: ${{ matrix.from }}から更新する (${{ matrix.by }})
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { by: dialog, from: 0.2.6 }
-          - { by: updater, from: 0.2.6 }
-          - { by: dialog, from: 0.2.4 }
+        include: ${{ fromJSON(inputs.matrix) }}
     runs-on: windows-2022
     timeout-minutes: 20
     steps:
