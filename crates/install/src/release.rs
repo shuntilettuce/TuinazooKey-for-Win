@@ -49,10 +49,33 @@ fn list_url() -> String {
     std::env::var("TZK_UPDATE_URL").unwrap_or_else(|_| API.to_string())
 }
 
-/// 最新の版を調べる。
+/// 最新の版を調べる。一覧が取れない時は、最新のリリースに添えた更新の表から調べる。
+/// 一覧 (api.github.com) は1つの回線から1時間に60回までで、会社や学校では先に使い切られていることがある。
 pub fn fetch_latest() -> Result<Release, String> {
-    let body = net::get_text(&list_url())?;
-    latest(&body).ok_or_else(|| "Windows版のリリースが見つかりませんでした".to_string())
+    let list = net::get_text(&list_url()).and_then(|b| latest(&b).ok_or_else(|| "Windows版のリリースが見つかりませんでした".to_string()));
+    match list {
+        Err(e) if std::env::var_os("TZK_UPDATE_URL").is_none() => from_table(&crate::apply::manifest_url()).map_err(|_| e),
+        r => r,
+    }
+}
+
+/// 更新の表 (latest.tsv) から、最新の版を組み立てる。
+fn from_table(url: &str) -> Result<Release, String> {
+    let body = net::get_bytes(url)?;
+    let m = crate::manifest::Manifest::parse(&String::from_utf8_lossy(&body))?;
+    let zip_name = m.zip.clone().ok_or("更新の表に配布のzipがない")?;
+    Ok(Release {
+        zip_url: m.zip_url(),
+        zip_name,
+        size: m.zip_size,
+        sha256: m.zip_sha,
+        table_url: url.to_string(),
+        table_sha: hash::sha256_bytes(&body),
+        page_url: m.page,
+        changes: m.notes.into_iter().take(8).collect(),
+        version: m.version,
+        plan: None,
+    })
 }
 
 /// Releaseの一覧 (JSON) から、配布のzipがある最新の版。下書きと試用版は見ない。
@@ -256,6 +279,20 @@ mod tests {
     }
 
     #[test]
+    fn latest_from_the_table() {
+        let f = std::env::temp_dir().join(format!("tzk-table-{}.tsv", std::process::id()));
+        let sha = "a".repeat(64);
+        let body = format!("version\t0.3.0\nbase\thttps://x/v0.3.0-win\npage\thttps://x/p\nzip\ttuinazookey-v0.3.0-win64.zip\nzipsize\t100\nzipsha\t{sha}\nnote\t記号の候補\nfile\tLICENSE\t1\t{sha}\n");
+        std::fs::write(&f, &body).unwrap();
+        let r = from_table(&f.display().to_string());
+        std::fs::remove_file(&f).unwrap();
+        let r = r.unwrap();
+        assert_eq!((r.version.as_str(), r.zip_url.as_str(), r.size), ("0.3.0", "https://x/v0.3.0-win/tuinazookey-v0.3.0-win64.zip", 100));
+        assert_eq!((r.sha256, r.table_sha), (sha, hash::sha256_bytes(body.as_bytes())));
+        assert_eq!(r.changes, vec!["記号の候補"]);
+    }
+
+    #[test]
     fn hidden_change_block() {
         let md = "本文\n<!-- 更新の確認\n- 設定を独立した窓に\n・自動更新\n-->\n- ページだけの行";
         assert_eq!(change_lines(md), vec!["設定を独立した窓に", "自動更新"]);
@@ -264,6 +301,15 @@ mod tests {
 
 #[cfg(test)]
 mod live {
+    /// 一覧からでも表からでも、同じ物を指すか
+    #[test]
+    #[ignore]
+    fn table_says_the_same() {
+        let (a, b) = (super::fetch_latest().unwrap(), super::from_table(&crate::apply::manifest_url()).unwrap());
+        assert_eq!((&a.version, &a.zip_url, a.size, &a.sha256, &a.table_sha), (&b.version, &b.zip_url, b.size, &b.sha256, &b.table_sha));
+        eprintln!("{} {:?}", b.version, b.changes);
+    }
+
     #[test]
     #[ignore]
     fn fetch_from_github() {

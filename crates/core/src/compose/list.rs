@@ -326,6 +326,16 @@ fn raw(svc: &mut Services, units: &[Uc], reading: &str, clauses: &[Clause], edit
             at += 1;
         }
     }
+    // 記号のほかの形 (「」→【】、そうか・・・→そうか…) も、1番目の候補のすぐ後ろ
+    let mut other = crate::symbols::whole(reading);
+    if whole && other.is_empty() {
+        other = crate::symbols::tail(&top);
+    }
+    for s in other.into_iter().filter(|s| cfg.show_emoji || !crate::symbols::is_emoji(s)) {
+        if raise(&mut v, at, Cand::plain(s).used(n)) {
+            at += 1;
+        }
+    }
     // 先頭の文節の候補は、いま見えている物を1番目に、ほかは長い順
     if !whole {
         firsts.sort_by_key(|c| std::cmp::Reverse(c.used));
@@ -487,8 +497,13 @@ fn raw(svc: &mut Services, units: &[Uc], reading: &str, clauses: &[Clause], edit
             }
         }
     }
-    for (s, note) in [(text::to_katakana(reading), "カタカナ"), (text::to_hiragana(reading), "ひらがな")] {
-        push(&mut v, Cand::with(s, note).used(n));
+    let (kata, hira) = (text::to_katakana(reading), text::to_hiragana(reading));
+    if kata == hira {
+        // かなの無い読み (「」や・・・) に、かなの種類の注釈は付けない
+        push(&mut v, Cand::plain(kata).used(n));
+    } else {
+        push(&mut v, Cand::with(kata, "カタカナ").used(n));
+        push(&mut v, Cand::with(hira, "ひらがな").used(n));
     }
     // 英語・シソーラスの候補 (設定でオンの時)
     if cfg.show_english {

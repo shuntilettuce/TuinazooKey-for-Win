@@ -65,6 +65,7 @@ for ($i = 0; $i -lt 1500 -and -not $done; $i++) {
     if ($By -eq 'dialog' -and -not $pressed) {
         $h = [Win]::FindWindowW('TuinazooKeyUpdateDialog', [IntPtr]::Zero)
         if ($h -ne [IntPtr]::Zero) {
+            $wait = ((Get-Date) - $t).TotalSeconds
             Start-Sleep 1
             Shot 'dialog'
             $null = [Win]::PostMessageW($h, 0x100, [IntPtr]13, [IntPtr]0)
@@ -82,7 +83,12 @@ $env:TZK_UPDATE_URL = $null
 if (-not $done) { Shot 'timeout' }
 Say "  更新: $([int]((Get-Date) - $t).TotalSeconds)秒 / 出た画面: $($titles -join ' → ')"
 foreach ($k in $got.Keys) { Say "  落とした物: $k $([Math]::Round($got[$k] / 1MB, 1))MB" }
-if ($By -eq 'dialog') { Check '設定を開くと更新の確認が出る' $pressed }
+if ($By -eq 'dialog') {
+    Check '設定を開くと更新の確認が出る' $pressed
+    Say "  確認が出るまで: $([int]$wait)秒"
+    # 0.2.7までは20秒おきの見回りまで出ず、その前に設定を閉じると出なかった
+    if ([version]$from -ge [version]'0.2.8') { Check '確認がすぐに出る' ($pressed -and $wait -lt 15) }
+}
 Check '更新が終わる' $done
 if ([version]$from -ge [version]'0.2.5') { Check '変わったファイルだけを落とす' ($got.Count -eq 1 -and "$($got.Keys)" -match 'part') }
 Check '64bitの登録が今の版' ((Reg '') -eq "$app\$to\tuinazookey.dll")

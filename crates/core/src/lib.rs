@@ -16,6 +16,7 @@ pub mod preset;
 pub mod proofread;
 pub mod romaji;
 pub mod store;
+pub mod symbols;
 pub mod template;
 pub mod text;
 pub mod typo_alts;

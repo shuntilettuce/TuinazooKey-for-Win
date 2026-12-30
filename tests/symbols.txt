@@ -1,0 +1,28 @@
+# 記号を打って変換すると、ほかの形が並ぶ
+wait 800
+type []
+key SPACE
+key SPACE
+show
+key ENTER
+expect 【】
+clear
+type ///
+key SPACE
+key SPACE
+key ENTER
+expect …
+clear
+# 文の最後の点
+type souka///
+key SPACE
+key SPACE
+key ENTER
+expect そうか…
+clear
+# 選んだ記号は、次は1回目のスペースで出る。打っている間はそのまま
+type ///
+expect ・・・
+key SPACE
+key ENTER
+expect …

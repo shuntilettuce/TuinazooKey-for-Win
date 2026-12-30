@@ -49,7 +49,7 @@ fn pipe_head() -> String {
 
 /// 本体がこの版のほかに答える、前の版。版を上げる時は、上げる前の版を足す (形が違えばwire.rsのSPOKENにも残す)。
 /// 0.2.1までは形が違うので、前の版の本体を使い続ける。
-pub const OLD_VERSIONS: [&str; 5] = ["0.2.2", "0.2.3", "0.2.4", "0.2.5", "0.2.6"];
+pub const OLD_VERSIONS: [&str; 6] = ["0.2.2", "0.2.3", "0.2.4", "0.2.5", "0.2.6", "0.2.7"];
 
 pub fn pipe_name() -> String {
     pipe_name_of(env!("CARGO_PKG_VERSION"))
@@ -270,7 +270,8 @@ pub fn spawn_prefs() -> bool {
     }
     // 更新の後も、開いたままのアプリは前の版のDLLを持ち続ける。DLLの隣の本体で開くと前の版の設定が出るので、
     // 登録されている (いま入っている) 版のDLLの隣の本体で開く
-    let dir = installed_dll_dir().unwrap_or_else(crate::shared::dll_dir);
+    // (試験では、入っている版を起こさない)
+    let dir = installed_dll_dir().filter(|_| !crate::ui::test_mode()).unwrap_or_else(crate::shared::dll_dir);
     spawn_exe_in(&dir, " --prefs")
 }
 

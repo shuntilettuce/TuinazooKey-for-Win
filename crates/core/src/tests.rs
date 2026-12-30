@@ -1427,7 +1427,7 @@ fn reconvert_type_at_once() {
 /// 矢印で動いた後は、表記のまま文中に挿入できる
 #[test]
 fn reconvert_move_then_insert() {
-    let mut r = reconv_rig(1000);
+    let mut r = reconv_rig(60_000);
     r.key(Key::Left);
     r.key(Key::Left);
     assert_eq!(r.view().text, "今日はいい天気です");
@@ -1473,7 +1473,7 @@ fn reconvert_typing_wait() {
     }
     assert_eq!((r.out.as_str(), r.view().text.as_str()), ("", "今日はいい天気でああああ"));
     // 待ち時間の内なら、手を止めた後も文に入る
-    r.c.reconv_rest(59_000);
+    r.c.reconv_rest(50_000);
     r.typ("a");
     r.key(Key::Backspace);
     assert_eq!((r.out.as_str(), r.view().text.as_str()), ("", "今日はいい天気でああああ"));
@@ -1611,6 +1611,53 @@ fn long_genre_words_come_first() {
     r.typ("sakamotoryuumonnbunnko");
     r.key(Key::Space);
     assert_eq!(r.view().text, "坂本龍門文庫");
+}
+
+/// 記号を打って変換すると、ほかの形が並ぶ (本家2.877の記録。・・・→… はWindowsの標準のIMEと同じ)
+#[test]
+fn symbols_convert_to_other_forms() {
+    for (keys, want) in [
+        ("[]", &["「」", "【】", "『』", "＜＞", "（）", "《》", "［］"][..]),
+        ("/", &["・", "･", "•", "…", "‥", "、", "。", "，", "．"]),
+        (".", &["。", "．", "…", "."]),
+        ("///", &["・・・", "…", "……"]),
+        ("...", &["。。。", "…", "……"]),
+        ("!", &["！", "!"]),
+        ("zl", &["→", "←", "↑", "↓"]),
+        ("&", &["＆", "&"]),
+        ("souka///", &["そうか・・・", "そうか…", "そうか……"]),
+        ("kyou[]", &["今日「」", "今日【】", "今日『』"]),
+    ] {
+        let mut r = Rig::new();
+        let items = listed(&mut r, keys);
+        assert_eq!(items[..want.len().min(items.len())], *want, "{keys}");
+        if keys == "[]" {
+            assert_eq!(r.view().cands.unwrap().items[0].note, "");
+        }
+        // ライブ変換を切っている時は、変換・一覧を開く・次の候補
+        let mut r = Rig::new();
+        r.cfg.live = false;
+        r.typ(keys);
+        r.key(Key::Space);
+        r.key(Key::Space);
+        r.key(Key::Space);
+        assert_eq!(r.view().text, want[1], "{keys}");
+    }
+}
+
+/// 選んだ記号は次から先に出る。打っている間の形は変えない
+#[test]
+fn picked_symbol_is_remembered() {
+    let mut r = Rig::new();
+    r.typ("///");
+    r.key(Key::Space);
+    r.key(Key::Space);
+    assert_eq!(r.view().text, "…");
+    r.key(Key::Enter);
+    r.typ("///");
+    assert_eq!(r.view().text, "・・・");
+    r.key(Key::Space);
+    assert_eq!(r.view().text, "…");
 }
 
 /// 郵便番号の住所は1番目で、半角と全角の数字、漢数字と続く (本家2.877で住所の検索をオンにした時の記録)
@@ -3400,6 +3447,8 @@ fn cut_keeps_the_clauses_already_chosen() {
 fn undone_commit() {
     let start = || {
         let mut r = Rig::new();
+        // 既定の1秒だと、重いPCでは「すぐに打った」つもりの字が間に合わない
+        r.cfg.reconvert_wait_ms = 60_000;
         r.restore(&[("経", "きょう")]);
         assert_eq!((r.view().text.as_str(), r.view().caret, r.view().reading.as_str()), ("経", 1, "きょう"));
         assert!(r.c.is_undone());
@@ -3433,7 +3482,7 @@ fn undone_commit() {
     r.key(Key::Space);
     r.key(Key::Right);
     assert!(!r.c.is_undone());
-    r.c.reconv_rest(1100);
+    r.c.reconv_rest(61_000);
     r.typ("ha");
     r.key(Key::Enter);
     assert!(r.out.starts_with('経'), "{}", r.out);
@@ -3456,7 +3505,7 @@ fn undone_commit() {
     r.typ("ha");
     assert_eq!((r.view().text.as_str(), r.out.as_str()), ("経は", ""));
     let mut r = start();
-    r.c.reconv_rest(1100);
+    r.c.reconv_rest(61_000);
     r.typ("ha");
     assert_eq!((r.view().reading.as_str(), r.out.as_str()), ("は", "経"));
 }

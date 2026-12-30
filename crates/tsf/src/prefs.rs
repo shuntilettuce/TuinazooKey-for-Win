@@ -389,6 +389,8 @@ const TABS: &[Tab] = &[
                     r("TuinazooKey Version", Ctl::Info { id: I_VERSION }),
                     r("最終確認", Ctl::Info { id: I_UPDATE }),
                     r("", Ctl::Buttons { labels: &[("更新を確認", A_UPDATE)] }),
+                    t("新しい版が出たら、Windowsの通知で知らせる", "update_notice", true),
+                    note("1日1回、GitHubで新しい版を確かめます。通知を押すと設定が開き、変更点を見てから更新できます。全画面のゲームなどの間は出しません。"),
                 ],
             },
         ],

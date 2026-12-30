@@ -928,14 +928,29 @@ pub fn copy_text(s: &str) {
 /// Windowsの通知 (通知領域の吹き出し) を出す。Mac版の「Macの通知にも出す」に当たる。
 pub fn balloon(title: &str, text: &str) {
     use windows::Win32::UI::Shell::*;
-    let mut nid = NOTIFYICONDATAW { cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32, uID: 0x7a6b, uFlags: NIF_INFO | NIF_ICON | NIF_TIP, ..Default::default() };
     let Some(hwnd) = create_float(w!("TuinazookeyNotify")).or_else(|| {
         register(w!("TuinazookeyNotify"), None, false);
         create_float(w!("TuinazookeyNotify"))
     }) else {
         return;
     };
-    nid.hWnd = hwnd;
+    unsafe {
+        let _ = Shell_NotifyIconW(NIM_ADD, &notice_data(hwnd, title, text));
+        // 少し後に消す (通知センターには残る)
+        let h = hwnd.0 as isize;
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(8));
+            notice_remove(HWND(h as *mut core::ffi::c_void));
+        });
+    }
+}
+
+const NOTICE_ID: u32 = 0x7a6b;
+
+/// Windowsの通知の中身。
+pub fn notice_data(hwnd: HWND, title: &str, text: &str) -> windows::Win32::UI::Shell::NOTIFYICONDATAW {
+    use windows::Win32::UI::Shell::*;
+    let mut nid = NOTIFYICONDATAW { cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32, uID: NOTICE_ID, hWnd: hwnd, uFlags: NIF_INFO | NIF_ICON | NIF_TIP, ..Default::default() };
     nid.hIcon = crate::langbar::icon(true);
     // 32bit版では詰めた構造体なので、いったん手元に写して書く
     fn fill<const N: usize>(src: &str) -> [u16; N] {
@@ -948,16 +963,22 @@ pub fn balloon(title: &str, text: &str) {
     nid.szInfoTitle = fill(title);
     nid.szInfo = fill(text);
     nid.szTip = fill("TuinazooKey");
+    nid
+}
+
+pub fn notice_remove(hwnd: HWND) {
+    use windows::Win32::UI::Shell::*;
+    let nid = NOTIFYICONDATAW { cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32, uID: NOTICE_ID, hWnd: hwnd, ..Default::default() };
     unsafe {
-        let _ = Shell_NotifyIconW(NIM_ADD, &nid);
-        // 少し後に消す (通知センターには残る)
-        let h = hwnd.0 as isize;
-        std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_secs(8));
-            let nid = NOTIFYICONDATAW { cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32, uID: 0x7a6b, hWnd: HWND(h as *mut core::ffi::c_void), ..Default::default() };
-            let _ = Shell_NotifyIconW(NIM_DELETE, &nid);
-        });
+        let _ = Shell_NotifyIconW(NIM_DELETE, &nid);
     }
+}
+
+/// いま通知を出してよいか。全画面のゲームや発表の最中と、画面を離れている間は出さない。
+pub fn can_notify() -> bool {
+    use windows::Win32::UI::Shell::*;
+    let no = [QUNS_NOT_PRESENT, QUNS_BUSY, QUNS_RUNNING_D3D_FULL_SCREEN, QUNS_PRESENTATION_MODE];
+    test_mode() || unsafe { SHQueryUserNotificationState() }.map_or(true, |s| !no.contains(&s))
 }
 
 /// いまキーを受けている欄がパスワードの欄か (EDITのES_PASSWORD)。

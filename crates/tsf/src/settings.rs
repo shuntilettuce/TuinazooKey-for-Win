@@ -99,15 +99,27 @@ fn save(m: &HashMap<String, String>) {
         .iter()
         .map(|k| format!("{}\t{}\n", k, m.get(*k).cloned().unwrap_or_default()))
         .collect();
-    let _ = std::fs::write(path_for("settings.tsv"), body);
+    // 書いている途中の (空の) ファイルをほかのアプリに読ませないよう、別の名前で書いてから置き換える
+    let to = path_for("settings.tsv");
+    let tmp = to.with_extension(format!("{}.tmp", std::process::id()));
+    if std::fs::write(&tmp, &body).is_ok() && std::fs::rename(&tmp, &to).is_ok() {
+        return;
+    }
+    let _ = std::fs::remove_file(&tmp);
+    let _ = std::fs::write(&to, body);
+}
+
+/// ファイルにいま書いてある設定。読めない時・空の時はNone。
+fn on_disk() -> Option<HashMap<String, String>> {
+    let m = parse_body(&std::fs::read_to_string(path_for("settings.tsv")).ok()?);
+    (!m.is_empty()).then_some(m)
 }
 
 pub fn set(key: &str, value: &str) {
     let mut guard = cache().lock().unwrap_or_else(|e| e.into_inner());
-    let mut m = guard.take().unwrap_or_else(|| {
-        let body = std::fs::read_to_string(path_for("settings.tsv")).unwrap_or_default();
-        parse_body(&body)
-    });
+    // 覚えている分は古いことがある。それを丸ごと書くと、ほかのアプリで変えた設定が元に戻る
+    let was = guard.take();
+    let mut m = on_disk().or(was).unwrap_or_default();
     m.insert(key.to_string(), value.to_string());
     save(&m);
     *guard = Some(m);
@@ -160,3 +172,22 @@ pub fn refresh_now() {
     refresh_if_changed();
 }
 
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn set_keeps_what_others_wrote() {
+        let d = std::env::temp_dir().join(format!("tzk-settings-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::env::set_var("TZK_USER_DIR", &d);
+        super::set("a", "1");
+        // ほかのアプリが書く。このプロセスはまだ古い分を覚えている
+        std::fs::write(d.join("settings.tsv"), "a\t2\nb\t3\n").unwrap();
+        super::set("c", "4");
+        let body = std::fs::read_to_string(d.join("settings.tsv")).unwrap();
+        let left = std::fs::read_dir(&d).unwrap().count();
+        std::fs::remove_dir_all(&d).unwrap();
+        assert_eq!(body, "a\t2\nb\t3\nc\t4\n");
+        assert_eq!(left, 1, "書きかけのファイルが残っている");
+    }
+}
