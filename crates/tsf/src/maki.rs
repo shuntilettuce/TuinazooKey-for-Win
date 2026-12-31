@@ -94,7 +94,7 @@ pub const BTN_INK: u32 = 0x3d342b;
 
 /// (ボタンの字, すること, 左, 右, 段)。位置は左の軸の左端から。
 /// Windows版は省略せずに名前を出し、字の幅に合わせてボタンを広げる (旧: 「絵⋯」「手⋯」「TEX...」「⋯」)。
-const BUTTONS: [(&str, &str, f32, f32, usize); 13] = [
+const BUTTONS: [(&str, &str, f32, f32, usize); 14] = [
     ("設定を開く", "設定", 713.0, 779.0, 0),
     ("単語登録", "単語の登録", 797.0, 852.0, 0),
     ("文字数", "文字数", 870.0, 915.0, 0),
@@ -108,7 +108,22 @@ const BUTTONS: [(&str, &str, f32, f32, usize); 13] = [
     ("TEXT加工", "TEXT加工", 809.0, 869.0, 2),
     ("付箋に送る", "付箋に送る", 873.0, 937.0, 2),
     ("とらのまき", "虎の巻", 941.0, 1005.0, 2),
+    // Windows版だけの道具。履歴を残している時だけ出す (位置はTOP_ROW)
+    ("コピー履歴", crate::clipwin::NAME, 0.0, 0.0, 0),
 ];
+const CLIP_BTN: usize = 13;
+/// 「コピー履歴」を出す時の、上の段の並び。出さない時は本家と同じ位置のまま
+const TOP_ROW: [(usize, f32, f32); 5] = [(0, 713.0, 774.0), (1, 778.0, 828.0), (2, 832.0, 873.0), (CLIP_BTN, 877.0, 940.0), (3, 944.0, 1005.0)];
+
+/// ボタンの左右。出さないボタンはNone。
+fn button_span(i: usize) -> Option<(f32, f32)> {
+    if crate::clips::on() {
+        if let Some((_, l, r)) = TOP_ROW.iter().find(|b| b.0 == i) {
+            return Some((*l, *r));
+        }
+    }
+    (i != CLIP_BTN).then_some((BUTTONS[i].2, BUTTONS[i].3))
+}
 const BTN_TOP: f32 = 23.0;
 const BTN_PITCH: f32 = 26.0;
 const BTN_H: f32 = 21.0;
@@ -681,9 +696,10 @@ fn paint(st: &Maki, pen: &Pen, w: f32, h: f32, hits: &mut Hits<Hit>) {
         }
     }
     // 道具のボタン: 白い角丸、下に1の影
-    for (i, (label, _, l, r, row)) in BUTTONS.iter().enumerate() {
+    for (i, (label, _, _, _, row)) in BUTTONS.iter().enumerate() {
+        let Some((l, r)) = button_span(i) else { continue };
         let t = BTN_TOP + BTN_PITCH * *row as f32;
-        let br = rect(*l + 1.0, t, *r - 1.0, t + BTN_H);
+        let br = rect(l + 1.0, t, r - 1.0, t + BTN_H);
         let hov = st.hover == Some(Hit::Button(i));
         pen.fill(rect(br.left - 0.5, br.top - 0.5, br.right + 0.5, br.bottom + 1.5), 6.0, rgba(0x5e5124, 0.22));
         pen.fill(br, 5.5, rgba(if hov { 0xf4f4f2 } else { 0xffffff }, 1.0));

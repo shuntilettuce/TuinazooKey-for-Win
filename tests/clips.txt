@@ -112,6 +112,21 @@ wait 300
 set tool! clip list
 expect *notepad.exe／https://vxtwitter.com/b/status/2／https://x.com/a/status/1?s=20／いぬ
 clear
+# 巻物の「コピー履歴」で開き、もう一度押すと閉じる
+set tool! maki 1
+wait 400
+set tool! click maki 908 33
+wait 300
+set tool! vis clip
+key ESC
+wait 200
+# 履歴を残していない時は出さず、ほかのボタンは本家と同じ位置
+set clip_history 0
+set tool! maki 1
+wait 400
+set tool! click maki 966 33
+wait 300
+set clip_history 1
 set prefs! 18
 wait 300
 set prefs! scroll 640

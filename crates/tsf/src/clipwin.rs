@@ -310,6 +310,10 @@ fn watch() {
         let _ = GetWindowRect(p.hwnd, &mut r);
         let c = ui::cursor();
         let inside = c.x >= r.left && c.x < r.right && c.y >= r.top && c.y < r.bottom;
+        // 巻物の「コピー履歴」を押した時は、押し終わりで閉じる (ここで閉じると、また開いてしまう)
+        let mut name = [0u16; 32];
+        let n = GetClassNameW(WindowFromPoint(c), &mut name) as usize;
+        let inside = inside || name[..n] == *crate::maki::CLASS.as_wide();
         fg != p.target || pressed && !inside && p.since.elapsed() > Duration::from_millis(300)
     });
     if close == Some(true) {
