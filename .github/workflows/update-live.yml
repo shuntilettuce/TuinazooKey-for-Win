@@ -7,7 +7,7 @@ on:
     inputs:
       matrix:
         description: 更新の道 (dialog・updater) と前の版
-        default: '[{"by":"dialog","from":"0.2.7"},{"by":"updater","from":"0.2.7"},{"by":"dialog","from":"0.2.4"},{"by":"dialog","from":"0.2.2"}]'
+        default: '[{"by":"dialog","from":"0.2.8"},{"by":"updater","from":"0.2.8"},{"by":"dialog","from":"0.2.4"},{"by":"dialog","from":"0.2.2"}]'
 
 jobs:
   update:

@@ -26,8 +26,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download v0.2.7-win -R ${{ github.repository }} --pattern 'tuinazookey-v0.2.7-win64.zip' --dir rel
-          Expand-Archive rel\tuinazookey-v0.2.7-win64.zip rel\x
+          gh release download v0.2.8-win -R ${{ github.repository }} --pattern 'tuinazookey-v0.2.8-win64.zip' --dir rel
+          Expand-Archive rel\tuinazookey-v0.2.8-win64.zip rel\x
           Copy-Item rel\x\assets . -Recurse
       - run: rustup target add i686-pc-windows-msvc aarch64-pc-windows-msvc
       - run: cargo build --release -p xtask
@@ -79,8 +79,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { by: setup, from: 0.2.7 }
-          - { by: updater, from: 0.2.7 }
+          - { by: setup, from: 0.2.8 }
+          - { by: updater, from: 0.2.8 }
           # 0.2.4の更新プログラムは、Windowsの登録が指す古い版を直さない。間の版を飛ばす人の形
           - { by: updater, from: 0.2.4 }
           - { by: updater, from: 0.2.2 }
