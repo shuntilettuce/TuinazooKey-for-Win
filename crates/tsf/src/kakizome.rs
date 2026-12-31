@@ -278,36 +278,7 @@ impl Painter {
 
 /// PNGの中身。
 fn png(p: &Picture) -> Option<Vec<u8>> {
-    use windows::Win32::System::Com::StructuredStorage::{CreateStreamOnHGlobal, GetHGlobalFromStream};
-    use windows::Win32::System::Com::{STATFLAG_NONAME, STATSTG};
-    use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
-    unsafe {
-        let wic = wic()?;
-        let stream = CreateStreamOnHGlobal(None, true).ok()?;
-        let enc = wic.CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null()).ok()?;
-        enc.Initialize(&stream, WICBitmapEncoderNoCache).ok()?;
-        let mut frame = None;
-        enc.CreateNewFrame(&mut frame, std::ptr::null_mut()).ok()?;
-        let frame = frame?;
-        frame.Initialize(None).ok()?;
-        frame.SetSize(p.size.0, p.size.1).ok()?;
-        let mut format = GUID_WICPixelFormat24bppBGR;
-        frame.SetPixelFormat(&mut format).ok()?;
-        let src = WICConvertBitmapSource(&GUID_WICPixelFormat24bppBGR, &p.bmp).ok()?;
-        frame.WriteSource(&src, std::ptr::null()).ok()?;
-        frame.Commit().ok()?;
-        enc.Commit().ok()?;
-        let mut st = STATSTG::default();
-        stream.Stat(&mut st, STATFLAG_NONAME).ok()?;
-        let mem = GetHGlobalFromStream(&stream).ok()?;
-        let at = GlobalLock(mem) as *const u8;
-        if at.is_null() {
-            return None;
-        }
-        let v = std::slice::from_raw_parts(at, st.cbSize as usize).to_vec();
-        let _ = GlobalUnlock(mem);
-        Some(v)
-    }
+    crate::clips::encode_png(&p.bmp.cast().ok()?, &GUID_WICPixelFormat24bppBGR).ok()
 }
 
 /// 昔からのビットマップ (CF_DIB) の中身。
@@ -328,35 +299,11 @@ fn dib(p: &Picture) -> Option<Vec<u8>> {
 
 /// 絵をクリップボードに入れる (PNGと、昔からのビットマップの両方)。
 fn copy_image(hwnd: HWND, p: &Picture) -> bool {
-    use windows::Win32::Foundation::HANDLE;
-    use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData};
-    use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+    use windows::Win32::System::DataExchange::RegisterClipboardFormatW;
     use windows::Win32::System::Ole::CF_DIB;
     let (Some(png), Some(dib)) = (png(p), dib(p)) else { return false };
-    // 試験では、使っている人のクリップボードを書き換えない (TZK_TEST_CLIPを付けた時だけ本当に入れる)
-    if ui::test_mode() && std::env::var_os("TZK_TEST_CLIP").is_none() {
-        return true;
-    }
-    unsafe {
-        if OpenClipboard(hwnd).is_err() {
-            return false;
-        }
-        let _ = EmptyClipboard();
-        let put = |format: u32, body: &[u8]| {
-            let Ok(m) = GlobalAlloc(GMEM_MOVEABLE, body.len()) else { return false };
-            let at = GlobalLock(m) as *mut u8;
-            if at.is_null() {
-                return false;
-            }
-            std::ptr::copy_nonoverlapping(body.as_ptr(), at, body.len());
-            let _ = GlobalUnlock(m);
-            SetClipboardData(format, HANDLE(m.0)).is_ok()
-        };
-        let a = put(RegisterClipboardFormatW(w!("PNG")), &png);
-        let b = put(CF_DIB.0 as u32, &dib);
-        let _ = CloseClipboard();
-        a || b
-    }
+    let f = unsafe { RegisterClipboardFormatW(w!("PNG")) };
+    crate::clips::write(hwnd, &[(f, png), (CF_DIB.0 as u32, dib)])
 }
 
 /// 保存先: ピクチャの「TuinazooKey書き初め」。試験の時はユーザーフォルダの中。

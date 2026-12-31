@@ -62,6 +62,7 @@ pub fn run() -> ! {
     std::thread::spawn(move || listen(name, windows::Win32::Foundation::HANDLE(raw as _)));
     std::thread::spawn(idle_watch);
     crate::update::watch_in_host();
+    crate::clips::host_init();
     // ウィンドウ (巻物など) を持つ時のためのメッセージの輪
     unsafe {
         let mut msg = MSG::default();
@@ -120,7 +121,8 @@ fn idle_watch() {
         std::thread::sleep(std::time::Duration::from_secs(1));
         if CONNS.load(Ordering::SeqCst) == 0 {
             idle += 1;
-            if idle >= limit {
+            // 履歴を残している間は、いま入っている版の本体だけが残って見張る
+            if idle >= limit && !(crate::clips::on() && !crate::ui::test_mode() && ipc::is_installed()) {
                 shared::log("host: idle, exit");
                 std::process::exit(0);
             }

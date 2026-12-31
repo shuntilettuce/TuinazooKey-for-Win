@@ -1,0 +1,109 @@
+# クリップボードの履歴。試験では本物のクリップボードを触らず、clipの命令で足す
+wait 800
+# 残していない間は、キーが効かず、一覧には始めるボタンが出る
+key ctrl+shift+6
+set tool! vis clip
+set tool! cmd クリップボードの履歴
+wait 300
+set tool! clip press on
+wait 200
+set tool! clip text りんご
+set tool! clip text みかん
+set tool! clip text 1行目\n2行目
+set tool! clip image
+set tool! clip file C:\Windows\System32\notepad.exe
+set tool! clip text りんご
+wait 800
+# 同じ文は1つにまとめて一番上へ
+key ESC
+set tool! clip list
+expect りんご／notepad.exe／画像／1行目 2行目／みかん
+clear
+# キーで開き、番号で貼り付ける
+key ctrl+shift+6
+wait 300
+key 0x35
+wait 200
+expect みかん
+clear
+# 使った物は一番上へ。↓とEnter
+key ctrl+shift+6
+wait 200
+key DOWN
+key ENTER
+wait 200
+expect りんご
+clear
+# 固定した物は上に集まり、「固定以外を消す」でも残る
+key ctrl+shift+6
+wait 200
+key DOWN
+key DOWN
+key RIGHT
+wait 500
+set tool! clip press pin
+wait 200
+key ESC
+set tool! clip list
+expect *notepad.exe／りんご／みかん／画像／1行目 2行目
+clear
+# 見本
+key ctrl+shift+6
+wait 200
+set tool! clip menu 3
+wait 500
+set tool! clip menu 4
+wait 300
+key ESC
+# 見本を閉じただけなので、一覧は出たまま。Deleteで消す
+key 0x2E
+wait 200
+key ESC
+set tool! clip list
+expect *notepad.exe／りんご／みかん／画像
+clear
+# 1度目は確かめるだけ。2度目で消える
+key ctrl+shift+6
+wait 200
+set tool! clip press clear
+wait 200
+key ESC
+set tool! clip list
+expect *notepad.exe／りんご／みかん／画像
+clear
+key ctrl+shift+6
+wait 200
+set tool! clip press clear
+set tool! clip press clear
+wait 200
+key ESC
+set tool! clip list
+expect *notepad.exe
+clear
+# 一覧が出ている時にほかのキーを打つと、閉じてそのまま打てる
+key ctrl+shift+6
+wait 200
+type neko
+key ENTER
+expect 猫
+clear
+set tool! clip text いぬ
+# 打っている間は開かない
+type neko
+key ctrl+shift+6
+wait 200
+key ENTER
+expect 猫
+clear
+# キーは設定で変えられる
+set clip_key Ctrl+Alt+V
+key ctrl+alt+V
+wait 200
+key 0x32
+wait 200
+expect いぬ
+clear
+set prefs! 18
+wait 300
+set prefs! scroll 640
+wait 300

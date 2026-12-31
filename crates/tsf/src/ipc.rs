@@ -49,7 +49,7 @@ fn pipe_head() -> String {
 
 /// 本体がこの版のほかに答える、前の版。版を上げる時は、上げる前の版を足す (形が違えばwire.rsのSPOKENにも残す)。
 /// 0.2.1までは形が違うので、前の版の本体を使い続ける。
-pub const OLD_VERSIONS: [&str; 6] = ["0.2.2", "0.2.3", "0.2.4", "0.2.5", "0.2.6", "0.2.7"];
+pub const OLD_VERSIONS: [&str; 7] = ["0.2.2", "0.2.3", "0.2.4", "0.2.5", "0.2.6", "0.2.7", "0.2.8"];
 
 pub fn pipe_name() -> String {
     pipe_name_of(env!("CARGO_PKG_VERSION"))
@@ -252,6 +252,11 @@ pub fn connect_or_spawn(name: &str) -> Option<Client> {
         }
     }
     None
+}
+
+/// このプロセスのDLLが、いま入っている版か。
+pub fn is_installed() -> bool {
+    installed_dll_dir().is_some_and(|d| d == crate::shared::dll_dir())
 }
 
 /// 同じ app の下の、別の版のフォルダか。開発中のビルドや試験は、入っている版の本体を起こさない。

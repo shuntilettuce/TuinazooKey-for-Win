@@ -282,6 +282,8 @@ enum Action {
     ToolKey(Key),
     /// 言い換え案・続きのパネルへの数字キー・Esc
     Panel(u32),
+    /// クリップボードの履歴の一覧への操作
+    Clip(u32),
     /// 打っている時のいい感じ変換 (外部API)。初めはCtrl+S
     AiConvert,
     /// 再変換した文の「書き換えする」: 元の文に戻して、言い換え案のパネルを開く
@@ -443,6 +445,17 @@ impl TextService {
         }
         // Ctrlと一緒の英字は、設定の「キーボード配列」の字で見る
         let cvk = if ctrl { shared::keyboard_layout().map_ctrl(vk) } else { vk };
+        // クリップボードの履歴 (設定で残している間だけ)。英数の時も効く
+        if crate::clips::key_hit(cvk, ctrl, alt, shift) {
+            return if repeat { Action::Eat } else { Action::Cmd(crate::clipwin::NAME) };
+        }
+        if crate::clipwin::is_open() && !crate::keyspec::is_modifier(vk) {
+            if !ctrl && !alt && !shift && crate::clipwin::uses(vk) {
+                return Action::Clip(vk);
+            }
+            // ほかのキーを打ったら閉じて、そのキーはいつもどおり使う
+            crate::clipwin::hide();
+        }
         // いい感じ変換 (打っている時)
         if crate::ai::enabled() && !self.st.borrow().composer.is_empty() && crate::keyspec::shortcut_matches(&crate::ai::shortcut(), cvk, ctrl, alt, shift) {
             return if repeat { Action::Eat } else { Action::AiConvert };
@@ -1423,6 +1436,7 @@ impl ITfTextInputProcessor_Impl for TextService_Impl {
         crate::canvas::destroy();
         crate::notes::destroy();
         crate::kakizome::destroy();
+        crate::clipwin::destroy();
         crate::dictui::destroy();
         crate::tableui::destroy();
         crate::rankui::destroy();
@@ -1671,6 +1685,10 @@ impl ITfKeyEventSink_Impl for TextService_Impl {
             }
             Action::Panel(vk) => {
                 crate::aipanel::key(vk);
+                return Ok(TRUE);
+            }
+            Action::Clip(vk) => {
+                crate::clipwin::key(vk);
                 return Ok(TRUE);
             }
             Action::Eat => return Ok(TRUE),
@@ -2076,6 +2094,7 @@ impl TextService {
             "とらのまき" => crate::toranomaki::toggle(),
             "単語の登録" => crate::dictui::toggle(),
             "設定" => crate::settings::toggle(),
+            crate::clipwin::NAME => crate::clipwin::toggle(),
             _ => {}
         }
     }

@@ -82,7 +82,6 @@ fn measure(dw: &IDWriteFactory, s: &str, f: &IDWriteTextFormat, width: f32) -> f
     let v: Vec<u16> = s.encode_utf16().collect();
     unsafe {
         let Ok(l) = dw.CreateTextLayout(&v, f, width, 3000.0) else { return 0.0 };
-        let _ = l.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
         let mut m = DWRITE_TEXT_METRICS::default();
         let _ = l.GetMetrics(&mut m);
         m.height
@@ -106,7 +105,7 @@ pub fn ask3(heading: &str, body: &str, yes: &'static str, no: &'static str) -> O
 /// 見た目を確かめる (試験用)。3つの場面を順に出して自分で閉じる。
 #[allow(dead_code)]
 pub fn demo() {
-    let notes = "文字コードの札を足しました\nアプリの中で更新を確かめるようにしました\n句読点の「…」「‥」でも文を区切ります\n\nインストールしますか？\n辞書とモデルはそのまま使うので、通信量は変わる部分だけです。";
+    let notes = "公式追従：確定の取り消し（Ctrl+Backspace）と文節の削除（Shift+Backspace）に対応し、消した文節をCtrl+Zで戻せるようにしました\nアプリの中で更新を確かめるようにしました\n句読点の「…」「‥」でも文を区切ります\n\nインストールしますか？\n辞書とモデルはそのまま使うので、通信量は変わる部分だけです。";
     show_auto("最新版（v0.1.2）がリリースされています", notes, None, &[("はい", Hit::Yes, true), ("あとで", Hit::No, false)], Some(1400));
     let p = Progress::new();
     p.set(42, 100);
@@ -167,6 +166,12 @@ fn show_auto(heading: &str, body: &str, prog: Option<(Arc<Progress>, Arc<AtomicB
     let ui_fonts = ui::fonts(&gfx.dw)?;
     let head_f = ui::text_format(&gfx.dw, 14.5, true)?;
     let body_f = ui::text_format(&gfx.dw, 11.0, false)?;
+    // text_formatは1行の書式。題と本文は、幅に収まらなければ折り返す
+    for f in [&head_f, &body_f] {
+        unsafe {
+            let _ = f.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+        }
+    }
     let small_f = ui::text_format(&gfx.dw, 9.5, false)?;
     let btn_f = ui::text_format(&gfx.dw, 10.5, false)?;
 

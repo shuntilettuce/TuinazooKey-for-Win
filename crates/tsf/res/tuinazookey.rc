@@ -6,8 +6,8 @@
 5 ICON "tsu.ico"
 
 1 VERSIONINFO
-FILEVERSION 0,2,8,0
-PRODUCTVERSION 0,2,8,0
+FILEVERSION 0,2,9,0
+PRODUCTVERSION 0,2,9,0
 FILEOS 0x40004
 FILETYPE 0x2
 BEGIN
@@ -15,11 +15,11 @@ BEGIN
   BEGIN
     BLOCK "041104B0"
     BEGIN
-      VALUE "CompanyName", "Tuinazookey for Windows"
-      VALUE "FileDescription", "Tuinazookey 日本語入力"
-      VALUE "FileVersion", "0.2.8"
-      VALUE "ProductName", "Tuinazookey for Windows"
-      VALUE "ProductVersion", "0.2.8"
+      VALUE "CompanyName", "TuinazooKey for Windows"
+      VALUE "FileDescription", "TuinazooKey 日本語入力"
+      VALUE "FileVersion", "0.2.9"
+      VALUE "ProductName", "TuinazooKey for Windows"
+      VALUE "ProductVersion", "0.2.9"
       VALUE "OriginalFilename", "tuinazookey.dll"
     END
   END

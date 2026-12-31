@@ -165,7 +165,7 @@ impl ToolList {
 pub fn close() {}
 
 /// 道具のウィンドウ (名前, 説明)。
-pub const LAUNCH: [(&str, &str); 8] = [
+pub const LAUNCH: [(&str, &str); 9] = [
     ("絵文字・顔文字", "クリックで入れる"),
     ("巻物", "Ctrlを2回"),
     ("ポモドーロ", "Ctrl+Shift+2"),
@@ -174,6 +174,7 @@ pub const LAUNCH: [(&str, &str); 8] = [
     ("とらのまき", "定型文"),
     ("単語の登録", ""),
     ("設定", ""),
+    (crate::clipwin::NAME, ""),
 ];
 
 #[cfg(test)]

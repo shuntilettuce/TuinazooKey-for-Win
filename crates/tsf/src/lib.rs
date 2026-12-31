@@ -38,6 +38,8 @@ mod makiremote;
 mod smoke;
 mod notes;
 mod kakizome;
+mod clips;
+mod clipwin;
 mod pomodoro;
 mod postal;
 mod textproc;
@@ -307,6 +309,7 @@ fn win_class(name: &str) -> Option<windows::core::PCWSTR> {
         "prefs" => w!("TuinazookeyPrefs"),
         "charinfo" => w!("TuinazookeyCharInfo"),
         "kakizome" => w!("TzkKakizomeWindow"),
+        "clip" => clipwin::CLASS,
         _ => return None,
     })
 }
@@ -352,6 +355,7 @@ pub unsafe extern "system" fn TzkTestSetting(key: *const u16, value: *const u16)
             }
             "hand-pick" => canvas::test_pick(num(0)),
             "kakizome" => kakizome::test(rest.first().copied().unwrap_or(""), &rest[rest.len().min(1)..].join(" ")),
+            "clip" => clipwin::test(rest.first().copied().unwrap_or(""), &rest[rest.len().min(1)..].join(" ")),
             "notes" => notes::test_set(&rest.join(" ").replace("\\\\n", "\\r\\n")),
             "charcode" => charinfo::test_show(rest.join(" ")),
             "update-demo" => updatedlg::demo(),

@@ -106,6 +106,9 @@ pub fn run(name: &str) {
         "虎の巻" => crate::toranomaki::toggle(),
         "付箋" => crate::notes::toggle(),
         "書き初め" => crate::service::open_kakizome(),
+        crate::clipwin::NAME if crate::service::is_composing_now() => crate::maki::say("確定してから押してね"),
+        crate::clipwin::NAME => crate::clipwin::toggle(),
+        crate::clipwin::PASTE => crate::clipwin::send_paste(),
         "巻物" => crate::maki::toggle(),
         "巻物の位置" => crate::maki::reset_position(),
         "巻物の効果音" => {

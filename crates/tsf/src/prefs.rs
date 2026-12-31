@@ -152,6 +152,7 @@ const A_CUSTOM_TABLE: u32 = 13;
 const A_UPDATE: u32 = 14;
 const A_PACK_LIST: u32 = 15;
 const A_MIC: u32 = 16;
+const A_CLIP_CLEAR: u32 = 17;
 
 // 言葉と並びはMac版の設定画面のまま (macOS 13の仮想マシンで撮った画面から写した)。
 // Mac版の「Zenzai」の所は、Windows版の変換エンジンshuntelligenceの設定に置き換えた。
@@ -432,6 +433,16 @@ const TABS: &[Tab] = &[
                     note("本家にあるEmacs式のキーです。Ctrl+Shift+Kは行頭までの切り取りです。続けて押した分はまとめて貼り付けられます。切り取った文はTuinazooKeyの中に覚え、クリップボードは変わりません。オンの間は、アプリのCtrl+K（リンクの挿入など）は使えません。Ctrl+Y（やり直し）は、切り取った文がある間は使えません。"),
                 ],
             },
+            Section {
+                icon: '\u{E77F}',
+                name: "クリップボードの履歴",
+                rows: &[
+                    t("コピーした文・画像・ファイルの履歴を残す", "clip_history", false),
+                    r("履歴を開くキー", Ctl::Hotkey { key: "clip_key", def: crate::clips::KEY_DEFAULT }),
+                    note("50件・30日まで残し、選ぶと打っていた所に貼り付けます。固定した物は数に入れず、ずっと残します。履歴はこのPCの中だけに残し、外へは送りません。パスワード管理ソフトなどが履歴に残さない印を付けた物は残しません。入力メニューの「クリップボードの履歴」からも開けます。"),
+                    r("残っている履歴（固定した物も）", Ctl::Button { label: "すべて消す", id: A_CLIP_CLEAR }),
+                ],
+            },
         ],
     },
 ];
@@ -521,7 +532,7 @@ struct Prefs {
     places: Vec<(Hit, windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F)>,
     content_h: f32,
     /// 学習を消すの1回目を押した時刻
-    armed: Option<std::time::Instant>,
+    armed: Option<(u32, std::time::Instant)>,
     /// プリセットの一覧で選んだもの (「適用」で入れる)
     preset: Option<usize>,
     status: String,
@@ -831,7 +842,7 @@ fn paint_with(st: &mut Prefs, f: &Fonts, pen: &Pen, vw: f32, vh: f32) {
                 }
                 Ctl::Button { label, id } => {
                     pen.text(row.label, &f.label, tx, mid - 9.5, rx - tx - 160.0, ink);
-                    let lab = if id == A_CLEAR_LEARN && armed(st) { "もう一度押すと消します" } else { label };
+                    let lab = if armed(st, id) { "もう一度押すと消します" } else { label };
                     let bw = button_w(pen, f, lab);
                     let b = button(pen, f, lab, rx - bw, mid, hov(0));
                     st.hits.add(b, Hit::Ctl(gsi, ri, 0));
@@ -978,8 +989,25 @@ fn paint_with(st: &mut Prefs, f: &Fonts, pen: &Pen, vw: f32, vh: f32) {
     }
 }
 
-fn armed(st: &Prefs) -> bool {
-    st.armed.map(|t| t.elapsed().as_secs() < 4).unwrap_or(false)
+fn armed(st: &Prefs, id: u32) -> bool {
+    st.armed.is_some_and(|(i, t)| i == id && t.elapsed().as_secs() < 4)
+}
+
+/// 消すボタンを押した。2度目ならtrue (1度目は「もう一度押すと消します」に変えて待つ)。
+fn sure(id: u32) -> bool {
+    P.with(|p| {
+        let mut g = p.borrow_mut();
+        let Some(st) = g.as_mut() else { return false };
+        if armed(st, id) {
+            st.armed = None;
+            return true;
+        }
+        st.armed = Some((id, std::time::Instant::now()));
+        unsafe {
+            SetTimer(st.hwnd, 1, 4100, None);
+        }
+        false
+    })
 }
 
 // ------------------------------------------------------------------ 操作
@@ -1255,24 +1283,15 @@ fn action(id: u32) {
             }
         }
         A_CLEAR_LEARN => {
-            let was = P.with(|p| p.borrow().as_ref().map(armed).unwrap_or(false));
-            if was {
+            if sure(id) {
                 let ok = crate::shared::clear_learning();
                 status(if ok { "学習を消しました（history.tsv.bakに控え）" } else { "学習を消せませんでした" });
-                P.with(|p| {
-                    if let Some(st) = p.borrow_mut().as_mut() {
-                        st.armed = None;
-                    }
-                });
-            } else {
-                P.with(|p| {
-                    if let Some(st) = p.borrow_mut().as_mut() {
-                        st.armed = Some(std::time::Instant::now());
-                        unsafe {
-                            SetTimer(st.hwnd, 1, 4100, None);
-                        }
-                    }
-                });
+            }
+        }
+        A_CLIP_CLEAR => {
+            if sure(id) {
+                crate::clips::clear(true);
+                status("クリップボードの履歴を消しました");
             }
         }
         A_DICT => crate::dictui::toggle(),

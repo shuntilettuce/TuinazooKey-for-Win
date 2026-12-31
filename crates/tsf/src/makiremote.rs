@@ -394,6 +394,9 @@ fn run_cmd(f: &[String]) -> String {
             let v = tzk_core::View { reading: a(0).into(), text: a(1).into(), romaji: a(2).into(), strokes: a(3).parse().unwrap_or(0), fix, ..Default::default() };
             crate::maki::monitor(&v);
         }
+        "clip_toggle" => crate::clipwin::toggle_here(),
+        "clip_key" => crate::clipwin::key_here(a(0).parse().unwrap_or(0)),
+        "clip_hide" => crate::clipwin::hide_here(),
         "pomo_toggle" => crate::pomodoro::toggle(),
         "pomo_hide" => crate::pomodoro::hide(),
         "pomo_alert" => crate::pomodoro::alert(a(0)),
