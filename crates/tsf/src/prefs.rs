@@ -69,6 +69,8 @@ enum Ctl {
     /// 灰色の小さな字 (説明・小見出し)
     Note,
     Sub,
+    /// 押すと開く見出し。中の行はRow::withinで付ける。右に、中でオンにしている数を出す
+    Fold { id: &'static str },
     /// 右に灰色の値
     Info { id: u32 },
     /// ユーザ辞書: 語の数と「編集」
@@ -101,6 +103,10 @@ impl Row {
     /// この設定がオンの時だけ出す。
     const fn only(self, key: &'static str) -> Row {
         Row { when: Some((key, "1")), ..self }
+    }
+    /// 畳んだ見出し (Ctl::Fold) の中に入れる。
+    const fn within(self, id: &'static str) -> Row {
+        Row { when: Some(("__fold", id)), indent: true, ..self }
     }
 }
 
@@ -458,31 +464,31 @@ const TABS: &[Tab] = &[
                     t("コピーしたURLを書き換える", "clip_rewrite", false),
                     note("コピーした時に、下で選んだ規則でURLを書き換えます。書き換えはこのPCの中で行い、URLのサイトにはつなぎません。"),
                     t("書き換えたら知らせる", "clip_rewrite_notice", true).only("clip_rewrite"),
-                    r("余分な印を消す", Ctl::Sub).only("clip_rewrite"),
-                    t("どのサイトでも、広告や解析の印を消す（utm_…・fbclidなど）", "url_common", true).only("clip_rewrite"),
-                    t("YouTubeの共有の印を消す", "url_youtube", true).only("clip_rewrite"),
-                    t("Xの共有の印を消す", "url_x", true).only("clip_rewrite"),
-                    t("Instagram・Threadsの共有の印を消す", "url_instagram", true).only("clip_rewrite"),
-                    t("Spotifyの共有の印を消す", "url_spotify", true).only("clip_rewrite"),
-                    t("TikTokの共有の印を消す", "url_tiktok", true).only("clip_rewrite"),
-                    t("Amazonの商品のURLを短くする", "url_amazon", true).only("clip_rewrite"),
-                    t("AliExpressの商品のURLを短くする", "url_aliexpress", true).only("clip_rewrite"),
-                    t("Googleの検索結果やFacebookの転送用のURLを、元のURLに戻す", "url_unwrap", true).only("clip_rewrite"),
-                    t("フリマや通販アプリの共有の文から、URLだけを残す", "url_share", true).only("clip_rewrite"),
-                    t("YouTubeの再生リストから開いた動画を、その動画だけのURLにする", "url_playlist", true).only("clip_rewrite"),
-                    r("Discordなどに貼った時、画像や動画が出るサイトに替える", Ctl::Sub).only("clip_rewrite"),
-                    r("X", Ctl::Popup { key: "url_x_to", def: "off", opts: &[("替えない", "off"), ("vxtwitter.com", "x_vx"), ("fxtwitter.com", "x_fx")] }).only("clip_rewrite"),
-                    t("Blueskyをfxbsky.appに替える", "url_bluesky", false).only("clip_rewrite"),
-                    t("Instagramをddinstagram.comに替える", "url_insta_dd", false).only("clip_rewrite"),
-                    t("TikTokをtnktok.comに替える", "url_tiktok_tnk", false).only("clip_rewrite"),
-                    t("Redditをredditez.comに替える", "url_reddit_ez", false).only("clip_rewrite"),
-                    note("替える先は、TuinazooKeyとは関係の無い人が運営するサイトです。止まっていることがあります。").only("clip_rewrite"),
-                    r("そのほか", Ctl::Sub).only("clip_rewrite"),
-                    t("YouTubeのURLをyoutu.beの短い形にする", "url_short", false).only("clip_rewrite"),
-                    t("スマートフォン版のURLをPC版にする", "url_mobile", false).only("clip_rewrite"),
-                    t("%E3…となった日本語のURLを、読める字に戻す", "url_decode", false).only("clip_rewrite"),
-                    t("コピーした文の、前と後ろの空白と改行を消す", "url_trim", false).only("clip_rewrite"),
-                    t("PDFからコピーした文の、行の途中の改行をつなぐ", "url_pdf", false).only("clip_rewrite"),
+                    r("余分な印を消す", Ctl::Fold { id: "marks" }).only("clip_rewrite"),
+                    t("どのサイトでも、広告や解析の印を消す（utm_…・fbclidなど）", "url_common", true).within("marks"),
+                    t("YouTubeの共有の印を消す", "url_youtube", true).within("marks"),
+                    t("Xの共有の印を消す", "url_x", true).within("marks"),
+                    t("Instagram・Threadsの共有の印を消す", "url_instagram", true).within("marks"),
+                    t("Spotifyの共有の印を消す", "url_spotify", true).within("marks"),
+                    t("TikTokの共有の印を消す", "url_tiktok", true).within("marks"),
+                    t("Amazonの商品のURLを短くする", "url_amazon", true).within("marks"),
+                    t("AliExpressの商品のURLを短くする", "url_aliexpress", true).within("marks"),
+                    t("Googleの検索結果やFacebookの転送用のURLを、元のURLに戻す", "url_unwrap", true).within("marks"),
+                    t("フリマや通販アプリの共有の文から、URLだけを残す", "url_share", true).within("marks"),
+                    t("YouTubeの再生リストから開いた動画を、その動画だけのURLにする", "url_playlist", true).within("marks"),
+                    r("Discordなどで画像や動画が出るサイトに替える", Ctl::Fold { id: "sites" }).only("clip_rewrite"),
+                    r("X", Ctl::Popup { key: "url_x_to", def: "off", opts: &[("替えない", "off"), ("vxtwitter.com", "x_vx"), ("fxtwitter.com", "x_fx")] }).within("sites"),
+                    t("Blueskyをfxbsky.appに替える", "url_bluesky", false).within("sites"),
+                    t("Instagramをddinstagram.comに替える", "url_insta_dd", false).within("sites"),
+                    t("TikTokをtnktok.comに替える", "url_tiktok_tnk", false).within("sites"),
+                    t("Redditをredditez.comに替える", "url_reddit_ez", false).within("sites"),
+                    note("替える先は、TuinazooKeyとは関係の無い人が運営するサイトです。止まっていることがあります。").within("sites"),
+                    r("そのほか", Ctl::Fold { id: "more" }).only("clip_rewrite"),
+                    t("YouTubeのURLをyoutu.beの短い形にする", "url_short", false).within("more"),
+                    t("スマートフォン版のURLをPC版にする", "url_mobile", false).within("more"),
+                    t("%E3…となった日本語のURLを、読める字に戻す", "url_decode", false).within("more"),
+                    t("コピーした文の、前と後ろの空白と改行を消す", "url_trim", false).within("more"),
+                    t("PDFからコピーした文の、行の途中の改行をつなぐ", "url_pdf", false).within("more"),
                     r("", Ctl::Buttons { labels: &[("自分の規則を編集する（URLの書き換え.txtを開く）", A_CLIP_RULES)] }).only("clip_rewrite"),
                 ],
             },
@@ -589,6 +595,8 @@ struct Prefs {
 
 thread_local! {
     static P: RefCell<Option<Prefs>> = const { RefCell::new(None) };
+    /// 開いている見出し (Ctl::Fold)。設定を開き直すと、また畳む
+    static OPENED: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
 }
 
 const CLASS: PCWSTR = w!("TuinazookeyPrefs");
@@ -760,7 +768,7 @@ fn paint_with(st: &mut Prefs, f: &Fonts, pen: &Pen, vw: f32, vh: f32) {
             }
             let h = match row.ctl {
                 Ctl::AiTest => 40.0 + if st.ai_test.is_empty() { 0.0 } else { 22.0 },
-                Ctl::Note | Ctl::Sub => pen.layout(row.label, &f.small, rx - lx).map(|l| l.2).unwrap_or(12.0) + if matches!(row.ctl, Ctl::Sub) { 16.0 } else { 18.0 },
+                Ctl::Note | Ctl::Sub => pen.layout(row.label, &f.small, rx - lx - if row.indent { 20.0 } else { 0.0 }).map(|l| l.2).unwrap_or(12.0) + if matches!(row.ctl, Ctl::Sub) { 16.0 } else { 18.0 },
                 Ctl::Stepper { .. } => 56.0,
                 Ctl::PresetInfo => 0.0,
                 Ctl::Buttons { .. } => 38.0,
@@ -805,10 +813,31 @@ fn paint_with(st: &mut Prefs, f: &Fonts, pen: &Pen, vw: f32, vh: f32) {
             let hov = |k: i32| st.hover == Some(Hit::Ctl(gsi, ri, k));
             match row.ctl {
                 Ctl::Note => {
-                    pen.text(row.label, &f.small, lx, y + 9.0, rx - lx, rgba(SUB, 1.0));
+                    pen.text(row.label, &f.small, tx, y + 9.0, rx - tx, rgba(SUB, 1.0));
                 }
                 Ctl::Sub => {
                     pen.text(row.label, &f.small, lx, y + 8.0, rx - lx, rgba(SUB, 1.0));
+                }
+                Ctl::Fold { id } => {
+                    let area = rect(x0 + 2.0, y + 1.0, x1 - 2.0, y + h - 1.0);
+                    if hov(0) {
+                        pen.fill(area, 5.0, rgba(0x000000, 0.04));
+                    }
+                    pen.text(row.label, &f.label, tx, mid - 9.5, rx - tx - 100.0, ink);
+                    let n = sec.rows.iter().filter(|r| r.when == Some(("__fold", id)) && is_on(r)).count();
+                    let v = if n == 0 { "オフ".to_string() } else { format!("{n}個オン") };
+                    let (vw_, _) = pen.measure(&v, &f.label, 100.0);
+                    pen.text(&v, &f.label, rx - 18.0 - vw_, mid - 9.5, 100.0, rgba(SUB, 1.0));
+                    // 閉じていれば右向き、開いていれば下向きの山形
+                    let (cx, c) = (rx - 5.0, rgba(0x8e8e8e, 1.0));
+                    if folded(id) {
+                        pen.line(cx - 2.0, mid - 4.0, cx + 2.0, mid, 1.4, c);
+                        pen.line(cx + 2.0, mid, cx - 2.0, mid + 4.0, 1.4, c);
+                    } else {
+                        pen.line(cx - 4.0, mid - 2.0, cx, mid + 2.0, 1.4, c);
+                        pen.line(cx, mid + 2.0, cx + 4.0, mid - 2.0, 1.4, c);
+                    }
+                    st.hits.add(area, Hit::Ctl(gsi, ri, 0));
                 }
                 Ctl::Toggle { key, def } => {
                     pen.text(row.label, &f.label, tx, mid - 9.5, rx - tx - 50.0, ink);
@@ -1182,6 +1211,18 @@ fn act(h: Hit, direct: Option<i32>) {
                     if let Some((_, id)) = labels.get(k as usize) {
                         action(*id);
                     }
+                }
+                Ctl::Fold { id } => {
+                    OPENED.with(|o| {
+                        let mut o = o.borrow_mut();
+                        match o.iter().position(|x| *x == id) {
+                            Some(i) => drop(o.remove(i)),
+                            None => o.push(id),
+                        }
+                    });
+                    // 畳むと中身が短くなる。高さを測り直し、下にはみ出した送りを戻す
+                    render();
+                    scroll_by(0.0);
                 }
                 Ctl::Dict => crate::dictui::toggle(),
                 Ctl::SysDict => action(if k == 0 { A_SYSDICT_LOAD } else { A_SYSDICT_RESET }),
@@ -1596,10 +1637,26 @@ fn pack_state() -> &'static str {
     }
 }
 
+fn folded(id: &str) -> bool {
+    OPENED.with(|o| !o.borrow().contains(&id))
+}
+
+/// 切り替えと選ぶ行が、オン (初めの選び方と違う物) か。
+fn is_on(row: &Row) -> bool {
+    match row.ctl {
+        Ctl::Toggle { key, def } => bool_of(key, def),
+        Ctl::Popup { key, def, .. } => crate::settings::get(key).is_some_and(|v| v != def),
+        _ => false,
+    }
+}
+
 /// この行を出すか (いい感じ変換で外部APIを選んだ時だけの行など)。
 fn shown(row: &Row) -> bool {
     row.when
         .map(|(k, v)| {
+            if k == "__fold" {
+                return !folded(v) && bool_of("clip_rewrite", false);
+            }
             if k == "__zenz" {
                 return crate::shared::zenz_selected() == (v == "1");
             }

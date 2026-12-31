@@ -129,9 +129,18 @@ wait 300
 set clip_history 1
 set prefs! 18
 wait 300
+# 規則は3つの見出しに畳んである。押すと開き、もう一度押すと畳む
 set prefs! scroll 640
 wait 300
-set prefs! scroll 1200
+set prefs! 20,15,0
 wait 300
-set prefs! scroll 1900
+set prefs! scroll 1010
+wait 300
+set prefs! 20,3,0
+wait 300
+set prefs! scroll 1300
+wait 300
+set prefs! 20,3,0
+wait 300
+set prefs! 20,15,0
 wait 300
