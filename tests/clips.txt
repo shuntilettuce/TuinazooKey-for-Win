@@ -103,7 +103,20 @@ key 0x32
 wait 200
 expect いぬ
 clear
+# 書き換えはオンの間だけ。いちばん上に、書き換えた後の文が残る
+set tool! clip copy https://x.com/a/status/1?s=20
+set clip_rewrite 1
+set url_x_to x_vx
+set tool! clip copy https://x.com/b/status/2?s=20
+wait 300
+set tool! clip list
+expect *notepad.exe／https://vxtwitter.com/b/status/2／https://x.com/a/status/1?s=20／いぬ
+clear
 set prefs! 18
 wait 300
 set prefs! scroll 640
+wait 300
+set prefs! scroll 1200
+wait 300
+set prefs! scroll 1900
 wait 300

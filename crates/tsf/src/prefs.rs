@@ -97,6 +97,13 @@ struct Row {
     when: Option<(&'static str, &'static str)>,
 }
 
+impl Row {
+    /// この設定がオンの時だけ出す。
+    const fn only(self, key: &'static str) -> Row {
+        Row { when: Some((key, "1")), ..self }
+    }
+}
+
 const fn t(label: &'static str, key: &'static str, def: bool) -> Row {
     Row { label, ctl: Ctl::Toggle { key, def }, indent: false, dep: None, when: None }
 }
@@ -153,6 +160,7 @@ const A_UPDATE: u32 = 14;
 const A_PACK_LIST: u32 = 15;
 const A_MIC: u32 = 16;
 const A_CLIP_CLEAR: u32 = 17;
+const A_CLIP_RULES: u32 = 18;
 
 // 言葉と並びはMac版の設定画面のまま (macOS 13の仮想マシンで撮った画面から写した)。
 // Mac版の「Zenzai」の所は、Windows版の変換エンジンshuntelligenceの設定に置き換えた。
@@ -441,6 +449,41 @@ const TABS: &[Tab] = &[
                     r("履歴を開くキー", Ctl::Hotkey { key: "clip_key", def: crate::clips::KEY_DEFAULT }),
                     note("50件・30日まで残し、選ぶと打っていた所に貼り付けます。固定した物は数に入れず、ずっと残します。履歴はこのPCの中だけに残し、外へは送りません。パスワード管理ソフトなどが履歴に残さない印を付けた物は残しません。入力メニューの「クリップボードの履歴」からも開けます。"),
                     r("残っている履歴（固定した物も）", Ctl::Button { label: "すべて消す", id: A_CLIP_CLEAR }),
+                ],
+            },
+            Section {
+                icon: '\u{E71B}',
+                name: "URLの書き換え",
+                rows: &[
+                    t("コピーしたURLを書き換える", "clip_rewrite", false),
+                    note("コピーした時に、下で選んだ規則でURLを書き換えます。書き換えはこのPCの中で行い、URLのサイトにはつなぎません。"),
+                    t("書き換えたら知らせる", "clip_rewrite_notice", true).only("clip_rewrite"),
+                    r("余分な印を消す", Ctl::Sub).only("clip_rewrite"),
+                    t("どのサイトでも、広告や解析の印を消す（utm_…・fbclidなど）", "url_common", true).only("clip_rewrite"),
+                    t("YouTubeの共有の印を消す", "url_youtube", true).only("clip_rewrite"),
+                    t("Xの共有の印を消す", "url_x", true).only("clip_rewrite"),
+                    t("Instagram・Threadsの共有の印を消す", "url_instagram", true).only("clip_rewrite"),
+                    t("Spotifyの共有の印を消す", "url_spotify", true).only("clip_rewrite"),
+                    t("TikTokの共有の印を消す", "url_tiktok", true).only("clip_rewrite"),
+                    t("Amazonの商品のURLを短くする", "url_amazon", true).only("clip_rewrite"),
+                    t("AliExpressの商品のURLを短くする", "url_aliexpress", true).only("clip_rewrite"),
+                    t("Googleの検索結果やFacebookの転送用のURLを、元のURLに戻す", "url_unwrap", true).only("clip_rewrite"),
+                    t("フリマや通販アプリの共有の文から、URLだけを残す", "url_share", true).only("clip_rewrite"),
+                    t("YouTubeの再生リストから開いた動画を、その動画だけのURLにする", "url_playlist", true).only("clip_rewrite"),
+                    r("Discordなどに貼った時、画像や動画が出るサイトに替える", Ctl::Sub).only("clip_rewrite"),
+                    r("X", Ctl::Popup { key: "url_x_to", def: "off", opts: &[("替えない", "off"), ("vxtwitter.com", "x_vx"), ("fxtwitter.com", "x_fx")] }).only("clip_rewrite"),
+                    t("Blueskyをfxbsky.appに替える", "url_bluesky", false).only("clip_rewrite"),
+                    t("Instagramをddinstagram.comに替える", "url_insta_dd", false).only("clip_rewrite"),
+                    t("TikTokをtnktok.comに替える", "url_tiktok_tnk", false).only("clip_rewrite"),
+                    t("Redditをredditez.comに替える", "url_reddit_ez", false).only("clip_rewrite"),
+                    note("替える先は、TuinazooKeyとは関係の無い人が運営するサイトです。止まっていることがあります。").only("clip_rewrite"),
+                    r("そのほか", Ctl::Sub).only("clip_rewrite"),
+                    t("YouTubeのURLをyoutu.beの短い形にする", "url_short", false).only("clip_rewrite"),
+                    t("スマートフォン版のURLをPC版にする", "url_mobile", false).only("clip_rewrite"),
+                    t("%E3…となった日本語のURLを、読める字に戻す", "url_decode", false).only("clip_rewrite"),
+                    t("コピーした文の、前と後ろの空白と改行を消す", "url_trim", false).only("clip_rewrite"),
+                    t("PDFからコピーした文の、行の途中の改行をつなぐ", "url_pdf", false).only("clip_rewrite"),
+                    r("", Ctl::Buttons { labels: &[("自分の規則を編集する（URLの書き換え.txtを開く）", A_CLIP_RULES)] }).only("clip_rewrite"),
                 ],
             },
         ],
@@ -1238,6 +1281,17 @@ fn action(id: u32) {
             }
             open_path(&p);
         }
+        A_CLIP_RULES => {
+            let _ = std::fs::create_dir_all(crate::shared::user_dir());
+            let p = crate::clips::rules_path();
+            if !p.exists() {
+                let _ = std::fs::write(
+                    &p,
+                    "# コピーしたURLを書き換える、自分の規則を書くファイルです。\n# 1行に1つ、タブで区切って書きます。#で始まる行は無視されます。保存すると、次のコピーから効きます。\n# 書き方と例（行頭の#を外すと有効になります）：\n#\n# サイトを替える（サイト、元のサイト、新しいサイト）\n# サイト\tpixiv.net\tphixiv.net\n#\n# URLの項目を消す（項目、サイト、消す名前。「,」で複数。末尾の*はその名前で始まる物すべて）\n# 項目\texample.com\tref,from_*\n#\n# 目印から後ろを消す（以降、サイト、目印）\n# 以降\texample.com\t?\n#\n# 字を置き換える（置き換え、サイト、探す字、置き換える字）。サイトを空にすると、URLでない文にも効きます\n# 置き換え\texample.com\t/en/\t/ja/\n#\n# 文の中のURLだけを残す（URLだけ、サイト）\n# URLだけ\texample.com\n",
+                );
+            }
+            open_path(&p);
+        }
         A_MAKI_POS => {
             crate::maki::reset_position();
             status("巻物モニターの位置をデフォルトに戻しました");
@@ -1678,4 +1732,24 @@ fn set_ai_test(s: &str) {
 /// 設定のウィンドウが開いているか (設定だけの本体が、閉じたら終わるため)。
 pub fn is_open() -> bool {
     P.with(|p| p.borrow().is_some())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 用意した規則は、どれも設定に並び、初めの値も実際の動きと同じ。
+    #[test]
+    fn url_rules() {
+        let rows: Vec<&Row> = TABS.iter().flat_map(|t| t.sections).flat_map(|s| s.rows).collect();
+        for r in tzk_core::cliprules::RULES {
+            let name = format!("url_{}", r.id);
+            let found = rows.iter().find_map(|w| match w.ctl {
+                Ctl::Toggle { key, def } if key == name => Some(def),
+                Ctl::Popup { key: "url_x_to", opts, .. } if opts.iter().any(|(_, v)| *v == r.id) => Some(false),
+                _ => None,
+            });
+            assert_eq!(found, Some(crate::clips::RULES_ON.contains(&r.id)), "{}", r.id);
+        }
+    }
 }

@@ -1,6 +1,7 @@
 //! クリップボードの履歴: コピーされた文・画像・ファイルを、常駐の本体が利用者フォルダのclipsに残す。
 //!
-//! shunti IMEの履歴 (clip_app.cpp) と同じ動き。並びと上限はcoreのclips.rs、一覧のウィンドウはclipwin.rs。
+//! shunti IMEの履歴 (clip_app.cpp) と同じ動き。並びと上限はcoreのclips.rs、URLの書き換えの規則はcliprules.rs、
+//! 一覧のウィンドウはclipwin.rs。
 //! 残すのは設定をオンにした時だけ。コピーした側が「履歴に入れない」印を付けた物 (パスワード管理ソフトなど) は残さない。
 //! 試験では、使っている人のクリップボードを読み書きしない (TZK_TEST_CLIPを付けた時だけ触る)。
 
@@ -8,6 +9,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
+use tzk_core::cliprules;
 use tzk_core::clips::{self, Clip, Kind, Store};
 use windows::core::{w, Interface, Result, GUID, HSTRING, PCWSTR};
 use windows::Win32::Foundation::*;
@@ -30,6 +32,16 @@ const PREVIEW: u32 = 900;
 /// 設定「コピーした物の履歴を残す」。
 pub fn on() -> bool {
     crate::settings::bool_of("clip_history", false)
+}
+
+/// 設定「コピーしたURLを書き換える」。
+pub fn rewriting() -> bool {
+    crate::settings::bool_of("clip_rewrite", false)
+}
+
+/// コピーを見張るか (履歴か書き換えのどちらかがオン)。
+pub fn watching() -> bool {
+    on() || rewriting()
 }
 
 /// 履歴を開くキー (設定の表し方)。
@@ -484,14 +496,103 @@ pub fn restore(hwnd: HWND, id: i64) -> bool {
     true
 }
 
+// ------------------------------------------------------------------ 書き換え
+
+/// 用意した規則のうち、初めからオンの物 (設定の名前は url_ と規則の名前)。
+pub const RULES_ON: &[&str] = &["share", "unwrap", "common", "youtube", "x", "instagram", "spotify", "tiktok", "amazon", "aliexpress", "playlist"];
+
+fn rule_on(id: &str) -> bool {
+    match id {
+        // Xの替え先は1つだけ選ぶ
+        "x_vx" | "x_fx" => crate::settings::get("url_x_to").is_some_and(|v| v == id),
+        _ => crate::settings::bool_of(&format!("url_{id}"), RULES_ON.contains(&id)),
+    }
+}
+
+/// 自分の規則のファイル
+pub fn rules_path() -> PathBuf {
+    crate::shared::user_dir().join("URLの書き換え.txt")
+}
+
+fn rewritten(text: &str) -> Option<String> {
+    // 途中までしか読んでいない長い文は変えない
+    if !rewriting() || text.chars().count() >= clips::MAX_TEXT {
+        return None;
+    }
+    let mine = std::fs::read_to_string(rules_path()).unwrap_or_default();
+    cliprules::apply(text, rule_on, &cliprules::read_user(&mine))
+}
+
+/// 前のウィンドウで、shunti IMEを使っているか。使っていれば、書き換えはそちらに任せる。
+fn shunti_on() -> bool {
+    unsafe {
+        let h = GetAncestor(GetForegroundWindow(), GA_ROOT);
+        !h.is_invalid() && !GetPropW(h, w!("shunti_ime_on")).is_invalid()
+    }
+}
+
+/// コピーされた文を書き換えて、クリップボードに入れ直す。seqは文を読んだ時の番号。
+fn rewrite(hwnd: HWND, text: &str, seq: u32) -> Option<String> {
+    // 表計算のセルは、文だけにすると書式と式が無くなる
+    if has(format(w!("XML Spreadsheet"))) || shunti_on() {
+        return None;
+    }
+    let new = rewritten(text)?;
+    let wide = new.encode_utf16().chain(Some(0)).flat_map(u16::to_le_bytes).collect();
+    let mut data = vec![(CF_UNICODETEXT.0 as u32, wide)];
+    // クラウドに送らない印は残す
+    let cloud = format(w!("CanUploadToCloudClipboard"));
+    if has(cloud) {
+        let _open = Opened::new(hwnd)?;
+        data.push((cloud, bytes(cloud, 64)?));
+    }
+    if unsafe { GetClipboardSequenceNumber() } != seq || !write(hwnd, &data) {
+        return None;
+    }
+    OWN.store(unsafe { GetClipboardSequenceNumber() }, Ordering::SeqCst);
+    notify(&new);
+    Some(new)
+}
+
+fn notify(new: &str) {
+    if !crate::settings::bool_of("clip_rewrite_notice", true) {
+        return;
+    }
+    // ブラウザーは1回のコピーで2度書くことがある。同じ知らせは続けて出さない
+    static LAST: Mutex<Option<(String, std::time::Instant)>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    let again = last.as_ref().is_some_and(|(s, t)| s == new && t.elapsed() < Duration::from_secs(5));
+    *last = Some((new.into(), std::time::Instant::now()));
+    if again {
+        return;
+    }
+    let mut s: String = new.chars().take(60).map(|c| if c.is_control() { ' ' } else { c }).collect();
+    if new.chars().nth(60).is_some() {
+        s.push('…');
+    }
+    crate::toast::show(&format!("書き換えました：{s}"));
+}
+
 // ------------------------------------------------------------------ 記録
 
 /// いまクリップボードにある物を、履歴の一番上に足す。
 fn record(hwnd: HWND) -> bool {
-    if unsafe { GetClipboardSequenceNumber() } == OWN.load(Ordering::SeqCst) {
+    let seq = unsafe { GetClipboardSequenceNumber() };
+    if seq == OWN.load(Ordering::SeqCst) {
         return false;
     }
-    match read(hwnd) {
+    let mut got = read(hwnd);
+    if let Some(Got::Clip(c)) = &mut got {
+        if c.kind == Kind::Text {
+            if let Some(s) = rewrite(hwnd, &c.text, seq) {
+                *c = Clip::text(&s);
+            }
+        }
+    }
+    if !on() {
+        return false;
+    }
+    match got {
         Some(Got::Clip(c)) => {
             let path = c.paths.first().cloned();
             let id = put(c);
@@ -563,7 +664,7 @@ fn thumb_later(id: i64, path: String) {
     });
 }
 
-/// 本体で、コピーを見張るスレッドを立てる。設定がオフの間は、クリップボードを開かない。
+/// 本体で、コピーを見張るスレッドを立てる。履歴も書き換えもオフの間は、クリップボードを開かない。
 pub fn host_init() {
     if !may_touch() {
         return;
@@ -594,14 +695,14 @@ unsafe extern "system" fn listen(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
     match msg {
         // すぐ開くと、続けて書いているアプリの邪魔になる。続けて変わったら、最後の1回だけ読む
         WM_CLIPBOARDUPDATE => {
-            if on() {
+            if watching() {
                 SetTimer(hwnd, 1, 150, None);
             }
             LRESULT(0)
         }
         WM_TIMER => {
             let _ = KillTimer(hwnd, 1);
-            if on() && record(hwnd) {
+            if watching() && record(hwnd) {
                 crate::clipwin::refresh();
             }
             LRESULT(0)
@@ -615,6 +716,14 @@ pub fn test_add(what: &str, arg: &str) {
     match what {
         "text" => {
             put(Clip::text(&arg.replace("\\n", "\n")));
+        }
+        // 本物のコピーと同じに、書き換えてから足す
+        "copy" => {
+            let new = rewritten(arg);
+            if let Some(s) = &new {
+                notify(s);
+            }
+            put(Clip::text(new.as_deref().unwrap_or(arg)));
         }
         "file" => {
             let id = put(Clip::files(vec![arg.into()]));
@@ -703,6 +812,7 @@ mod tests {
         let dib = CF_DIB.0 as u32;
         let hdrop = CF_HDROP.0 as u32;
 
+        crate::settings::set("clip_history", "1");
         // 文
         assert!(write(hwnd, &[(text, wide("春はあけぼの😀"))]));
         assert!(record(hwnd));
@@ -720,6 +830,39 @@ mod tests {
         assert!(write(hwnd, &mark(w!("CanIncludeInClipboardHistory"), 1)));
         assert!(record(hwnd), "入れてよい印なら残す");
         remove(shown()[0].id);
+
+        // 書き換え: オフの間は触らない。オンなら、クリップボードと履歴の両方が書き換えた文になる
+        let now_text = || {
+            let _o = Opened::new(hwnd).unwrap();
+            let b = bytes(text, 1 << 20).unwrap();
+            String::from_utf16_lossy(&b.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|c| *c != 0).collect::<Vec<_>>())
+        };
+        let (long, short) = ("https://youtu.be/abc?si=XYZ", "https://youtu.be/abc");
+        assert!(write(hwnd, &[(text, wide(long))]));
+        assert!(record(hwnd));
+        assert_eq!((now_text().as_str(), shown()[0].text.as_str()), (long, long));
+        crate::settings::set("clip_rewrite", "1");
+        let cloud = format(w!("CanUploadToCloudClipboard"));
+        assert!(write(hwnd, &[(text, wide(long)), (cloud, vec![0; 4])]));
+        assert!(record(hwnd));
+        assert_eq!((now_text().as_str(), shown()[0].text.as_str()), (short, short));
+        assert!(has(cloud), "クラウドに送らない印は残す");
+        assert!(!record(hwnd), "自分で書き換えた物は、もう一度読まない");
+        // 履歴に入れない印の付いた物と、表計算のセルは書き換えない
+        for f in [w!("ExcludeClipboardContentFromMonitorProcessing"), w!("XML Spreadsheet")] {
+            assert!(write(hwnd, &[(text, wide(long)), (format(f), vec![1; 4])]));
+            record(hwnd);
+            assert_eq!(now_text(), long);
+        }
+        // 履歴がオフでも書き換える。履歴には残さない
+        clear(true);
+        crate::settings::set("clip_history", "0");
+        assert!(write(hwnd, &[(text, wide(long))]));
+        assert!(!record(hwnd));
+        assert_eq!(now_text(), short);
+        assert!(shown().is_empty());
+        crate::settings::set("clip_history", "1");
+        crate::settings::set("clip_rewrite", "0");
 
         // PNG (半透明と透明を含む3×2)
         let px: [u8; 24] = [255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 0, 0, 0, 0, 0, 0, 128, 128, 255, 255, 255, 255];
@@ -777,6 +920,7 @@ mod tests {
         std::fs::remove_file(&a).unwrap();
         assert!(!restore(hwnd, got.id), "元のファイルが無ければ入れない");
 
+        crate::settings::set("clip_history", "0");
         // 見張り: 設定がオフの間は残さず、オンにすると残す。続けて変わった時は最後の1回だけ
         let desk = unsafe { GetThreadDesktop(GetCurrentThreadId()).unwrap().0 as isize };
         std::thread::spawn(move || {

@@ -51,6 +51,7 @@ Releaseの本文に`<!-- 更新の確認`から`-->`までの行を書くと、�
 - `system_dict.tsv`: 読み込んだMicrosoft IMEのユーザー辞書
 - `notes.txt`・`maki_history.tsv`・`emoji_recent.txt`・`顔文字.txt`: 付箋、巻物の知らせ、最近使った絵文字、自分の顔文字。前の版の`kaomoji.txt`も読みます
 - `clips`: クリップボードの履歴のフォルダ。設定でオンにした時だけ使います
+- `URLの書き換え.txt`: コピーしたURLを書き換える自分の規則。設定から開いた時にできます
 - `custom_table.tsv`・`テキスト加工.tsv`: カスタム入力テーブル、テキスト加工の定義
 - `postal.tsv`: 設定からダウンロードした郵便番号データ
 - `settings_backup.tsv`・`user_dict_backup.tsv`: 設定のウィンドウの「書き出す」で作る写し

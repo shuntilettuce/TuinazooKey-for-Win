@@ -122,7 +122,7 @@ fn idle_watch() {
         if CONNS.load(Ordering::SeqCst) == 0 {
             idle += 1;
             // 履歴を残している間は、いま入っている版の本体だけが残って見張る
-            if idle >= limit && !(crate::clips::on() && !crate::ui::test_mode() && ipc::is_installed()) {
+            if idle >= limit && !(crate::clips::watching() && !crate::ui::test_mode() && ipc::is_installed()) {
                 shared::log("host: idle, exit");
                 std::process::exit(0);
             }

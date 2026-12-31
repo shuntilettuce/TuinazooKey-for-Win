@@ -3,6 +3,7 @@
 pub mod wire;
 pub mod calc;
 pub mod charcode;
+pub mod cliprules;
 pub mod clips;
 pub mod compose;
 pub mod conjugate;
