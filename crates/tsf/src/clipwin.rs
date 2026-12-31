@@ -1,6 +1,6 @@
 //! クリップボードの履歴の一覧。選ぶと、打っていた所に貼り付ける。
 //!
-//! 見た目は、巻物モニターの巻物を縦に開いた形 (色も同じ)。巻物と同じく、常駐の本体が1つだけ描く (履歴を読み書きするのは本体だけ)。フォーカスを取らないので、
+//! 見た目は、絵文字・手書き・とらのまきのウィンドウにそろえる。巻物と同じく、常駐の本体が1つだけ描く (履歴を読み書きするのは本体だけ)。フォーカスを取らないので、
 //! キーは打っているアプリのDLLが受けて本体へ送る (makiremote)。試験の間はアプリの中で動かす。
 
 use std::cell::{Cell, RefCell};
@@ -17,8 +17,7 @@ use windows::Win32::Graphics::Imaging::IWICBitmap;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-use crate::maki::{BAND, BAND_DARK, BAND_EDGE, BTN_INK, CORD, INK, INK_SOFT, KNOB, KNOB_EDGE, KNOB_INK, PAPER, PAPER_LINE, ROD, ROD_EDGE, ROD_HOLE, ROD_TOP};
-use crate::ui::{self, rect, rgba, Hits, Img, Pen};
+use crate::ui::{self, rect, rgba, Hits, Pen};
 use crate::{clips, makiremote};
 
 pub const CLASS: PCWSTR = w!("TzkClipWindow");
@@ -28,23 +27,19 @@ pub const NAME: &str = "クリップボードの履歴";
 pub const PASTE: &str = "貼り付けのキー";
 
 const W: f32 = 400.0;
-/// 上と下の軸の太さ
-const ROD_H: f32 = 22.0;
-/// 紙の左右の端 (帯を含む) と、紐の垂れる分
-const EDGE: f32 = 9.0;
-const TAIL: f32 = 30.0;
-/// 字の左右の端
-const L: f32 = EDGE + 15.0;
-const R: f32 = W - L;
-const HEAD: f32 = ROD_H + 42.0;
-const ROW: f32 = 44.0;
+const HEAD: f32 = 45.0;
+const ROW: f32 = 40.0;
 const ROWS: usize = 8;
-const FOOT: f32 = 26.0;
-/// 下の軸の上
-const BOTTOM: f32 = HEAD + ROW * ROWS as f32 + FOOT;
-const H: f32 = BOTTOM + ROD_H + TAIL;
-/// 朱印と、選んだ行の色
-const SEAL: u32 = 0xc23a22;
+/// 一覧の白い面 (手書きの面と同じ余白と縁)
+const L: f32 = 14.0;
+const R: f32 = W - L;
+const BOTTOM: f32 = HEAD + ROW * ROWS as f32 + 2.0;
+const H: f32 = BOTTOM + 28.0;
+const INK: u32 = 0x242424;
+const GRAY: u32 = 0x7f7f7f;
+const BLUE: u32 = 0x2f7ff6;
+/// 固定した物の★ (とらのまきの「★よく使う」と同じ色)
+const STAR: u32 = 0xd35018;
 
 const WM_REFRESH: u32 = WM_APP + 0x41;
 const T_WATCH: usize = 1;
@@ -69,7 +64,7 @@ struct Panel {
     gfx: crate::candwin::Gfx,
     fonts: ui::Fonts,
     title_f: IDWriteTextFormat,
-    seal_f: IDWriteTextFormat,
+    star_f: IDWriteTextFormat,
     btn_f: IDWriteTextFormat,
     row_f: IDWriteTextFormat,
     small_f: IDWriteTextFormat,
@@ -187,8 +182,8 @@ fn ensure() -> Option<()> {
     let p = Panel {
         hwnd: ui::create_float(CLASS)?,
         fonts: ui::fonts(&gfx.dw)?,
-        title_f: ui::text_format_face(&gfx.dw, "Yu Mincho", 16.0, true)?,
-        seal_f: ui::text_format_face(&gfx.dw, "Yu Mincho", 13.0, true)?,
+        title_f: f(13.0, true)?,
+        star_f: f(14.0, false)?,
         btn_f: f(11.0, false)?,
         row_f: f(12.5, false)?,
         small_f: f(10.0, false)?,
@@ -367,157 +362,82 @@ fn picture(pen: &Pen, b: &IWICBitmap, r: D2D_RECT_F, fill: bool) {
     }
 }
 
-/// 縦に開いた巻物: 影、紙と左右の帯、上下の軸、下の軸から垂れる紐。
-fn scroll_frame(pen: &Pen) {
-    let (l, r, t, b) = (EDGE, W - EDGE, ROD_H / 2.0, BOTTOM + ROD_H / 2.0);
-    for i in 0..6 {
-        let g = 6.0 - i as f32;
-        pen.fill(rect(l - g, t, r + g, b + g + 6.0), 4.0 + g, rgba(0x000000, 0.018 + 0.004 * i as f32));
-    }
-    // 紐と房。軸の後ろから出る
-    let x = W - 64.0;
-    let y = BOTTOM + ROD_H - 2.0;
-    pen.fill(rect(x - 1.0, y, x + 1.0, y + 14.0), 0.0, rgba(CORD, 1.0));
-    pen.fill(rect(x - 3.5, y + 12.0, x + 3.5, y + 17.0), 2.0, rgba(CORD, 1.0));
-    for i in 0..4 {
-        let fx = x - 3.5 + 2.0 * i as f32;
-        pen.fill(rect(fx, y + 17.0, fx + 1.2, y + 27.0 - (i % 2) as f32), 0.0, rgba(CORD, 0.9));
-    }
-    // 左右の帯と紙
-    pen.fill(rect(l, t, r, b), 0.0, rgba(BAND_EDGE, 1.0));
-    pen.fill(rect(l + 1.0, t, r - 1.0, b), 0.0, rgba(BAND, 1.0));
-    pen.fill(rect(l + 6.0, t, r - 6.0, b), 0.0, rgba(BAND_DARK, 1.0));
-    pen.fill(rect(l + 7.0, t, r - 7.0, b), 0.0, rgba(PAPER, 1.0));
-    for x in [l + 8.5, r - 10.0] {
-        pen.fill(rect(x, t, x + 1.5, b), 0.0, rgba(PAPER_LINE, 1.0));
-    }
-    rod(pen, 0.0);
-    rod(pen, BOTTOM);
-}
-
-/// 横に寝かせた軸1本。
-fn rod(pen: &Pen, t: f32) {
-    let b = t + ROD_H;
-    // 紙に落ちる影
-    pen.fill(rect(EDGE, b, W - EDGE, b + 3.0), 0.0, rgba(0x000000, 0.10));
-    pen.fill(rect(0.0, t, W, b), 5.0, rgba(ROD_EDGE, 1.0));
-    pen.fill(rect(1.0, t + 1.0, W - 1.0, b - 1.0), 4.0, rgba(ROD, 1.0));
-    pen.fill(rect(12.0, t + 3.0, W - 12.0, t + 6.0), 1.5, rgba(0xffffff, 0.10));
-    pen.fill(rect(1.0, b - 6.0, W - 1.0, b - 1.0), 3.0, rgba(ROD_EDGE, 0.8));
-    // 両端の口
-    for x in [0.0, W - 9.0] {
-        pen.fill(rect(x, t, x + 9.0, b), 4.0, rgba(ROD_EDGE, 1.0));
-        pen.fill(rect(x + 1.0, t + 1.0, x + 8.0, b - 1.0), 3.5, rgba(ROD_TOP, 1.0));
-        pen.circle(x + 4.5, t + ROD_H / 2.0, 1.6, rgba(ROD_HOLE, 1.0));
-    }
-}
-
-/// 巻物モニターの道具と同じ、白いボタン。
-fn button(pen: &Pen, f: &IDWriteTextFormat, label: &str, r: D2D_RECT_F, hot: bool) {
-    pen.fill(rect(r.left - 0.5, r.top - 0.5, r.right + 0.5, r.bottom + 1.5), 6.0, rgba(BAND_DARK, 0.28));
-    pen.fill(r, 5.5, rgba(if hot { 0xfff6e2 } else { 0xffffff }, 1.0));
-    pen.text_center(label, f, r, rgba(BTN_INK, 1.0));
-}
-
-/// 朱印。
-fn seal(p: &Panel, pen: &Pen, r: D2D_RECT_F, s: &str) {
-    pen.fill(r, 2.5, rgba(SEAL, 1.0));
-    pen.stroke_w(rect(r.left + 2.0, r.top + 2.0, r.right - 2.0, r.bottom - 2.0), 1.5, rgba(PAPER, 0.75), 0.8);
-    pen.text_center(s, &p.seal_f, r, rgba(0xfff8e8, 1.0));
-}
-
-/// 中身の無い時の、ついなちゃんと文。
-fn blank(p: &Panel, pen: &Pen, lines: &[&str]) {
-    let x = W / 2.0;
-    pen.image(Img::Tuina, 0, rect(x - 115.0, HEAD - 14.0, x + 115.0, HEAD + 216.0), 1.0);
-    for (i, s) in lines.iter().enumerate() {
-        let y = HEAD + 196.0 + 22.0 * i as f32;
-        pen.text_center(s, &p.row_f, rect(L, y, R, y + 22.0), rgba(INK, 1.0));
-    }
+/// 一覧の白い面。
+fn sheet(pen: &Pen) {
+    pen.fill(rect(L, HEAD, R, BOTTOM), 0.0, rgba(0xd9d9d9, 1.0));
+    pen.fill(rect(L + 1.0, HEAD + 1.0, R - 1.0, BOTTOM - 1.0), 0.0, rgba(0xffffff, 1.0));
 }
 
 fn paint(p: &Panel, pen: &Pen, hits: &mut Hits<Hit>) {
-    scroll_frame(pen);
-    // 上の軸のつまみ
-    let k = rect(W - 74.0, 3.0, W - 22.0, ROD_H - 3.0);
-    pen.fill(rect(k.left - 1.0, k.top - 1.0, k.right + 1.0, k.bottom + 1.0), 3.5, rgba(ROD_EDGE, 1.0));
-    pen.fill(k, 3.0, rgba(if p.hover == Some(Hit::Close) { 0xfffaf0 } else { KNOB }, 1.0));
-    pen.stroke_w(rect(k.left + 0.5, k.top + 0.5, k.right - 0.5, k.bottom - 0.5), 2.5, rgba(KNOB_EDGE, 1.0), 1.0);
-    pen.text_center("閉じる", &p.small_f, k, rgba(KNOB_INK, 1.0));
-    hits.add(rect(k.left - 4.0, 0.0, k.right + 4.0, ROD_H), Hit::Close);
-
-    let mid = (ROD_H + HEAD) / 2.0 + 1.0;
+    ui::mac_panel(pen, W, H);
     if let Some((l, _, th)) = pen.layout(NAME, &p.title_f, 220.0) {
-        pen.draw(&l, L, mid - th / 2.0, rgba(INK, 1.0));
+        pen.draw(&l, L, 22.0 - th / 2.0, rgba(INK, 1.0));
     }
-    pen.fill(rect(L, HEAD - 3.0, R, HEAD - 1.5), 0.0, rgba(BAND, 0.8));
-    let mut put = |label: &str, r: D2D_RECT_F, h: Hit| {
-        button(pen, &p.btn_f, label, r, p.hover == Some(h));
+    let mut button = |label: &str, r: D2D_RECT_F, h: Hit| {
+        ui::mac_button(pen, &p.btn_f, label, r, p.hover == Some(h), true);
         hits.add(r, h);
     };
+    button("閉じる", rect(R - 52.0, 13.0, R, 33.0), Hit::Close);
+    if p.on && !p.open && p.items.iter().any(|c| !c.pinned) {
+        let label = if p.sure { "もう一度押すと消えます" } else { "固定以外を消す" };
+        button(label, rect(R - 192.0, 13.0, R - 70.0, 33.0), Hit::Clear);
+    }
+    sheet(pen);
     if !p.on {
-        blank(p, pen, &["コピーした文・画像・ファイルを50件まで残し、", "ここから選んで貼り付けられます。", "このPCの中だけに残し、外へは送りません。"]);
-        let y = HEAD + 276.0;
-        put("履歴を残す", rect(W / 2.0 - 64.0, y, W / 2.0 + 64.0, y + 28.0), Hit::TurnOn);
+        for (i, s) in ["コピーした文・画像・ファイルを50件まで残し、", "ここから選んで貼り付けられます。", "このPCの中だけに残し、外へは送りません。"].iter().enumerate() {
+            let y = HEAD + 86.0 + 22.0 * i as f32;
+            pen.text_center(s, &p.row_f, rect(L, y, R, y + 22.0), rgba(INK, 1.0));
+        }
+        let y = HEAD + 168.0;
+        button("履歴を残す", rect(W / 2.0 - 50.0, y, W / 2.0 + 50.0, y + 22.0), Hit::TurnOn);
         return;
     }
-    if p.items.iter().any(|c| !c.pinned) {
-        let label = if p.sure { "もう一度押すと消えます" } else { "固定以外を消す" };
-        put(label, rect(R - 132.0, mid - 11.0, R, mid + 11.0), Hit::Clear);
-    }
     if p.items.is_empty() {
-        blank(p, pen, &["まだ履歴がありません", "コピーした物がここに残ります"]);
+        pen.text_center("まだ履歴がありません。コピーした物がここに残ります", &p.btn_f, rect(L, HEAD + 30.0, R, HEAD + 50.0), rgba(GRAY, 1.0));
+        return;
+    }
+    if let Some(c) = p.items.get(p.sel).filter(|_| p.open) {
+        return card(p, c, pen, hits);
     }
     for (i, c) in p.items.iter().enumerate().skip(p.scroll).take(ROWS) {
-        let y = HEAD + ROW * (i - p.scroll) as f32;
-        let r = rect(EDGE + 10.0, y, W - EDGE - 10.0, y + ROW);
-        let picked = i == p.sel;
-        if picked {
-            pen.fill(r, 0.0, rgba(SEAL, 0.15));
-            pen.fill(rect(r.left, y, r.left + 3.5, y + ROW), 0.0, rgba(SEAL, 1.0));
+        let y = HEAD + 1.0 + ROW * (i - p.scroll) as f32;
+        let r = rect(L + 1.0, y, R - 1.0, y + ROW);
+        let inner = rect(r.left + 3.0, r.top + 2.0, r.right - 3.0, r.bottom - 2.0);
+        if i == p.sel {
+            pen.fill(inner, 5.0, rgba(BLUE, 1.0));
+            pen.fill(rect(inner.left + 2.0, inner.top + 2.0, inner.right - 2.0, inner.bottom - 2.0), 4.0, rgba(0xffffff, 1.0));
         } else if p.hover == Some(Hit::Row(i)) {
-            pen.fill(r, 0.0, rgba(BAND, 0.14));
+            pen.fill(inner, 5.0, rgba(0x000000, 0.08));
         }
         if i < 9 {
-            pen.text_center(&(i + 1).to_string(), &p.seal_f, rect(L, y, L + 18.0, y + ROW), rgba(if picked { SEAL } else { INK_SOFT }, 1.0));
+            pen.text_center(&(i + 1).to_string(), &p.btn_f, rect(r.left + 6.0, y, r.left + 26.0, y + ROW), rgba(GRAY, 1.0));
         }
-        let mut x = L + 26.0;
+        let mut x = r.left + 32.0;
         if c.kind != Kind::Text {
-            let t = rect(x, y + 4.0, x + 36.0, y + ROW - 4.0);
+            let t = rect(x, y + 5.0, x + 30.0, y + ROW - 5.0);
             match p.thumbs.get(&c.id).and_then(|b| b.as_ref()) {
-                Some(b) => {
-                    // 写真のように白い縁を付ける
-                    if c.kind != Kind::Files {
-                        pen.fill(rect(t.left - 1.5, t.top - 1.5, t.right + 1.5, t.bottom + 2.0), 0.0, rgba(BAND_DARK, 0.35));
-                        pen.fill(rect(t.left - 1.0, t.top - 1.0, t.right + 1.0, t.bottom + 1.0), 0.0, rgba(0xffffff, 1.0));
-                    }
-                    picture(pen, b, t, c.kind != Kind::Files);
-                }
-                None => pen.fill(t, 3.0, rgba(BAND, 0.3)),
+                Some(b) => picture(pen, b, t, c.kind != Kind::Files),
+                None => pen.fill(t, 4.0, rgba(0x000000, 0.08)),
             }
             if c.kind == Kind::Video {
                 play_mark(pen, t);
             }
-            x = t.right + 10.0;
+            x = t.right + 9.0;
         }
-        let right = R - 4.0 - if c.pinned { 28.0 } else { 0.0 };
-        let label = c.label();
+        let right = r.right - 14.0 - if c.pinned { 20.0 } else { 0.0 };
         let (_, th) = pen.measure("あ", &p.row_f, 40.0);
-        pen.text_clip(&label, &p.row_f, x, y + (ROW - th) / 2.0, right - x, rgba(INK, 1.0));
+        pen.text_clip(&c.label(), &p.row_f, x, y + (ROW - th) / 2.0, right - x, rgba(INK, 1.0));
         if c.pinned {
-            let m = y + ROW / 2.0;
-            seal(p, pen, rect(R - 24.0, m - 10.5, R - 3.0, m + 10.5), "固");
+            pen.text_center("★", &p.star_f, rect(r.right - 32.0, y, r.right - 10.0, y + ROW), rgba(STAR, 1.0));
         }
-        pen.fill(rect(L, r.bottom - 0.8, R, r.bottom), 0.0, rgba(PAPER_LINE, 1.0));
         hits.add(r, Hit::Row(i));
     }
-    pen.scrollbar(W - EDGE - 16.0, HEAD + 2.0, ROW * ROWS as f32 - 4.0, p.scroll as f32 * ROW, p.items.len() as f32 * ROW);
-    if !p.items.is_empty() {
-        pen.text_center("クリックかEnter・数字で貼り付け　右クリックか→で固定と消去", &p.small_f, rect(L, BOTTOM - FOOT + 1.0, R, BOTTOM - 2.0), rgba(INK_SOFT, 1.0));
-    }
-    if let Some(c) = p.items.get(p.sel).filter(|_| p.open) {
-        card(p, c, pen, hits);
-    }
+    pen.scrollbar(R - 7.0, HEAD + 3.0, BOTTOM - HEAD - 6.0, p.scroll as f32 * ROW, p.items.len() as f32 * ROW);
+    foot(p, pen, "クリックかEnter・数字で貼り付け　右クリックか→で固定と消去");
+}
+
+fn foot(p: &Panel, pen: &Pen, s: &str) {
+    pen.text(s, &p.small_f, L, BOTTOM + 7.0, R - L, rgba(GRAY, 1.0));
 }
 
 fn play_mark(pen: &Pen, t: D2D_RECT_F) {
@@ -530,15 +450,10 @@ fn play_mark(pen: &Pen, t: D2D_RECT_F) {
     }
 }
 
-/// 選んでいる物の見本と、貼り付け・固定・消去。
+/// 選んでいる物の見本と、貼り付け・固定・消去。一覧の代わりに出す。
 fn card(p: &Panel, c: &Clip, pen: &Pen, hits: &mut Hits<Hit>) {
-    pen.fill(rect(EDGE, ROD_H, W - EDGE, BOTTOM), 0.0, rgba(INK, 0.38));
-    let r = rect(L + 4.0, HEAD + 26.0, R - 4.0, BOTTOM - 26.0);
-    pen.fill(rect(r.left - 1.0, r.top - 1.0, r.right + 1.0, r.bottom + 2.0), 3.0, rgba(BAND_DARK, 0.7));
-    pen.fill(r, 2.0, rgba(0xfffdf3, 1.0));
-    pen.stroke_w(rect(r.left + 4.0, r.top + 4.0, r.right - 4.0, r.bottom - 4.0), 0.0, rgba(PAPER_LINE, 1.0), 1.0);
-    // カードの外を押したら閉じる。下の行には当てない
-    hits.clear();
+    let r = rect(L, HEAD, R, BOTTOM);
+    // 白い面の外を押したら、一覧に戻る
     hits.add(r, Hit::Card);
     let area = rect(r.left + 12.0, r.top + 12.0, r.right - 12.0, r.bottom - 48.0);
     unsafe {
@@ -554,7 +469,7 @@ fn card(p: &Panel, c: &Clip, pen: &Pen, hits: &mut Hits<Hit>) {
         };
         let (_, th) = if name.is_empty() { (0.0, 0.0) } else { pen.measure(&name, &p.small_f, area.right - area.left) };
         let top = area.bottom - th.min(60.0);
-        pen.text(&name, &p.small_f, area.left, top, area.right - area.left, rgba(INK_SOFT, 1.0));
+        pen.text(&name, &p.small_f, area.left, top, area.right - area.left, rgba(GRAY, 1.0));
         if let Some(b) = p.big.as_ref().filter(|(id, _)| *id == c.id).and_then(|(_, b)| b.as_ref()) {
             picture(pen, b, rect(area.left, area.top, area.right, top - if name.is_empty() { 0.0 } else { 6.0 }), false);
         }
@@ -562,15 +477,15 @@ fn card(p: &Panel, c: &Clip, pen: &Pen, hits: &mut Hits<Hit>) {
     unsafe {
         pen.rt.PopAxisAlignedClip();
     }
-    let y = r.bottom - 36.0;
-    // 真ん中に並べる
-    let mut x = (r.left + r.right - 252.0) / 2.0;
+    let y = r.bottom - 34.0;
+    let mut x = r.left + 12.0;
     for (label, w, h) in [("貼り付け", 84.0, Hit::Paste), (if c.pinned { "固定を外す" } else { "固定" }, 84.0, Hit::Pin), ("消去", 64.0, Hit::Delete)] {
-        let b = rect(x, y, x + w, y + 24.0);
-        button(pen, &p.btn_f, label, b, p.hover == Some(h));
+        let b = rect(x, y, x + w, y + 22.0);
+        ui::mac_button(pen, &p.btn_f, label, b, p.hover == Some(h), true);
         hits.add(b, h);
         x += w + 10.0;
     }
+    foot(p, pen, "Enterで貼り付け　Escか←で一覧に戻る");
 }
 
 // ------------------------------------------------------------------ 操作

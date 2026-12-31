@@ -72,25 +72,25 @@ const ROD_R: f32 = 10.0;
 const INSET: f32 = 8.0;
 
 // ---- 色 (Mac版の画面から拾った値)
-pub const PAPER: u32 = 0xedeac6;
-pub const PAPER_LINE: u32 = 0xc7c48b;
-pub const BAND: u32 = 0x8c8733;
-pub const BAND_DARK: u32 = 0x5e5124;
-pub const BAND_SOFT: u32 = 0x85795e;
-pub const BAND_EDGE: u32 = 0x877c70;
-pub const ROD: u32 = 0x615e2e;
-pub const ROD_EDGE: u32 = 0x4d4a21;
-pub const ROD_TOP: u32 = 0x575430;
-pub const ROD_HOLE: u32 = 0x14120f;
-pub const KNOB: u32 = 0xf7f2e0;
-pub const KNOB_EDGE: u32 = 0xada290;
-pub const KNOB_INK: u32 = 0x463420;
-pub const CORD: u32 = 0xa62c20;
-pub const INK: u32 = 0x291f14;
-pub const INK_SOFT: u32 = 0x7a6647;
+const PAPER: u32 = 0xedeac6;
+const PAPER_LINE: u32 = 0xc7c48b;
+const BAND: u32 = 0x8c8733;
+const BAND_DARK: u32 = 0x5e5124;
+const BAND_SOFT: u32 = 0x85795e;
+const BAND_EDGE: u32 = 0x877c70;
+const ROD: u32 = 0x615e2e;
+const ROD_EDGE: u32 = 0x4d4a21;
+const ROD_TOP: u32 = 0x575430;
+const ROD_HOLE: u32 = 0x14120f;
+const KNOB: u32 = 0xf7f2e0;
+const KNOB_EDGE: u32 = 0xada290;
+const KNOB_INK: u32 = 0x463420;
+const CORD: u32 = 0xa62c20;
+const INK: u32 = 0x291f14;
+const INK_SOFT: u32 = 0x7a6647;
 /// 打ち間違いを直した字
 const FIX_RED: u32 = 0xdc2828;
-pub const BTN_INK: u32 = 0x3d342b;
+const BTN_INK: u32 = 0x3d342b;
 
 /// (ボタンの字, すること, 左, 右, 段)。位置は左の軸の左端から。
 /// Windows版は省略せずに名前を出し、字の幅に合わせてボタンを広げる (旧: 「絵⋯」「手⋯」「TEX...」「⋯」)。
